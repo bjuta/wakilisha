@@ -422,7 +422,12 @@ async function readOperationalNativeDeskPolicyV1(rpc:WorkerRpc,scope:DeskSearchS
 }
 export function runOperationalDeskResearchWorkerCycleV1(input:Readonly<
  Omit<Parameters<typeof runDurableDeskResearchWorkerCycleV1>[0],"configurationForJob"|"operationalNativeOnly"|"maxNewPasses">&{
-  credentials:Pick<DurableDeskConfigurationV1,"anthropic"|"braveApiKey"|"discovery"|"nativeAccountFingerprint"|"youtube">;
+  credentials:Pick<DurableDeskConfigurationV1,"anthropic"|"braveApiKey"|"discovery"|"nativeAccountFingerprint">&
+    Readonly<{youtube?:Readonly<{
+      apiKey:string;googleProjectId:"wakilisha-500518";credentialSha256:string;
+      sourceReviewSha256:string;providerReviewSha256:string;
+      sourceReviewRef:string;providerReviewRef:string
+    }>}>;
   readModelInventory:DurableDeskConfigurationV1["readModelInventory"];
   assessRequirement:DurableDeskConfigurationV1["assessRequirement"];
   localBrowser?:DeskLocalBrowserHostV1;
