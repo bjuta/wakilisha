@@ -209,7 +209,7 @@ export function createDeskResearchDispatcherV1(options:Options){
      resourceTestSeams:options.discoveryTestSeams})});
   }else if(brave)discovery.set(operation,{host:SEARCH_HOST,provider:"brave",run:brave});
  }
- if(!discovery.size)fail("DISCOVERY_CONFIGURATION_REQUIRED");
+ if(!discovery.size&&!options.youtube)fail("DISCOVERY_CONFIGURATION_REQUIRED");
  const discoveryHosts=Object.freeze(Object.fromEntries([...discovery].map(([op,value])=>[op,value.host])));
  const unavailableHosts=new Set<string>();
  let recallCandidate:Readonly<{sourceReceiptId:string;sourceResultSha256:string;originLeadId?:string}>|null=null;
