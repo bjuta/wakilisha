@@ -190,7 +190,7 @@ export function runCostRoutedDeskResearchWorkerCycleV1(input:Readonly<
 
 export type DurableDeskConfigurationV1=Readonly<
  Pick<Parameters<typeof createDeskResearchDispatcherV1>[0],
- "braveApiKey"|"discovery"|"nativeAccountFingerprint"|"authorizeAcquisition"|"authorizeExamination"|"authorizeInterpretation"|"browser"|"localBrowser">&
+ "braveApiKey"|"discovery"|"nativeAccountFingerprint"|"authorizeAcquisition"|"authorizeExamination"|"authorizeInterpretation"|"browser"|"localBrowser"|"youtube">&
  Pick<Parameters<typeof createCostRoutedDeskAnthropicPassV1>[0],
  "anthropic"|"readModelInventory"|"assessRequirement"|"authorizeEnvelope"|"authorizeTool">
 >;
@@ -247,6 +247,7 @@ export function runDurableDeskResearchWorkerCycleV1(input:Readonly<{
    let transientModelConsultation=false;
    const dispatcher=createDeskResearchDispatcherV1({
     rpc:input.rpc,scope,factualNoteSubject,braveApiKey:config.braveApiKey,discovery:config.discovery,
+    youtube:operational?.toolNames.includes("query_provider")?config.youtube:undefined,
     allowTransientModelConsultation:()=>transientModelConsultation,
     transientProviderCredentialSha256:operational?.credentialSha256,
     requirePublicMethodEligibility:operational?.publicWebTransientAllowed===true,
@@ -259,10 +260,12 @@ export function runDurableDeskResearchWorkerCycleV1(input:Readonly<{
     allowSameCaseRecall:operational?.toolNames.includes("recall_evidence")===true,now:input.now});
    modelAuthority=createDurableDeskModelAuthorityV1({rpc:input.rpc,scope,factualNoteSubject,
     discoveryHosts:dispatcher.discoveryHosts,authorizeEnvelope:config.authorizeEnvelope,authorizeTool:config.authorizeTool,
-    allowNotebook:operational?.publicWebTransientAllowed===true,now:input.now});
+    allowNotebook:operational?.publicWebTransientAllowed===true||operational?.toolNames.includes("query_provider")===true,now:input.now});
    const anthropic={apiKey:config.anthropic.apiKey,workspaceId:config.anthropic.workspaceId};
    const finance=createDeskResourceBudgetV1({rpc:input.rpc,now:input.now}).modelFinance(anthropic);
-   const batch=operational?createDeskAsyncOpeningBatchV1({rpc:input.rpc,credential:anthropic,now:input.now}):undefined;
+   // API snippet text must never enter an asynchronous/batch inference path.
+   const batch=operational&&!operational.toolNames.includes("query_provider")?
+    createDeskAsyncOpeningBatchV1({rpc:input.rpc,credential:anthropic,now:input.now}):undefined;
    const readModelInventory=async()=>{
     const models=await config.readModelInventory();
     return operational?models.filter(m=>operational.modelIds.includes(m.model)):models;
@@ -298,6 +301,8 @@ export function runDurableDeskResearchWorkerCycleV1(input:Readonly<{
     authorizeEnvelope:config.authorizeEnvelope,authorizeTool:modelAuthority.authorizeTool,now:input.now}):null;
    const prepareDeskPass:DeskPassResearcherV1=async(id,question,history)=>{
     try{
+     if(operational?.toolNames.includes("query_provider")===true)
+      return await createDeskPass(undefined,true)(id,question,history);
      // Search-only authority cannot admit source content. Spend no model
      // tokens to decide whether to search or interpret unverified titles.
      // Keep existing in-flight batch recovery ahead of a new discovery.
