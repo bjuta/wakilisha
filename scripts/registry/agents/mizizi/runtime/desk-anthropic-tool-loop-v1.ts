@@ -88,8 +88,9 @@ const TOOL_SPECS=[
 ] as const;
 // The chart worker independently reads Registry before entering the desk.
  // If internal lookup tools are present, preserve their priority and model choice.
-function openingDiscovery(enabled:ReadonlySet<string>):"search_web"|"search_news"|"recall_evidence"|null{
+function openingDiscovery(enabled:ReadonlySet<string>):"query_provider"|"search_web"|"search_news"|"recall_evidence"|null{
  if(enabled.has("search_registry"))return null;
+ if(enabled.has("query_provider"))return "query_provider";
  if(enabled.has("recall_evidence"))return "recall_evidence";
  return enabled.has("search_web")?"search_web":enabled.has("search_news")?"search_news":null;
 }
