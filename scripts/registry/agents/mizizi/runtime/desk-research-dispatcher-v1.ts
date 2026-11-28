@@ -620,6 +620,65 @@ export function createDeskResearchDispatcherV1(options:Options){
    recallCandidate=null;
    return result;
   }
+  if(call.name==="query_provider"){
+   if(retainedOnly||!youtube||!options.youtube||call.input.query!=="case video metadata")
+    fail("YOUTUBE_TOOL_SCOPE_DENIED");
+   const positions=options.youtube.observations,first=positions[0];
+   const direct=positions.find(p=>p.source_key==="youtube_ke"&&
+    /^[A-Za-z0-9_-]{11}$/.test(p.provider_track_id??""));
+   if(!direct&&(!first.artist||!positions.every(p=>p.title===first.title&&p.artist===first.artist)))
+    fail("YOUTUBE_RECEIPT_QUERY_UNBOUND");
+   const ctx=await rpc("mizizi_read_leased_chart_research_context_v1",{
+    p_job_id:scope.jobId,p_worker_id:scope.workerId}) as Record<string,unknown>|null;
+   if(!ctx||!SHA.test(String(ctx.membershipSha256))||!SHA.test(String(ctx.observationSha256))||
+    ctx.caseId!==scope.caseId||ctx.workspaceId!==scope.workspaceId||
+    ctx.expectedRevision!==scope.expectedRevision||ctx.leaseExpiresAt!==scope.leaseExpiresAt)
+    fail("YOUTUBE_LIVE_CHART_CONTEXT_DENIED");
+   const base={scope,membershipSha256:ctx.membershipSha256,
+    observationSha256:ctx.observationSha256,
+    sourceReviewSha256:options.youtube.sourceReviewSha256,
+    providerReviewSha256:options.youtube.providerReviewSha256};
+   let search:Record<string,unknown>|null=null;
+   if(!direct)search=await youtube.run({...base,operation:"search_list",
+    title:first.title,artist:first.artist}) as Record<string,unknown>;
+   const videoId=direct?.provider_track_id??(search?.kind==="unverified_video_lead"?
+    (search.lead as {videoId:string}).videoId:null);
+   const video=videoId?await youtube.run({...base,operation:"videos_list",videoId}) as
+    {receipt:Record<string,unknown>;consultation?:{text:string}|null}:null;
+   if(search?.kind==="unverified_video_lead"&&video&&
+    (search.lead as {channelId:string}).channelId!==video.receipt.channelId)
+    fail("YOUTUBE_SEARCH_LINEAGE_MISMATCH");
+   const metadata=video?.receipt??search;
+   if(!metadata||!["single_video_attributed_claim","no_video_lead"].includes(String(metadata.kind)))
+    fail("YOUTUBE_SOURCE_UNAVAILABLE");
+   const receiptId=randomUUID(),id=String(metadata.videoId??"");
+   const consultation=video?.consultation?.text&&options.allowTransientModelConsultation?.()===true?
+    consultationContent(receiptId,{finalUrl:"https://www.youtube.com/watch?v="+id,
+     retrievedAt:String(metadata.retrievedAt)},"api_v3",video.consultation.text):undefined;
+   const result:DeskToolResultV1={receiptId,leads:[],sources:[],
+    ...(consultation?{consultation}:{})};
+   const resultText=bodyOf(result),resultSha256=hash(resultText);
+   const meta={kind:metadata.kind,videoId:metadata.videoId??null,
+    channelId:metadata.channelId??null,responseSha256:metadata.responseSha256,
+    descriptionSha256:metadata.descriptionSha256??null,
+    retrievedAt:metadata.retrievedAt,apiEndpoint:metadata.endpoint,
+    sourceReviewRef:options.youtube.sourceReviewRef,
+    providerReviewRef:options.youtube.providerReviewRef,
+    quotaRequestSha256:metadata.requestSha256,
+    ...(search&&video?{searchQuotaRequestSha256:search.requestSha256,
+     searchQuotaReservationId:search.quotaReservationId}:{})};
+   const admitted=await rpc("mizizi_record_desk_youtube_api_receipt_v1",{
+    p_call_text:callText,p_call_sha256:callSha256,
+    p_result_text:resultText,p_result_sha256:resultSha256,
+    p_quota_reservation_id:metadata.quotaReservationId,p_api_metadata:meta
+   }) as {receiptId?:string;resultSha256?:string;outcome?:string}|null;
+   if(!admitted||admitted.receiptId!==receiptId||admitted.resultSha256!==resultSha256||
+    admitted.outcome!=="created")fail("YOUTUBE_RECEIPT_APPEND_DENIED");
+   const stored=await readReceipt(receiptId);
+   if(!stored||stored.row.callSha256!==callSha256||stored.row.resultSha256!==resultSha256||
+    stored.row.resultText!==resultText)fail("YOUTUBE_RECEIPT_READBACK_DENIED");
+   return result;
+  }
   if(call.name==="search_web"||call.name==="search_news"){
    const query=call.input.query;
    if(!text(query,300,3))fail("QUERY_DENIED");
