@@ -84,7 +84,7 @@ const TOOL_SPECS=[
  ["browse_page","Open a returned reference in the browser or use a returned browser action. Set query to an empty string except for a Search action.",{...LEAD,query:{type:"string"}}],
  ["read_document","Read a selected page range of a previously acquired PDF.",{...LEAD,page_start:{type:"integer"},page_end:{type:"integer"}}],
  ["inspect_visual","Examine one authorized visual page or browser screenshot.",{...LEAD,page:{type:"integer"}}],
- ["query_provider","Consult an authorized specialist provider using a research query.",QUERY],
+ ["query_provider","Consult the separately authorized YouTube Data API for only the current receipt-bound chart. Enter the fixed query case video metadata.",{query:{type:"string",enum:["case video metadata"]}}],
 ] as const;
 // The chart worker independently reads Registry before entering the desk.
  // If internal lookup tools are present, preserve their priority and model choice.
