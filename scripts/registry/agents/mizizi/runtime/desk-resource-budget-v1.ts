@@ -8,7 +8,7 @@ import type {DeskAnthropicOptionsV1} from "./desk-anthropic-tool-loop-v1.ts";
 const SHA=/^[a-f0-9]{64}$/;
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
-type Resource="anthropic"|"native_https"|"cloudflare_browser_run"|"local_chromium";
+type Resource="anthropic"|"native_https"|"cloudflare_browser_run"|"local_chromium"|"youtube_video_list"|"youtube_search_list";
 type Binding=Readonly<{scope:DeskSearchScopeV1;resource:Resource;requestSha256:string;accountFingerprint:string;model:string|null}>;
 type ResourceQuote=Readonly<{resource:Resource;requestSha256:string;bindingSha256:string;policyRevision:number;units:number;
  validUntil:string;model:string|null;pricingRef:string|null;maxInputTokens:number|null;maxOutputTokens:number|null;maximumCostMicrousd:number}>;
@@ -29,7 +29,7 @@ export function createDeskResourceBudgetV1({rpc,now=Date.now}:Readonly<{rpc:Work
    !/^mizizi-chart:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s.workerId)||
    !Number.isFinite(Date.parse(s.leaseExpiresAt))||Date.parse(s.leaseExpiresAt)<=now()||
    !SHA.test(b.requestSha256)||!SHA.test(b.accountFingerprint)||
-   !["anthropic","native_https","cloudflare_browser_run","local_chromium"].includes(b.resource)||
+   !["anthropic","native_https","cloudflare_browser_run","local_chromium","youtube_video_list","youtube_search_list"].includes(b.resource)||
    (b.resource==="anthropic"?!/^[A-Za-z0-9._:-]{3,100}$/.test(b.model??""):b.model!==null))
    fail("BINDING_DENIED");
   return JSON.stringify({scope:{jobId:s.jobId,caseId:s.caseId,workspaceId:s.workspaceId,
@@ -51,7 +51,7 @@ export function createDeskResourceBudgetV1({rpc,now=Date.now}:Readonly<{rpc:Work
     !Number.isSafeInteger(q.maxInputTokens)||q.maxInputTokens!<1||q.maxInputTokens!>1000000||
     q.maxOutputTokens!==2500)fail("QUOTE_UNCONFIRMED");
   }else if(q.maximumCostMicrousd!==0||q.pricingRef!==null||q.maxInputTokens!==null||q.maxOutputTokens!==null||
-   q.units!==(b.resource==="native_https"?2000000:120))fail("QUOTE_UNCONFIRMED");
+   q.units!==(b.resource==="native_https"?2000000:(b.resource==="youtube_video_list"||b.resource==="youtube_search_list")?1:120))fail("QUOTE_UNCONFIRMED");
   return Object.freeze({...q});
  }
  const quote=async(b:Binding)=>{
@@ -117,6 +117,35 @@ export function createDeskResourceBudgetV1({rpc,now=Date.now}:Readonly<{rpc:Work
     return units;
    }
   };
+ }
+ /** YouTube Data API uses two independent quota allocations, not monetary
+  * credit and not browser/native source acquisition. The dedicated Google
+  * project and account fingerprint must be independently qualified by SQL
+  * policy before any request receives a quote. An ambiguous send consumes
+  * its precharged unit and never triggers an automatic retry. */
+ function youtubeQuotaFinance(accountFingerprint:string){
+  if(!SHA.test(accountFingerprint))fail("YOUTUBE_CREDENTIAL_FINGERPRINT_DENIED");
+  const check=(b:Binding)=>{
+   if(b.accountFingerprint!==accountFingerprint||
+    (b.resource!=="youtube_video_list"&&b.resource!=="youtube_search_list")||
+    b.model!==null)fail("YOUTUBE_QUOTA_BINDING_DENIED");
+   return b;
+  };
+  return Object.freeze({
+   quote:async(b:Binding)=>quote(check(b)),
+   reserve:async(b:Binding,q:ResourceQuote)=>{
+    check(b);
+    if(q.resource!==b.resource||q.units!==1||q.maximumCostMicrousd!==0)
+     fail("YOUTUBE_QUOTA_BOUND_DENIED");
+    return reserve(b,q);
+   },
+   consume:async(r:ResourceReservation,fingerprint:string)=>{
+    if(fingerprint!==accountFingerprint||
+     (r.resource!=="youtube_video_list"&&r.resource!=="youtube_search_list")||
+     r.units!==1||r.maximumCostMicrousd!==0)fail("YOUTUBE_CONSUME_DENIED");
+    return consume(r,accountFingerprint);
+   }
+  });
  }
  /** Native hop: precharge 2 MB capacity and consume before the HTTP read.
   * This is not DNS/egress/robots authorization or a network byte meter. */
@@ -191,5 +220,5 @@ export function createDeskResourceBudgetV1({rpc,now=Date.now}:Readonly<{rpc:Work
    const r=await reserve(d,q);return r?consume(r,accountFingerprint):false;
   };
  }
- return Object.freeze({modelFinance,nativePrecharge,browserFinance,localBrowserFinance,browserResourcePrecharge});
+ return Object.freeze({modelFinance,youtubeQuotaFinance,nativePrecharge,browserFinance,localBrowserFinance,browserResourcePrecharge});
 }
