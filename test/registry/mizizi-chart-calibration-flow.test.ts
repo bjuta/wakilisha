@@ -264,3 +264,145 @@ describe("MIZIZI reviewed reopening dispatch",()=>{
   expect(await readCurrentDeskReopeningEventV1(rpc,scope,event.eventId)).toBeUndefined();
  });
 });
+
+
+/** One consolidated contract in the existing Charts flow suite. The 12-case
+ * private Mac harness supplied narrower implementation cases; CI owns the
+ * stable API quota/lineage/privacy boundary here. No live API calls. */
+describe("MIZIZI fixed YouTube API research contract",()=>{
+ const clock=Date.parse("2026-11-28T16:00:00Z");
+ const scope={jobId:uuid(2001),caseId:uuid(2002),workspaceId:uuid(2003),
+  expectedRevision:2,workerId:"mizizi-chart:"+uuid(2002),
+  leaseExpiresAt:"2026-11-28T16:10:00Z"};
+ const common={scope,observationSha256:"1".repeat(64),membershipSha256:"2".repeat(64),
+  sourceReviewSha256:"3".repeat(64),providerReviewSha256:"4".repeat(64)};
+ const videoId="dQw4w9WgXcQ",channelId="UC1234567890123456789012";
+ const text="Provided to YouTube by Test Distributor\nThis is a long attributed description from one uploader, not independent corroboration or an original release date.";
+ const payload=(description=text)=>JSON.stringify({items:[{id:videoId,
+  snippet:{channelId,channelTitle:"Example Distributor Topic",description,
+   publishedAt:"2026-11-22T00:00:00Z"},
+  contentDetails:{duration:"PT3M"}}]});
+ const key="not-a-real-google-api-key-for-ci-fixture";
+ async function make(overrides:Record<string,unknown>={}){
+  const {createHash}=await import("node:crypto");
+  const {createDeskYouTubeDataApiV1}=await import("../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
+  const credentialSha256=createHash("sha256").update(key).digest("hex");
+  const counts={quote:0,reserve:0,consume:0,send:0};
+  const quota={quote:async (b:{resource:string;requestSha256:string})=>{
+   counts.quote++;return {resource:b.resource,requestSha256:b.requestSha256,units:1,
+    maximumCostMicrousd:0,validUntil:scope.leaseExpiresAt};},
+   reserve:async (b:{resource:string;requestSha256:string})=>{
+    counts.reserve++;return {reservationId:uuid(2010),resource:b.resource,
+     requestSha256:b.requestSha256,units:1,validUntil:scope.leaseExpiresAt};},
+   consume:async ()=>{counts.consume++;return true;}};
+  const transport=async (_url:string,apiKey:string)=>{
+   counts.send++;expect(apiKey).toBe(key);return payload();};
+  const api=createDeskYouTubeDataApiV1({
+   apiKey:key,credentialSha256,now:()=>clock,quota,transport,
+   authorize:async (_b:unknown,sha:string)=>({
+    allowed:true,requestSha256:sha,policyRef:"founder-signed-reviewed-route",
+    validUntil:scope.leaseExpiresAt}),
+   approveInterpretation:async (b:{requestSha256:string})=>({
+    allowed:true,requestSha256:b.requestSha256,validUntil:scope.leaseExpiresAt}),
+   ...overrides});
+  return {api,counts,credentialSha256};
+ }
+ it("precharges a fixed-host exact-video request; stores attributed lineage, not source data",async()=>{
+  const {createYouTubeOriginalNoteV1}=await import("../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
+  const {counts,api}=await make({transport:async (url:string,apiKey:string)=>{
+   counts.send++;expect(apiKey).toBe(key);
+   const u=new URL(url);
+   expect(u.origin).toBe("https://www.googleapis.com");
+   expect(u.pathname).toBe("/youtube/v3/videos");
+   expect(u.searchParams.get("part")).toBe("snippet,contentDetails");
+   expect(u.searchParams.get("id")).toBe(videoId);
+   expect(u.searchParams.has("key")).toBe(false);
+   expect(u.searchParams.has("statistics")).toBe(false);
+   return payload();
+  }});
+  const {receipt,consultation}=await api.run({...common,operation:"videos_list",videoId});
+  expect(counts).toMatchObject({quote:1,reserve:1,consume:1,send:1});
+  expect(receipt).toMatchObject({videoId,channelId,
+   claimSemantics:"distributor_lineage_not_independent",
+   publicationSemantics:"video_upload_not_original_release",
+   rawPersisted:false,quotaUnitsConsumed:1});
+  expect(receipt).not.toHaveProperty("raw");
+  expect(receipt).not.toHaveProperty("description");
+  expect(receipt).not.toHaveProperty("statistics");
+  expect(consultation.distributorLabel).toBe("Test Distributor");
+  const note=createYouTubeOriginalNoteV1(receipt,consultation,
+   "The distributor's own upload claims a relationship to this recording.");
+  expect(note).toMatchObject({videoId,verified:false,publicationSemantics:"video_upload_not_original_release"});
+ });
+ it("restricts receipt-bound discovery, counts failed requests, and enforces concurrent exhaustion",async()=>{
+  const {api,counts}=await make({transport:async (url:string)=>{
+   counts.send++;
+   const u=new URL(url);
+   expect(u.pathname).toBe("/youtube/v3/search");
+   expect(u.searchParams.get("q")).toBe("Song Title Artist Name");
+   expect(u.searchParams.get("maxResults")).toBe("1");
+   expect(u.searchParams.get("type")).toBe("video");
+   return JSON.stringify({items:[{id:{videoId},snippet:{channelId}}]});
+  }});
+  const lead=await api.run({...common,operation:"search_list",title:"Song Title",artist:"Artist Name"});
+  expect(lead).toMatchObject({kind:"unverified_video_lead",lead:{videoId,channelId},
+   quotaBucket:"youtube_search_list"});
+  await expect(api.run({...common,operation:"search_list",title:"Song Title",
+   artist:"Artist Name",videoId})).rejects.toThrow("QUERY_DENIED");
+  expect(counts).toMatchObject({reserve:1,consume:1,send:1});
+  const failed=await make({transport:async()=>{throw Error("private upstream detail");}});
+  await expect(failed.api.run({...common,operation:"videos_list",videoId}))
+   .rejects.toThrow("UPSTREAM_UNCONFIRMED");
+  expect(failed.counts).toMatchObject({reserve:1,consume:1,send:0});
+  let left=1,consumed=0,sent=0;
+  const quota={quote:async (b:{resource:string;requestSha256:string})=>({
+   resource:b.resource,requestSha256:b.requestSha256,units:1,
+   maximumCostMicrousd:0,validUntil:scope.leaseExpiresAt}),
+   reserve:async (b:{resource:string;requestSha256:string})=>left-- > 0?
+    {reservationId:uuid(2011),resource:b.resource,requestSha256:b.requestSha256,
+     units:1,validUntil:scope.leaseExpiresAt}:null,
+   consume:async()=>{consumed++;return true;}};
+  const race=await make({quota,transport:async()=>{sent++;return payload();}});
+  const results=await Promise.allSettled([
+   race.api.run({...common,operation:"videos_list",videoId}),
+   race.api.run({...common,operation:"videos_list",videoId:"XcQw4w9WgX1"})]);
+  expect(results.filter(v=>v.status==="fulfilled")).toHaveLength(1);
+  expect(consumed).toBe(1);expect(sent).toBe(1);
+ });
+ it("rejects statistics, copied publisher expression, and multi-owner feeds",async()=>{
+  const {createYouTubeOriginalNoteV1,youtubeWebHostDeniedV1}=await import(
+   "../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
+  const invalid=await make({transport:async()=>JSON.stringify({items:[{
+   id:videoId,snippet:{channelId,channelTitle:"Example"},statistics:{viewCount:"123"}}]})});
+  await expect(invalid.api.run({...common,operation:"videos_list",videoId}))
+   .rejects.toThrow("RESPONSE_SHAPE");
+  expect(invalid.counts.consume).toBe(1);
+  const valid=await make();
+  const {receipt,consultation}=await valid.api.run({...common,operation:"videos_list",videoId});
+  expect(()=>createYouTubeOriginalNoteV1(receipt,consultation,consultation.text))
+   .toThrow("NOTE_UNVERIFIED_OR_COPY");
+  const multi=await make({transport:async()=>JSON.stringify({items:[
+   {id:{videoId},snippet:{channelId}},
+   {id:{videoId:"XcQw4w9WgX1"},snippet:{channelId:"UC1234567890123456789013"}}]})});
+  await expect(multi.api.run({...common,operation:"search_list",title:"Song",
+   artist:"Artist"})).rejects.toThrow("RESPONSE_SHAPE");
+  expect(youtubeWebHostDeniedV1("m.youtube.com")).toBe(true);
+  expect(youtubeWebHostDeniedV1("www.googleapis.com")).toBe(false);
+ });
+ it("requires credential fingerprint and current independent processing approval",async()=>{
+  const {createDeskYouTubeDataApiV1}=await import("../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
+  expect(()=>createDeskYouTubeDataApiV1({apiKey:key,
+   credentialSha256:"0".repeat(64),quota:{quote(){},reserve(){},consume(){}},
+   authorize(){},approveInterpretation(){}})).toThrow("CONFIG_DENIED");
+  const expired=await make({authorize:async (_b:unknown,sha:string)=>({
+   allowed:true,requestSha256:sha,policyRef:"expired-review",
+   validUntil:"2026-11-28T15:59:59Z"})});
+  await expect(expired.api.run({...common,operation:"videos_list",videoId}))
+   .rejects.toThrow("AUTHORITY_DENIED");
+  expect(expired.counts).toMatchObject({reserve:0,consume:0,send:0});
+  const unreviewed=await make({approveInterpretation:async()=>null});
+  const {consultation}=await unreviewed.api.run({...common,operation:"videos_list",videoId});
+  expect(consultation).toBeNull();
+  expect(unreviewed.counts).toMatchObject({reserve:1,consume:1,send:1});
+ });
+});
