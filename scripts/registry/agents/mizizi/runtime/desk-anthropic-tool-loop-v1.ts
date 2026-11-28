@@ -383,7 +383,7 @@ async function verifySerializedDeskEnvelopeV1(rpc:WorkerRpc,b:EnvelopeBinding,bo
    let consultation:DeskTransientConsultationV1|undefined;
    if(result.consultation!==undefined){
     if(!notebook||!validDeskTransientConsultationV1(result.consultation)||result.consultation.text!==undefined||
-     result.consultation.receiptId!==binding.receiptId||sources.length||unavailable||!["read_page","read_document","render_page","browse_page","inspect_visual"].includes(call.name)||
+     result.consultation.receiptId!==binding.receiptId||sources.length||unavailable||!["read_page","read_document","render_page","browse_page","inspect_visual","query_provider"].includes(call.name)||
      (call.name==="inspect_visual")!==!!visual||!Array.isArray(resultBlock.content)||resultBlock.content.length!==(visual?2:1))return false;
     const supplied=record(JSON.parse(String(record(resultBlock.content[0]).text))).consultation;
     if(!validDeskTransientConsultationV1(supplied,true)||JSON.stringify(deskConsultationRefV1(supplied))!==JSON.stringify(result.consultation))return false;
@@ -469,7 +469,8 @@ function canonicalTool(name:unknown,input:unknown,enabled:Set<string>,leads:Map<
    (lead.kind==="reference"&&obj.query!==""))fail("INVALID_QUERY");
   value.lead_id=obj.lead_id;value.query=obj.query;
  }else if(keys.includes("query")){
-  if(!text(obj.query,300,3)||(name==="recall_evidence"&&obj.query!=="case evidence"))fail("INVALID_QUERY");value.query=obj.query;
+  if(!text(obj.query,300,3)||(name==="recall_evidence"&&obj.query!=="case evidence")||
+    (name==="query_provider"&&obj.query!=="case video metadata"))fail("INVALID_QUERY");value.query=obj.query;
  }else{
   if(typeof obj.lead_id!=="string"||!UUID.test(obj.lead_id)||!leads.has(obj.lead_id))fail("UNOBSERVED_LEAD");
   const lead=leads.get(obj.lead_id)!;value.lead_id=obj.lead_id;
@@ -768,7 +769,7 @@ export function createDeskAnthropicPassV1(options:DeskAnthropicOptionsV1):DeskPa
     newLeads.length||newSources.length||raw.visual||options.discoveryHosts?.[call.name as "search_web"|"search_news"]!==unavailable.host))fail("UNAVAILABLE_OUTCOME_INVALID");
    const consultation=raw.consultation;
    if(consultation!==undefined&&(!notebook||!validDeskTransientConsultationV1(consultation,true)||consultation.receiptId!==raw.receiptId||
-    newSources.length||unavailable||!["read_page","read_document","render_page","browse_page","inspect_visual"].includes(call.name)||
+    newSources.length||unavailable||!["read_page","read_document","render_page","browse_page","inspect_visual","query_provider"].includes(call.name)||
     (call.name==="inspect_visual")!==!!raw.visual))fail("TRANSIENT_CONSULTATION_DENIED");
    const visual=safeVisual(raw.visual,newSources,consultation);
    if(visual&&(call.name!=="inspect_visual"||++visualCount>1))fail("VISUAL_BOUND");
