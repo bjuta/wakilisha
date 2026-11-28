@@ -1031,5 +1031,48 @@ begin
 end
 $charts2_registry_convergence_v1$;
 
+
+-- API Slice 1 is a new acquisition resource, never a browser/native permission.
+-- Extend the existing private evidence verifier rather than adding a new suite.
+DO $youtube_api_sql_gate$
+DECLARE
+ access_def text;
+ quote_def text;
+ receipt_def text;
+ current_def text;
+ guard_def text;
+BEGIN
+ access_def:=pg_get_functiondef('public.mizizi_authorize_desk_access_v1(jsonb,text,text,text)'::regprocedure);
+ quote_def:=pg_get_functiondef('mizizi_private.qualify_desk_resource_v1(text)'::regprocedure);
+ receipt_def:=pg_get_functiondef('public.mizizi_record_desk_youtube_api_receipt_v1(text,text,text,text,uuid,jsonb)'::regprocedure);
+ current_def:=pg_get_functiondef('mizizi_private.desk_custody_receipt_current_v1(mizizi_private.desk_tool_receipts_v1,jsonb)'::regprocedure);
+ guard_def:=pg_get_functiondef('public.mizizi_authorize_desk_model_operation_v1(jsonb,text,text,text)'::regprocedure);
+ IF position('h=''youtube.com''' in access_def)=0
+   OR position('h=''www.googleapis.com'' and split_part(u,''?'',1)' in access_def)=0
+   OR position('query_provider' in guard_def)=0
+   OR position('''case video metadata''' in guard_def)=0
+   OR position('when ''youtube_video_list'' then 1' in quote_def)=0
+   OR position('when ''youtube_search_list'' then 1' in quote_def)=0
+   OR position('ancestor.operation=''query_provider''' in current_def)=0
+   OR position('qp.allowance_end>clock_timestamp()' in current_def)=0
+   OR position('q.consumed_at' in receipt_def)=0
+   OR position('searchQuotaReservationId' in receipt_def)=0
+   OR (SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c
+       WHERE c.conrelid='mizizi_private.desk_resource_policy_versions_v1'::regclass
+         AND c.conname='desk_resource_policy_versions_v1_resource_check')
+      NOT LIKE '%youtube_search_list%'
+   OR (SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c
+       WHERE c.conrelid='mizizi_private.desk_resource_policy_versions_v1'::regclass
+         AND c.conname='desk_resource_policy_versions_v1_resource_check')
+      NOT LIKE '%youtube_video_list%'
+   OR has_function_privilege('anon','public.mizizi_record_desk_youtube_api_receipt_v1(text,text,text,text,uuid,jsonb)','EXECUTE')
+   OR has_function_privilege('authenticated','public.mizizi_record_desk_youtube_api_receipt_v1(text,text,text,text,uuid,jsonb)','EXECUTE')
+   OR NOT has_function_privilege('service_role','public.mizizi_record_desk_youtube_api_receipt_v1(text,text,text,text,uuid,jsonb)','EXECUTE')
+   OR EXISTS (SELECT 1 FROM mizizi_private.desk_resource_policy_versions_v1
+     WHERE resource IN ('youtube_video_list','youtube_search_list'))
+ THEN RAISE EXCEPTION 'MIZIZI_YOUTUBE_API_SCHEMA_FENCES_FAILED';END IF;
+ RAISE NOTICE 'WK_MIZIZI_YOUTUBE_API_SCHEMA_FENCES=PASS';
+END $youtube_api_sql_gate$;
+
 rollback;
 \echo WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK=PASS
