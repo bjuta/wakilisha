@@ -422,7 +422,7 @@ async function readOperationalNativeDeskPolicyV1(rpc:WorkerRpc,scope:DeskSearchS
 }
 export function runOperationalDeskResearchWorkerCycleV1(input:Readonly<
  Omit<Parameters<typeof runDurableDeskResearchWorkerCycleV1>[0],"configurationForJob"|"operationalNativeOnly"|"maxNewPasses">&{
-  credentials:Pick<DurableDeskConfigurationV1,"anthropic"|"braveApiKey"|"discovery"|"nativeAccountFingerprint">;
+  credentials:Pick<DurableDeskConfigurationV1,"anthropic"|"braveApiKey"|"discovery"|"nativeAccountFingerprint"|"youtube">;
   readModelInventory:DurableDeskConfigurationV1["readModelInventory"];
   assessRequirement:DurableDeskConfigurationV1["assessRequirement"];
   localBrowser?:DeskLocalBrowserHostV1;
@@ -443,6 +443,19 @@ export function runOperationalDeskResearchWorkerCycleV1(input:Readonly<
     credentials.anthropic.workspaceId??null,credentials.anthropic.apiKey]));
    if(!initial||initial.credentialSha256!==credentialSha256||!job.chartContext)
     throw Error("MIZIZI_DESK_OPERATIONAL_CONFIGURATION_DENIED");
+   // Exact signed founder self-review artifacts; no claim of structural independence.
+   const yt=credentials.youtube;
+   const ytSourceSha="18eb2d41decbfaf612ff8e96694613f45e9e2c8ad64fab3f7c81e3c0056dfc33";
+   const ytProviderSha="80f1fa5edc0400f069b3e6c2acef242c799ffa73f9f9d923980c2894d1b13e97";
+   const ytGoogleSha="6745556391d006171d893cba071ce5f513c589d225af714702468b8986bc9c8a";
+   const ytReviewEnd=Date.parse("2026-11-30T08:35:39.000Z");
+   const ytSourceRef="desk-source-review:sha256:"+ytSourceSha;
+   const ytProviderRef="desk-provider-review:sha256:"+ytProviderSha;
+   if(initial.toolNames.includes("query_provider")&&(!yt||
+    yt.credentialSha256!==ytGoogleSha||yt.sourceReviewSha256!==ytSourceSha||
+    yt.providerReviewSha256!==ytProviderSha||
+    yt.sourceReviewRef!==ytSourceRef||yt.providerReviewRef!==ytProviderRef||
+    now()>=ytReviewEnd))throw Error("MIZIZI_DESK_YOUTUBE_REVIEW_OR_CREDENTIAL_UNQUALIFIED");
    const fresh=async(candidate:DeskSearchScopeV1)=>{
     if(Object.keys(scope).some(k=>candidate[k as keyof DeskSearchScopeV1]!==scope[k as keyof DeskSearchScopeV1]))return null;
     const p=await readOperationalNativeDeskPolicyV1(input.rpc,scope,now);
