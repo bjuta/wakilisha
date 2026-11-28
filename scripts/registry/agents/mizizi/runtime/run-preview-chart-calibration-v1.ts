@@ -50,6 +50,9 @@ type Manifest=Readonly<{
  case?:Readonly<{caseId:string;membershipSha256:string;admissionSha256:string;question:string;
   policyReviewRef:string;sourceReviewRef:string;financeReviewRef:string;runtimeReviewRef:string;
   model:DeskModelCandidateV1;credentialSha256:string;nativeAccountFingerprint:string;
+  youtube?:Readonly<{googleProjectId:"wakilisha-500518";credentialSha256:string;
+   sourceReviewSha256:string;providerReviewSha256:string;
+   sourceReviewRef:string;providerReviewRef:string}>;
   interpretationReviews?:DeskOperationReviewsV1;
   maximumCostMicrousd:number;costBudgetUnits:number;maxTotalPasses:number;
   executorHost:string;executorPort:number;discovery?:DeskDiscoveryConfigurationV1;
@@ -98,6 +101,14 @@ export async function readPreviewCalibrationManifestV1(path:string,digest:string
    c.interpretationReviews.providerHandling?.retentionDays!==30||
    c.interpretationReviews.providerHandling?.credentialSha256!==c.credentialSha256))
    fail("INDEPENDENT_REVIEW_BINDING");
+  if(c.youtube&&(
+   c.youtube.googleProjectId!=="wakilisha-500518"||
+   c.youtube.credentialSha256!=="6745556391d006171d893cba071ce5f513c589d225af714702468b8986bc9c8a"||
+   c.youtube.sourceReviewSha256!=="18eb2d41decbfaf612ff8e96694613f45e9e2c8ad64fab3f7c81e3c0056dfc33"||
+   c.youtube.providerReviewSha256!=="80f1fa5edc0400f069b3e6c2acef242c799ffa73f9f9d923980c2894d1b13e97"||
+   c.youtube.sourceReviewRef!=="desk-source-review:sha256:"+c.youtube.sourceReviewSha256||
+   c.youtube.providerReviewRef!=="desk-provider-review:sha256:"+c.youtube.providerReviewSha256))
+    fail("YOUTUBE_REVIEW_SCOPE");
   if(c.discovery)for(const [op,provider] of Object.entries(c.discovery)){
    if(op!=="search_web"&&op!=="search_news")fail("DISCOVERY_SCOPE");
    qualifyDeskPublicDiscoveryProviderV1(provider,op);
@@ -171,6 +182,9 @@ export async function runPreviewCalibrationCommandV1(args:readonly string[]){
  const apiKey=env("MIZIZI_PREVIEW_ANTHROPIC_API_KEY"),workspaceId=process.env.MIZIZI_PREVIEW_ANTHROPIC_WORKSPACE_ID;
  if(hash(JSON.stringify(["mizizi:anthropic:credential:v1",workspaceId??null,apiKey]))!==c.credentialSha256)
   fail("MODEL_CREDENTIAL_SCOPE");
+ // Key is server-side only, never serialized in manifests or checkpoints.
+ const youtubeKey=c.youtube?env("MIZIZI_PREVIEW_YOUTUBE_API_KEY"):null;
+ if(c.youtube&&hash(youtubeKey!)!==c.youtube.credentialSha256)fail("YOUTUBE_KEY_BINDING");
  const modelConfig={apiKey,workspaceId,model:c.model.model};
  const readModelInventory=async()=>{
   if(!live(m.validUntil)||!live(c.model.validUntil))fail("MODEL_REVIEW_EXPIRED");
@@ -235,7 +249,8 @@ export async function runPreviewCalibrationCommandV1(args:readonly string[]){
    cycle:async receipt=>runChartCalibrationJobV1({receipt,serviceRpc,storage:service.storage,
    registryClient:service,preflight:async r=>live(m.validUntil)&&r.caseId===c.caseId&&r.workspaceId===m.workspaceId&&
     r.caseRevision===expectedRevision,
-   runtime:{credentials:{anthropic:{apiKey,workspaceId},nativeAccountFingerprint:c.nativeAccountFingerprint,discovery:c.discovery},
+   runtime:{credentials:{anthropic:{apiKey,workspaceId},nativeAccountFingerprint:c.nativeAccountFingerprint,
+     discovery:c.discovery,...(c.youtube?{youtube:{...c.youtube,apiKey:youtubeKey!}}:{})},
     localBrowser,interpretationReviews:c.interpretationReviews,readModelInventory,assessRequirement:async()=>({tier:"routine",needsVision:browser?.captureVisual===true,
      inputTokenCeiling:c.model.maxInputTokens,maximumCostMicrousd:c.maximumCostMicrousd,assessmentRef:c.runtimeReviewRef}),
     openingQuestion:async j=>{if(j.caseId!==c.caseId||j.workspaceId!==m.workspaceId||
