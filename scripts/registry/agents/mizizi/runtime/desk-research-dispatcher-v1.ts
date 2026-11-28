@@ -661,7 +661,7 @@ export function createDeskResearchDispatcherV1(options:Options){
    const meta={kind:metadata.kind,videoId:metadata.videoId??null,
     channelId:metadata.channelId??null,responseSha256:metadata.responseSha256,
     descriptionSha256:metadata.descriptionSha256??null,
-    retrievedAt:metadata.retrievedAt,apiEndpoint:metadata.endpoint,
+    retrievedAt:metadata.retrievedAt,expiresAt:metadata.expiresAt,apiEndpoint:metadata.endpoint,
     sourceReviewRef:options.youtube.sourceReviewRef,
     providerReviewRef:options.youtube.providerReviewRef,
     quotaRequestSha256:metadata.requestSha256,
