@@ -495,7 +495,60 @@ export function runOperationalDeskResearchWorkerCycleV1(input:Readonly<
     return !!latest&&latest.decision.action==="continue"&&latest.decision.nextQuestion===question&&
      Array.isArray(latest.deskToolReceipts);
    };
-   return {...credentials,readModelInventory,assessRequirement,
+   // Live custody and standing policy, not a caller assertion, grant each
+   // Google API request and each separate snippet-to-Anthropic decision.
+   const youtubePolicy=async(candidate:DeskSearchScopeV1)=>{
+    const standing=await fresh(candidate);
+    if(!standing||!standing.toolNames.includes("query_provider")||!yt||now()>=ytReviewEnd)
+     return null;
+    const reply=await input.rpc("mizizi_read_desk_custody_policy_v1",{
+     p_scope:scope,p_host:"www.googleapis.com"});
+    if(!reply||reply.error||!reply.data)return null;
+    const c=reply.data as {host:string;sourceFamily:string;authorityRef:string;
+     privateResearchAllowed:boolean;externalModelProcessingAllowed:boolean;
+     excerptRetentionAllowed:boolean;transientProviderProcessingRef:string|null;
+     transientProviderCredentialSha256:string|null;validUntil:string;revision:number};
+    if(c.host!=="www.googleapis.com"||c.sourceFamily!=="public_web"||
+     c.authorityRef!==ytSourceRef||c.transientProviderProcessingRef!==ytProviderRef||
+     c.transientProviderCredentialSha256!==credentialSha256||
+     c.privateResearchAllowed!==true||c.externalModelProcessingAllowed!==true||
+     c.excerptRetentionAllowed!==false||!Number.isSafeInteger(c.revision)||c.revision<1)return null;
+    const expiry=Math.min(Date.parse(standing.validUntil),Date.parse(c.validUntil),
+     Date.parse(scope.leaseExpiresAt),ytReviewEnd);
+    if(!Number.isFinite(expiry)||expiry<=now())return null;
+    return {standing,c,validUntil:new Date(expiry).toISOString()};
+   };
+   const checkedYoutube=yt?{...yt,
+    observations:job.chartContext.positions.map(pos=>({
+     source_key:pos.source_key,title:pos.title,artist:pos.artist,
+     provider_track_id:pos.provider_track_id})),
+    authorize:async(binding:Record<string,unknown>,requestSha256:string)=>{
+     if(!binding||binding.credentialSha256!==ytGoogleSha||
+      binding.sourceReviewSha256!==ytSourceSha||
+      binding.providerReviewSha256!==ytProviderSha||
+      binding.observationSha256!==job.chartContext.observationSha256||
+      binding.membershipSha256!==job.chartContext.membershipSha256||
+      JSON.stringify(binding.scope)!==JSON.stringify(scope)||
+      !/^[a-f0-9]{64}$/.test(requestSha256))return null;
+     const policy=await youtubePolicy(scope);
+     return policy?{allowed:true,requestSha256,
+      policyRef:"desk-youtube:"+policy.c.revision+":"+policy.standing.revision,
+      validUntil:policy.validUntil}:null;
+    },
+    approveInterpretation:async(binding:Record<string,unknown>)=>{
+     if(binding.credentialSha256!==ytGoogleSha||
+      binding.sourceReviewSha256!==ytSourceSha||
+      binding.providerReviewSha256!==ytProviderSha||
+      JSON.stringify(binding.scope)!==JSON.stringify(scope)||
+      !/^[A-Za-z0-9_-]{11}$/.test(String(binding.videoId??""))||
+      !/^UC[A-Za-z0-9_-]{22}$/.test(String(binding.channelId??""))||
+      !/^[a-f0-9]{64}$/.test(String(binding.descriptionSha256??"")))return null;
+     const policy=await youtubePolicy(scope);
+     return policy?{allowed:true,requestSha256:binding.requestSha256,
+      validUntil:policy.validUntil}:null;
+    }
+   }:undefined;
+   return {...credentials,...(initial.toolNames.includes("query_provider")?{youtube:checkedYoutube}:{}),readModelInventory,assessRequirement,
     ...(localBrowser?{localBrowser:{...localBrowser,
      authorizeAccess:async(candidate:DeskSearchScopeV1,url:string,operation:string)=>{
       const p=await fresh(candidate);return !!p&&allowedUrl(p,url,operation);
