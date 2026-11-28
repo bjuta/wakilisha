@@ -13,6 +13,7 @@ import {createDeskNativeReaderV1,createDeskBrowserResourceReaderV1,createDeskPub
 import {createDeskSourceInterpreterV1,createDeskPdfVisualReaderV1,deskRenderedProcessingRestrictedV1} from "./desk-source-interpreter-v1.mjs";
 import {createCloudflareBrowserTransportV1,createDeskBrowserReaderV1,createDurableLocalDeskBrowserV1} from "./desk-browser-reader-v1.mjs";
 import {createDeskResourceBudgetV1} from "./desk-resource-budget-v1.ts";
+import {createDeskYouTubeDataApiV1} from "./desk-youtube-data-api-v1.mjs";
 import {verifyInvestigationHistoryV1,verifyInvestigationSourceV1,type SourceAuthorityV1,type SourceExcerptV1,type InvestigationPassV1,type DeskConsultationRefV1} from "./adaptive-investigation-v1.ts";
 import {serializeDeskToolResultV1,isDeskUnavailableOutcomeV1,validDeskTransientConsultationV1,deskConsultationRefV1,type DeskTransientConsultationV1,type DeskAnthropicOptionsV1,type DeskToolCallV1,type DeskToolLeadV1,type DeskToolResultV1} from "./desk-anthropic-tool-loop-v1.ts";
 import type {WorkerRpc,ResearchSourceVerifierV1} from "./research-worker-cycle-v1.ts";
@@ -60,8 +61,15 @@ type LocalBrowserOptions=DeskLocalBrowserHostV1&Readonly<{
  authorizeAccess:(scope:DeskSearchScopeV1,url:string,operation:string)=>Promise<boolean>;
  authorizeQuery:(scope:DeskSearchScopeV1,query:string,url:string)=>Promise<boolean>;
 }>;
+type YouTubeBinding=Readonly<{apiKey:string;credentialSha256:string;sourceReviewSha256:string;providerReviewSha256:string;
+ sourceReviewRef:string;providerReviewRef:string;
+ observations:readonly Readonly<{source_key:string;title:string;artist:string|null;provider_track_id:string|null}>[];
+ authorize:(binding:Record<string,unknown>,requestSha256:string)=>Promise<unknown>;
+ approveInterpretation:(binding:Record<string,unknown>)=>Promise<unknown>;
+}>;
 type Options=Readonly<{
  scope:DeskSearchScopeV1;rpc:WorkerRpc;braveApiKey?:string;discovery?:DeskDiscoveryConfigurationV1;nativeAccountFingerprint:string;
+ youtube?:YouTubeBinding;
  /** Separate independent current URL/egress/access/terms authority. Custody
   * approval is not access permission. These must be real trusted checks. */
  authorizeAcquisition:NativeOptions["authorize"];
@@ -209,8 +217,23 @@ export function createDeskResearchDispatcherV1(options:Options){
   typeof options.localBrowser.authorizeAccess!=="function"||typeof options.localBrowser.authorizeQuery!=="function"))
   fail("LOCAL_BROWSER_CONFIGURATION_DENIED");
  const budget=createDeskResourceBudgetV1({rpc:options.rpc,now});
- const TOOLS:readonly DeskToolCallV1["name"][]=Object.freeze([...BASE_TOOLS.filter(n=>
+ const TOOLS:readonly DeskToolCallV1["name"][]=Object.freeze([...(options.youtube?["query_provider" as const]:[]),...BASE_TOOLS.filter(n=>
   n!=="search_web"&&n!=="search_news"||discovery.has(n)),...(options.allowSameCaseRecall?["recall_evidence" as const]:[]),...(options.browser?["render_page" as const]:[]),...(options.localBrowser?["browse_page" as const]:[])]);
+ // Only trusted receipt-bound chart positions select the source; the model
+ // never provides a URL, artist, title or video ID to the YouTube adapter.
+ const youtube=options.youtube?createDeskYouTubeDataApiV1({
+   apiKey:options.youtube.apiKey,credentialSha256:options.youtube.credentialSha256,
+   quota:budget.youtubeQuotaFinance(options.youtube.credentialSha256),
+   authorize:options.youtube.authorize,approveInterpretation:options.youtube.approveInterpretation,now
+ }):null;
+ const youtubePositions=options.youtube?.observations;
+ if(options.youtube&&(!youtubePositions||youtubePositions.length<1||youtubePositions.length>20||
+    !SHA.test(options.youtube.sourceReviewSha256)||!SHA.test(options.youtube.providerReviewSha256)||
+    !text(options.youtube.sourceReviewRef,500,8)||!text(options.youtube.providerReviewRef,500,8)||
+    youtubePositions.some(p=>!p||!text(p.source_key,60)||!text(p.title,220)||
+      (p.artist!==null&&!text(p.artist,220))||
+      (p.provider_track_id!==null&&!text(p.provider_track_id,200)))))
+   fail("YOUTUBE_OBSERVATION_BINDING_DENIED");
  const transient=new Map<string,TransientSource>();
  let transientBytes=0;
  function remember(id:string,receipt:TransientSource["receipt"],provenance:Record<string,unknown>){
