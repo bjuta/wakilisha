@@ -1278,16 +1278,14 @@ export async function verifyCharts2RealJwtRegistryV1({
   return "public.mizizi_authorize_desk_search_v1("+q(body)+","+q(hash(body))+","+q(hash("standing wiki allocation"))+")";
  };
  fail(sql(`begin;
- -- Disposable ONLY: retry/reopening continuity with G2 grants. This helper
- -- exists solely inside the enclosing rollback transaction. Genuine steward
- -- JWT issuance is independently proven above.
- create function public.wk_g2_fixture_rotate_worker_grant(
-   p_job uuid,p_worker text
- ) returns void language plpgsql security definer set search_path=pg_catalog
- as $wk_g2_fixture$
+ -- Disposable G2 acceptance helper: worker rotation for historical retry tests.
+ -- All writes exist only inside this rollback-only transaction. Real signed
+ -- grant issuance is separately tested above through the genuine JWT.
+ create function public.wk_g2_fixture_rotate_worker_grant(p_job uuid,p_worker text)
+ returns void language plpgsql security definer set search_path=pg_catalog as $wk$
  declare g mizizi_private.chart_research_worker_grants_v2%rowtype;
  begin
-   if p_job is null or p_worker !~ '^mizizi-chart:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} through the same human/JIT/lease
+  if p_job is null or p_worker !~ '^mizizi-chart:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12} through the same human/JIT/lease
  -- contract, inside this rollback-only local fixture. Only role simulation
  -- is used here; the separate HTTP JWT ACL checks above use actual tokens.
  set local role authenticated;
@@ -2677,32 +2675,31 @@ end $g2_existing_policy$;
 
 }
 
-   then raise exception 'STOP_G2_FIXTURE_GRANT_BAD_WORKER';end if;
-   select * into g from mizizi_private.chart_research_worker_grants_v2
+  then raise exception 'STOP_G2_FIXTURE_BAD_WORKER';end if;
+  select * into g from mizizi_private.chart_research_worker_grants_v2
    where job_id=p_job and revoked_at is null for update;
-   if not found then
-     select * into g from mizizi_private.chart_research_worker_grants_v2
-     where case_id=(select resource_id from platform_private.jobs where id=p_job)
-       and revoked_at is null order by granted_at desc limit 1;
-   end if;
-   if g.id is null then raise exception 'STOP_G2_FIXTURE_MISSING_SIGNED_ORIGIN';end if;
-   if g.job_id=p_job then
-     update mizizi_private.chart_research_worker_grants_v2
-     set revoked_at=clock_timestamp(),revoked_by=g.granted_by,
-         revocation_reason='Disposable CI only: rotate exact research worker lease'
-     where id=g.id and revoked_at is null;
-   end if;
-   insert into mizizi_private.chart_research_worker_grants_v2(
-     job_id,case_id,workspace_id,case_revision,worker_id,shortlist_id,
-     membership_sha256,observation_sha256,policy_revision,granted_by,valid_until)
+  if not found then
+   select * into g from mizizi_private.chart_research_worker_grants_v2
+   where case_id=(select resource_id from platform_private.jobs where id=p_job)
+     and revoked_at is null order by granted_at desc limit 1;
+  end if;
+  if g.id is null then raise exception 'STOP_G2_FIXTURE_MISSING_ORIGINAL_GRANT';end if;
+  if g.job_id=p_job then
+   update mizizi_private.chart_research_worker_grants_v2
+    set revoked_at=clock_timestamp(),revoked_by=g.granted_by,
+     revocation_reason='Disposable CI only: rotate exact research worker lease'
+    where id=g.id and revoked_at is null;
+  end if;
+  insert into mizizi_private.chart_research_worker_grants_v2(
+    job_id,case_id,workspace_id,case_revision,worker_id,shortlist_id,
+    membership_sha256,observation_sha256,policy_revision,granted_by,valid_until)
    values(p_job,g.case_id,g.workspace_id,g.case_revision,p_worker,g.shortlist_id,
-     g.membership_sha256,g.observation_sha256,g.policy_revision,g.granted_by,
-     clock_timestamp()+interval '8 minutes');
- end $wk_g2_fixture$;
+    g.membership_sha256,g.observation_sha256,g.policy_revision,g.granted_by,
+    clock_timestamp()+interval '8 minutes');
+ end $wk$;
  revoke all on function public.wk_g2_fixture_rotate_worker_grant(uuid,text)
-   from public,anon,authenticated,mizizi_executor;
- grant execute on function public.wk_g2_fixture_rotate_worker_grant(uuid,text)
-   to service_role;
+  from public,anon,authenticated,mizizi_executor;
+ grant execute on function public.wk_g2_fixture_rotate_worker_grant(uuid,text) to service_role;
  -- Create a second genuine chart job through the same human/JIT/lease
  -- contract, inside this rollback-only local fixture. Only role simulation
  -- is used here; the separate HTTP JWT ACL checks above use actual tokens.
