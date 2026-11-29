@@ -770,6 +770,7 @@ export async function verifyCharts2RealJwtRegistryV1({
      p.original_object_key===p.source_key+"/"+p.original_sha256.slice(0,2)+"/"+p.original_sha256+extension;
   }),"STOP_CHART_SCOPED_ORIGINAL_CONTEXT");
 
+ console.log("WK_AUTH_G2_REAL_JWT_CLAIM_CONTEXT=PASS");
  // G2 historical approval must survive the original steward's role ending.
  // A rollback-only fixture never changes the durable real JWT evidence.
  sql(`begin;
@@ -784,6 +785,7 @@ export async function verifyCharts2RealJwtRegistryV1({
       then raise exception 'STOP_G2_HISTORICAL_APPROVAL_RESUME';end if;
   end $g2_signout$;
   rollback;`);
+ console.log("WK_AUTH_G2_SIGNOUT_SQL_PROOF=PASS");
  // Revocation is its own execution authority. The old approving signature
  // cannot replace the separately required, now-revoked worker grant.
  sql(`begin;
@@ -809,6 +811,7 @@ export async function verifyCharts2RealJwtRegistryV1({
       then raise exception 'STOP_G2_REVOKE_AUDIT_INCOMPLETE';end if;
   end $g2_revoked$;
   rollback;`);
+ console.log("WK_AUTH_G2_REVOKE_SQL_PROOF=PASS");
  console.log("WK_AUTH_G2_HISTORICAL_STEWARD_SIGNOUT_SURVIVES_REVOKED_EXECUTION_DENIED=PASS");
 
  // Genuine JWT note readback, scoped to this current worker lease.
