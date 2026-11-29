@@ -83,6 +83,7 @@ export function MiziziDurableCasesPanel() {
   const [refreshToken,setRefreshToken] = useState(0);
   const [selectedCase,setSelectedCase] = useState<string|null>(null);
   const [timelineCase,setTimelineCase] = useState<string|null>(null);
+  const [noteCase,setNoteCase] = useState<string|null>(null);
   const [timeline,setTimeline] = useState<readonly HeadquartersCaseEvent[]>([]);
   const [timelineError,setTimelineError] = useState(false);
   const [transitionReason,setTransitionReason] = useState("");
@@ -187,7 +188,13 @@ export function MiziziDurableCasesPanel() {
               <p className="mt-1 text-[11px] text-wk-text-muted">Recorded <WkZonedTimestamp value={event.recordedAt}/></p>
             </div>)}
           </section> : null}
-          {item.claimFamily==="charts2_recording_investigation_v1" ? <FactualNoteInspector caseId={item.caseId}/> : null}
+          {item.claimFamily==="charts2_recording_investigation_v1" ? <>
+            <WkButton variant="ghost" className="wk-button-sm mt-2" disabled={busy}
+              onClick={()=>setNoteCase(noteCase===item.caseId?null:item.caseId)}>
+              {noteCase===item.caseId?"Hide Factual Note":"Inspect Factual Note"}
+            </WkButton>
+            {noteCase===item.caseId ? <FactualNoteInspector key={item.caseId} caseId={item.caseId}/> : null}
+          </> : null}
           {item.reviewId ? <a className="mt-2 inline-block text-[12px] font-semibold text-wk-brand hover:underline"
             href={`/admin/review/queue?review=${encodeURIComponent(item.reviewId)}`}>Inspect Source Review</a> : null}
           {item.state==="open"&&item.stage==="triage" ? <div className="mt-3">
