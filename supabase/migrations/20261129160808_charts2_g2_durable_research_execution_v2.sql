@@ -18,7 +18,7 @@ end $preimage$;
 
 create table mizizi_private.chart_research_worker_grants_v2(
   id uuid primary key default pg_catalog.gen_random_uuid(),
-  job_id uuid not null unique references platform_private.jobs(id) on update restrict on delete restrict,
+  job_id uuid not null references platform_private.jobs(id) on update restrict on delete restrict,
   case_id uuid not null references mizizi_private.cases(id) on update restrict on delete restrict,
   workspace_id uuid not null,
   case_revision integer not null check(case_revision>=1),
@@ -34,6 +34,12 @@ create table mizizi_private.chart_research_worker_grants_v2(
   revoked_at timestamptz,
   check(revoked_at is null or revoked_at>=granted_at)
 );
+-- Retain revoked grant history, permit a later steward to reissue for a
+-- recovered job, and forbid simultaneous unrevoked worker authorities.
+-- An expired grant must be explicitly revoked before reissue.
+create unique index charts2_g2_one_unrevoked_worker_per_job_v2
+  on mizizi_private.chart_research_worker_grants_v2(job_id)
+  where revoked_at is null;
 alter table mizizi_private.chart_research_worker_grants_v2 enable row level security;
 alter table mizizi_private.chart_research_worker_grants_v2 force row level security;
 revoke all on mizizi_private.chart_research_worker_grants_v2
