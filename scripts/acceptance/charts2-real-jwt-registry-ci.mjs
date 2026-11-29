@@ -498,8 +498,22 @@ export async function verifyCharts2RealJwtRegistryV1({
    conflicts:material.investigation_positions.filter(p=>p.disposition==="blocked"),
    can_publish:false,methodology_version:material.methodology_version,
    scoring_policy_version:material.scoring_policy_version};
+ const g1Candidates=material.ranking.map(candidate=>{
+   const source_contributions=candidate.source_contributions.map(row=>{
+     const original=g1Sources.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
+     fail(!!original,"STOP_CHART_G2_G1_CANONICAL_ORIGINAL_RECEIPT");
+     const depth=original.observed_depth;
+     const credit_units=CHARTS2_PRIVATE_METHODOLOGY_V1.sources[row.source_key].weight_points*
+       (200/depth)*(depth-row.rank+1);
+     return {...row,depth,credit_units};
+   });
+   fail(source_contributions.reduce((n,row)=>n+row.credit_units,0)===candidate.score_units,
+     "STOP_CHART_G2_G1_CANONICAL_SQL_PARITY");
+   return {...candidate,source_contributions};
+ });
+ 
  const g1=await buildCharts2ShortlistProposalV1({input:g1Input,groups:g1Groups,
-   candidates:material.ranking,input_sha256:material.input_sha256,
+   candidates:g1Candidates,input_sha256:material.input_sha256,
    methodology:CHARTS2_PRIVATE_METHODOLOGY_V1,
    chart_program:{id:"top100",series_slug:"top100",market_slug:"KE",chart_size:100}});
  const g1Membership=JSON.stringify({
