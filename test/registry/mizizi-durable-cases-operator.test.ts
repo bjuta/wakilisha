@@ -42,7 +42,7 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
   expect(panel).toContain('Immutable case event timeline');
   expect(panel).toContain('Inspect Factual Research Note');
   expect(panel).toContain('<WkTextField ariaLabel="Factual Note ID"');
-  expect(panel).toContain('<FactualNoteInspector caseId={item.caseId}/>');
+  expect(panel).toContain('<FactualNoteInspector key={item.caseId} caseId={item.caseId}/>');
  });
  it("reads actual DB02 cases rather than projecting Registry review counts as cases",async()=>{
   const rpc=rpcFixture([recorded]);
