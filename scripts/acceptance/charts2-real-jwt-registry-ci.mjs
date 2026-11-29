@@ -777,6 +777,7 @@ export async function verifyCharts2RealJwtRegistryV1({
     where user_id='${winner.id}'::uuid and status='active';
   set local role service_role;
   set local request.jwt.claim.role='service_role';
+  set local request.jwt.claims='{"role":"service_role"}';
   do $g2_signout$ declare c jsonb;begin
     c:=public.mizizi_read_leased_chart_research_context_v1('${job.job_id}'::uuid,'${workerA}');
     if c->>'caseId' is distinct from '${pairedId}'
@@ -795,6 +796,7 @@ export async function verifyCharts2RealJwtRegistryV1({
   reset role;
   set local role service_role;
   set local request.jwt.claim.role='service_role';
+  set local request.jwt.claims='{"role":"service_role"}';
   do $g2_revoked$ begin
     begin
       perform public.mizizi_read_leased_chart_research_context_v1('${job.job_id}'::uuid,'${workerA}');
