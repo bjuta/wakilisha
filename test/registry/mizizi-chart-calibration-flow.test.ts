@@ -30,7 +30,7 @@ function harness(){
   order.push(fn);
   if(fn==="mizizi_charts_candidate_input_v1")return {data:snapshot,error:null};
   if(fn==="mizizi_recover_expired_chart_research_job_v1")return {data:0,error:null};
-  if(fn==="mizizi_claim_exact_chart_research_job_v1"){
+  if(fn==="mizizi_claim_exact_chart_research_job_v2"){
    expect(args).toMatchObject({p_job_id:JOB,p_case_id:CASE,p_workspace_id:WS,p_expected_revision:2});
    expect(args.p_worker_id).toMatch(/^mizizi-chart:/);
    return {data:[],error:null}; // no available lease; never simulate paid research
@@ -97,7 +97,7 @@ describe("MIZIZI receipt-bound calibration composition",()=>{
   expect(h.order).toEqual(["mizizi_charts_candidate_input_v1","admin_mizizi_admit_chart_candidates_v1",
    "admitted","case_policy","admin_mizizi_begin_chart_case_research_v1","transitioned",
    "jit_identity","jit_dispatch","dispatched","worker_preflight",
-   "mizizi_recover_expired_chart_research_job_v1","mizizi_claim_exact_chart_research_job_v1","worker_returned"]);
+   "mizizi_recover_expired_chart_research_job_v1","mizizi_claim_exact_chart_research_job_v2","worker_returned"]);
   expect(h.worker.storage.from).not.toHaveBeenCalled();
   expect(h.worker.registryClient.from).not.toHaveBeenCalled();
  });
