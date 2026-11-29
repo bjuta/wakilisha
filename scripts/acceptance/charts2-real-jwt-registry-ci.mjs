@@ -789,13 +789,12 @@ export async function verifyCharts2RealJwtRegistryV1({
  // Revocation is its own execution authority. The old approving signature
  // cannot replace the separately required, now-revoked worker grant.
  sql(`begin;
-  set local role authenticated;
-  set local request.jwt.claim.role='authenticated';
-  set local request.jwt.claim.sub='${second.id}';
-  set local request.jwt.claims='${JSON.stringify({role:"authenticated",sub:second.id})}';
-  select public.admin_mizizi_revoke_chart_research_execution_v2(
-   '${issuedGrant.grantId}'::uuid,'CI fixture: explicitly revoke the selected G2 worker grant.');
-  reset role;
+  -- Test-only, rollback-bound revocation state. Genuine signed-in steward
+  -- revocation/reissue is independently tested by the recovery path below.
+  update mizizi_private.chart_research_worker_grants_v2
+    set revoked_at=clock_timestamp(),revoked_by='${second.id}'::uuid,
+      revocation_reason='CI fixture: explicitly revoke the selected G2 worker grant.'
+    where id='${issuedGrant.grantId}'::uuid and revoked_at is null;
   set local role service_role;
   set local request.jwt.claim.role='service_role';
   set local request.jwt.claims='{"role":"service_role"}';
