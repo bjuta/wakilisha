@@ -1579,11 +1579,14 @@ end $g2_existing_policy$;
    perform * from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,encode(sha256(convert_to(t,'UTF8')),'hex'),null);
    raise exception 'STOP_AGENT_NOTE_FOREIGN_SOURCE';
   exception when insufficient_privilege then null;end;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_NEGATIVE=PASS';
   t:=pass::text;fp:=encode(sha256(convert_to(t,'UTF8')),'hex');
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'created' then raise exception 'STOP_AGENT_NOTE_APPEND';end if;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_APPEND=PASS';
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'replayed' then raise exception 'STOP_AGENT_NOTE_REPLAY';end if;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_REPLAY=PASS';
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)});
   select count(*),max(v::text)::jsonb into note_count,agent from jsonb_array_elements((packet->>'bodyText')::jsonb->'notes') v
    where v->>'consultationMethod'='autonomous_authorized_consultation';
@@ -1592,13 +1595,16 @@ end $g2_existing_policy$;
    or agent->'reviewerId' is distinct from 'null'::jsonb or agent->>'reviewRevision' is distinct from '0'
    or agent->'verified' is distinct from 'false'::jsonb or agent->'sourceReceiptIds' is distinct from jsonb_build_array(${q(standingPageId)})
    then raise exception 'STOP_AGENT_NOTE_READBACK';end if;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_READBACK=PASS';
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)},array[(agent->>'noteId')::uuid]);
   if jsonb_array_length((packet->>'bodyText')::jsonb->'notes')<>1 then raise exception 'STOP_AGENT_NOTE_TARGETED_READ';end if;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_TARGETED=PASS';
   -- Different positions in the same snapshot must never repeat a provider ID.
   -- First prove that a different current case cannot import this note.
   packet:=public.mizizi_read_desk_factual_notes_v1(${sharedScopeSql},array[(agent->>'noteId')::uuid]);
   if packet is null or jsonb_array_length((packet->>'bodyText')::jsonb->'notes') is distinct from 0
    then raise exception 'STOP_AGENT_NOTE_UNRELATED_CASE';end if;
+  raise notice 'WK_AUTH_G2_AGENT_NOTE_CROSS_CASE=PASS';
   -- A later independently admitted snapshot can contain the same recording.
   -- Replace both sources belonging to the originating paired case, so the
   -- current partition contains no partial overlap with an earlier group.
