@@ -1686,6 +1686,9 @@ end $g2_existing_policy$;
     raise exception 'STOP_G2_UNCONFIRMED_LATER_SNAPSHOT_CLAIM';
    exception when sqlstate '42501' then null;end;
    raise notice 'WK_AUTH_G2_LATER_CLAIM_DENIAL=PASS';
+   -- Restore the disposable test database owner for private ledger SELECTs.
+   -- The denied claim above ran as service_role; this is not a worker grant.
+   reset role;
    if not exists(select 1 from platform_private.jobs
       where id=dispatched.job_id and status='queued' and attempt_count=0)
      or exists(select 1 from mizizi_private.research_passes
