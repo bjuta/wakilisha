@@ -1310,7 +1310,9 @@ export async function verifyCharts2RealJwtRegistryV1({
     job_id,case_id,workspace_id,case_revision,worker_id,shortlist_id,
     membership_sha256,observation_sha256,policy_revision,granted_by,valid_until)
    values(p_job,g.case_id,g.workspace_id,g.case_revision,p_worker,g.shortlist_id,
-    g.membership_sha256,g.observation_sha256,g.policy_revision,g.granted_by,
+    g.membership_sha256,g.observation_sha256,
+   (select max(p.revision) from mizizi_private.desk_operational_policy_versions_v1 p
+    where p.workspace_id=g.workspace_id and p.case_id=g.case_id and p.enabled),g.granted_by,
     clock_timestamp()+interval '8 minutes');
  end $wk$;
  revoke all on function public.wk_g2_fixture_rotate_worker_grant(uuid,text)
@@ -1453,6 +1455,7 @@ end $g2_existing_policy$;
  begin
   reset role;
   ${operationPolicy(2,1,operationRule)};
+  perform public.wk_g2_fixture_rotate_worker_grant(${q(job.job_id)}::uuid,${q(activeWorker)});
   set local role service_role;
   perform set_config('request.jwt.claim.role','service_role',true);
   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
@@ -1495,6 +1498,7 @@ end $g2_existing_policy$;
   raise notice 'WK_AUTH_OPERATION_NOTE_READBACK=PASS';
   reset role;
   ${operationPolicy(3,2,null)};
+  perform public.wk_g2_fixture_rotate_worker_grant(${q(job.job_id)}::uuid,${q(activeWorker)});
   set local role service_role;
   perform set_config('request.jwt.claim.role','service_role',true);
   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
