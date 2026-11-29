@@ -3,6 +3,7 @@ import { useAdminUser } from "@/hooks/useAdminUser";
 import { useCallback, useEffect, useState } from "react";
 import { TextArea, TextField, Label } from "react-aria-components";
 import { WkButton } from "@/components/design-system/primitives/Button";
+import { WkTextField } from "@/components/design-system/primitives/Field";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { WkZonedTimestamp } from "@/components/data-viz/WkZonedTimestamp";
 import {
@@ -49,10 +50,9 @@ function FactualNoteInspector({caseId}:{caseId:string}){
   return <section aria-label="Private factual research note" className="mt-3 space-y-2 rounded-xl border border-wk-border p-3">
     <h4 className="text-[13px] font-semibold text-wk-text">Inspect Factual Research Note</h4>
     <p className="text-[12px] text-wk-text-muted">Enter the exact Note ID from its recorded research receipt. Only a signed-in steward can read a Note belonging to this case. Source claims are not independently verified.</p>
-    <TextField aria-label="Factual Note ID" value={noteId} onChange={v=>{setNoteId(v.trim());setView({status:"idle"});}}>
-      <Label className="mb-1 block text-[12px] font-semibold text-wk-text">Factual Note ID</Label>
-      <input className="wk-input w-full rounded-xl border-wk-border bg-wk-surface p-3 text-[13px] text-wk-text" placeholder="Note UUID" autoComplete="off"/>
-    </TextField>
+    <WkTextField ariaLabel="Factual Note ID" value={noteId}
+      onChange={v=>{setNoteId(v.trim());setView({status:"idle"});}}
+      placeholder="Note UUID" inputClassName="rounded-xl p-3 text-[13px]" autoComplete="off"/>
     <WkButton variant="soft" className="wk-button-sm" disabled={view.status==="loading"||
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(noteId)}
       onClick={()=>void load()}>{view.status==="loading"?"Checking note…":"Inspect Exact Note"}</WkButton>
