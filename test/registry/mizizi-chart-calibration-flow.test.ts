@@ -225,6 +225,7 @@ describe("MIZIZI Preview executable runtime scope",()=>{
    for(const [bad,code] of [
     [{...m,projectRef:"other-project"},"MANIFEST_SCOPE"],
     [{...m,validUntil:new Date(Date.now()-1).toISOString()},"MANIFEST_SCOPE"],
+    [{...m,case:{...m.case,question:"Q".repeat(501)}},"CASE_RUNTIME_SCOPE"],
     [{...m,case:{...m.case,maximumCostMicrousd:600001}},"CASE_RUNTIME_SCOPE"],
     [{...m,case:{...m.case,executorHost:"db.other-project.supabase.co"}},"CASE_RUNTIME_SCOPE"],
     [{...m,case:{...m.case,model:{...model,batchEligible:true}}},"MODEL_REVIEW_REQUIRED"],
@@ -232,6 +233,9 @@ describe("MIZIZI Preview executable runtime scope",()=>{
     const d=await put(bad);
     await expect(readPreviewCalibrationManifestV1(manifestPath,d,"execute")).rejects.toThrow(code);
    }
+   const boundary=await put({...m,case:{...m.case,question:"Q".repeat(500)}});
+   await expect(readPreviewCalibrationManifestV1(manifestPath,boundary,"execute"))
+    .resolves.toMatchObject({case:{question:"Q".repeat(500)}});
    const d=await put(m);
    await writeFile(out+".admission.json","{}",{mode:0o600});
    await expect(runPreviewCalibrationCommandV1(["admit",manifestPath,d,out])).rejects.toThrow("CHECKPOINT_ALREADY_EXISTS");
