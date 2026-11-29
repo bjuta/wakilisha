@@ -55,6 +55,11 @@ A read-only **partial** provisional score of the 497 groups/592 unresolved posit
 
 Research budget ceiling: up to 125 distinct candidate identities admitted per frozen chart cycle, not 125 automatically researched, not every case/observation. A new aggregate provider/model budget approval is required; existing 3-case grant cannot be reused.
 
+### Two additional confirmed binding gaps, before adding infrastructure
+
+1. **No operator button is wired:** PR #1443 `supabase/functions/charts2-capture/index.ts` has `studio_mizizi_prepare` and `studio_mizizi_admit`, but a literal source inspection of its `src/pages/admin/charts/studio/page.tsx` finds neither mode call, nor a `Clean chart candidates` action. The deployed v12 Edge lacks the modes as well. This is not an end-to-end operator feature. Pass 1 must integrate both sides and preserve v12's earlier `studio_registry_discovery` semantics.
+2. **No current cross-case ordered shortlist authority:** actual `mizizi_private.chart_candidate_subjects_v1` has case/membership/observation hashes, and `chart_candidate_positions_v1` has source coordinates. `mizizi_private.case_snapshots` freezes only an individual case and expected revision, while `case_resource_bindings` binds a case to one resource. None holds a frozen ordered 100+25 **batch** with a distinct-candidate hard cap. Pass 1 may add one minimal private manifest contract to the **existing** queue/admission system; it must not create another jobs engine or duplicate Registry.
+
 ## E. Worker, real jobs, evidence and notes
 
 Main MIZIZI runtime folder has **12 files**; #1443 has **37** including:
