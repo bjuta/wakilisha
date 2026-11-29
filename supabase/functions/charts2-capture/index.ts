@@ -9,6 +9,7 @@ import {YOUTUBE_EXPORT_ENDPOINT,YOUTUBE_EXPORT_MODE,YOUTUBE_EXPORT_ACK,
   YOUTUBE_EXPORT_PARSER_VERSION} from "../_shared/charts2-youtube-official-export.mjs";
 import {buildCharts2PrivateNativeReviewV1,readCharts2RegistryDiscoveryV1,readCharts2RegistryTracksV1,buildCharts2InvestigationInputV1,verifyCharts2InvestigationParityV1} from "../_shared/charts2-private-native-review-v1.mjs";
 import {bindRecordingInvestigationGroups,type ChartInvestigationInput} from "../../../src/services/chartsPrivate/recordingReviewSuggestions.ts";
+import {buildCharts2ShortlistProposalV1} from "../_shared/charts2-shortlist-v1.mjs";
 
 const MAX_BYTES = 4_000_000;
 const MAX_REQUEST_BYTES = 6_000_000;
@@ -179,6 +180,15 @@ async function requireRegistryReviewer(authClient:any) {
   if(result.error||result.data!==true)
     throw new Reject(403,"charts2_manage_registry_required");
 }
+// Readback and confirmation both require real Charts and Registry capabilities.
+async function requireChartsShortlistReviewer(authClient:any) {
+  await requireRegistryReviewer(authClient);
+  const cap=await authClient.rpc("current_user_has_capability",{
+    required_capability:"manage_charts",
+  });
+  if(cap.error||cap.data!==true)
+    throw new Reject(403,"charts2_manage_charts_required");
+}
 const TRACK_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // One shared Registry projection for manual search and automatic candidate discovery.
 async function readStudioRegistryTracks(server:any,ids:string[],strict=false) {
@@ -214,7 +224,29 @@ async function prepareMiziziChartCandidates(server:any) {
       original_sha256:row.original_sha256,rank:row.rank,
     })),
   }));
+  // Read-only selection is derived entirely from server verified originals,
+  // JS/SQL position parity, and the existing canonical Track scoring kernel.
+  // It is not a batch manifest or a grant to dispatch research.
+  const scored=scoreCharts2PrivatePreviewV1({receipts,
+    registry_links:snapshot.registry_links,
+    observation_reviews:snapshot.observation_reviews??[]});
+  const programResult=await server.from("wk_chart_programs_v2")
+    .select("id,series_slug,market_slug,chart_size")
+    .eq("id","top100").single();
+  // G1 currently selects the existing Kenyan top100 program only. Its chart
+  // length comes from the authoritative DB row, not from the browser.
+  if(programResult.error||programResult.data?.id!=="top100"||
+     programResult.data?.series_slug!=="top100"||
+     programResult.data?.market_slug!=="KE"||
+     !Number.isSafeInteger(programResult.data?.chart_size)||
+     programResult.data.chart_size<1||programResult.data.chart_size>600)
+    throw new Reject(409,"charts2_shortlist_chart_program_unavailable");
+  const shortlist=await buildCharts2ShortlistProposalV1({input,groups,
+    candidates:scored.candidates,input_sha256:inputSha,
+    methodology:CHARTS2_PRIVATE_METHODOLOGY_V1,
+    chart_program:programResult.data});
   return {
+    shortlist,
     summary:{contract:"charts2-mizizi-admission-preparation/v1",input_sha256:inputSha,
       sources:input.sources,total_positions:input.total_positions,resolved_positions:input.resolved_positions,
       unresolved_positions:input.unresolved.length,conflict_positions:input.conflicts.length,
@@ -225,6 +257,74 @@ async function prepareMiziziChartCandidates(server:any) {
 }
 
 async function studioAction(mode:string,req:Request,server:any,authClient:any) {
+  if(mode==="studio_mizizi_confirm_shortlist") {
+    // The browser may confirm only the exact membership it just inspected.
+    // Recompute the shortlist from verified originals and private SQL on EVERY call.
+    // The SQL RPC runs with the caller's JWT, never the service role.
+    await requireChartsShortlistReviewer(authClient);
+    const member=await authClient.rpc("admin_mizizi_cases_v1",{p_limit:1});
+    if(member.error)throw new Reject(403,"charts2_mizizi_membership_required");
+    const submitted=await req.json().catch(()=>null);
+    const ack="I confirm this exact private shortlist. I do not authorize research, spending, Registry changes, or publication.";
+    if(!submitted||typeof submitted!=="object"||Array.isArray(submitted)||
+       Object.keys(submitted).length!==3||
+       typeof submitted.expected_membership_sha256!=="string"||
+       !/^[a-f0-9]{64}$/.test(submitted.expected_membership_sha256)||
+       typeof submitted.expected_input_sha256!=="string"||
+       !/^[a-f0-9]{64}$/.test(submitted.expected_input_sha256)||
+       submitted.acknowledgement!==ack)
+      throw new Reject(400,"charts2_shortlist_confirmation_invalid");
+    const fresh=(await prepareMiziziChartCandidates(server)).shortlist;
+    if(fresh.input_sha256!==submitted.expected_input_sha256||
+       fresh.membership_sha256!==submitted.expected_membership_sha256)
+      throw new Reject(409,"charts2_shortlist_changed_before_confirmation");
+    // Preserve exactly the 12-key order serialized and hashed by the selector.
+    const jsonText=JSON.stringify({
+      contract:fresh.contract,algorithm_version:fresh.algorithm_version,
+      chart_program_id:fresh.chart_program_id,chart_length:fresh.chart_length,
+      reserve_allowance:fresh.reserve_allowance,reserve_rule:fresh.reserve_rule,
+      input_sha256:fresh.input_sha256,methodology_version:fresh.methodology_version,
+      scoring_policy_version:fresh.scoring_policy_version,sources:fresh.sources,
+      primaries:fresh.primaries,reserves:fresh.reserves,
+    });
+    const checkHash=Array.from(new Uint8Array(await crypto.subtle.digest(
+      "SHA-256",new TextEncoder().encode(jsonText))))
+      .map(n=>n.toString(16).padStart(2,"0")).join("");
+    if(checkHash!==fresh.membership_sha256)
+      throw new Reject(409,"charts2_shortlist_serialization_disagreement");
+    const result=await authClient.rpc("admin_charts2_record_research_shortlist_v1",{
+      p_membership_json_text:jsonText,
+      p_expected_membership_sha256:fresh.membership_sha256,
+    });
+    if(result.error) {
+      const code=result.error.code;
+      throw new Reject(code==="42501"?403:code==="PT409"?409:
+        code==="22023"?400:503,"charts2_shortlist_sql_confirmation_unavailable");
+    }
+    const record=result.data;
+    if(record?.contract!=="charts2-research-shortlist-record/v1"||
+       record.input_sha256!==fresh.input_sha256||
+       record.membership_sha256!==fresh.membership_sha256||
+       record.chart_length!==fresh.chart_length||
+       record.primary_count!==fresh.primaries.length||
+       record.reserve_count!==fresh.reserves.length||
+       record.max_distinct_research_subjects!==fresh.chart_length+fresh.reserve_allowance||
+       record.research_authorized!==false||
+       Number(record.approved_spend_usd)!==0||
+       record.approved_provider_calls!==0||
+       record.jobs_dispatched!==0||record.can_publish!==false)
+      throw new Reject(503,"charts2_shortlist_sql_receipt_invalid");
+    return {contract:"charts2-research-shortlist-confirmation/v1",record};
+  }
+  if(mode==="studio_mizizi_shortlist") {
+    await requireChartsShortlistReviewer(authClient);
+    const member=await authClient.rpc("admin_mizizi_cases_v1",{p_limit:1});
+    if(member.error)throw new Reject(403,"charts2_mizizi_membership_required");
+    const supplied=await req.json().catch(()=>null);
+    if(!supplied||typeof supplied!=="object"||Array.isArray(supplied)||Object.keys(supplied).length)
+      throw new Reject(400,"charts2_shortlist_arguments_invalid");
+    return (await prepareMiziziChartCandidates(server)).shortlist;
+  }
   if(mode==="studio_mizizi_prepare"||mode==="studio_mizizi_admit") {
     await requireRegistryReviewer(authClient);
     // Existing actor-scoped Headquarters read checks valid membership. Final
@@ -727,7 +827,7 @@ async function handle(req:Request) {
   const {user,server,authClient}=await session(req);
   const url=new URL(req.url);
   const mode=url.searchParams.get("mode")??"upload";
-  if(["studio_mizizi_prepare","studio_mizizi_admit","studio_preview","studio_registry_discovery","studio_track_search","studio_review_context","studio_stage_artist_intake","studio_stage_intake","studio_review_no_id","studio_review_link","studio_freeze"].includes(mode))
+  if(["studio_mizizi_confirm_shortlist","studio_mizizi_shortlist","studio_mizizi_prepare","studio_mizizi_admit","studio_preview","studio_registry_discovery","studio_track_search","studio_review_context","studio_stage_artist_intake","studio_stage_intake","studio_review_no_id","studio_review_link","studio_freeze"].includes(mode))
     return studioAction(mode,req,server,authClient);
   let key:string, endpoint:string, target_period_key:string|null=null;
   let contentType:string, bytes:Uint8Array, methodRevision:number|null=null;

@@ -192,11 +192,12 @@ export async function fetchUserRole(userId: string): Promise<UserRoleRecord | nu
     row.expires_at == null || (typeof row.expires_at === "string" && Date.parse(row.expires_at) > now)
   );
   if (!assignmentError && liveAssignments.length > 0) {
-    const roles = liveAssignments.map((row) => normalizeRole(row.role_key as string));
-    const role = primaryRole(roles);
+    // Query database grants using real role keys, including scoped custom roles.
+    const roles = liveAssignments.map((row) => row.role_key as UserRole);
+    const role = primaryRole(roles.map(normalizeRole));
     const capabilities = await fetchRoleCapabilities(roles);
     const { data: scopes } = await supabase.from("user_access_scopes").select("id, role_key, scope_type, scope_value, can_view, can_edit, can_publish, status").eq("user_id", userId).eq("status", "active");
-    return { id: String(liveAssignments[0].id), user_id: userId, role, roles, capabilities, scopes: (scopes ?? []) as AccessScope[], display_name: (profile?.display_name as string | null | undefined) ?? null, bio: (profile?.bio as string | null | undefined) ?? null, status: (profile?.status as string | null | undefined) ?? "active", created_at: String(profile?.created_at ?? liveAssignments[0].created_at ?? new Date().toISOString()), updated_at: String(profile?.updated_at ?? liveAssignments[0].updated_at ?? new Date().toISOString()) };
+    return { id: String(liveAssignments[0].id), user_id: userId, role, roles: roles.map(normalizeRole), capabilities, scopes: (scopes ?? []) as AccessScope[], display_name: (profile?.display_name as string | null | undefined) ?? null, bio: (profile?.bio as string | null | undefined) ?? null, status: (profile?.status as string | null | undefined) ?? "active", created_at: String(profile?.created_at ?? liveAssignments[0].created_at ?? new Date().toISOString()), updated_at: String(profile?.updated_at ?? liveAssignments[0].updated_at ?? new Date().toISOString()) };
   }
 
   if (assignmentError) console.warn("Durable role lookup failed; defaulting to subscriber:", assignmentError);
