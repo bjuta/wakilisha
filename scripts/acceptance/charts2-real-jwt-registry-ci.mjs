@@ -1512,7 +1512,16 @@ end $g2_existing_policy$;
  end;
  raise notice 'WK_AUTH_MIZIZI_OPERATION_INTERPRETATION_NOTE_REVOKE=PASS';
  end $operation_interpretation$;
+ -- A caught rollback restores an earlier local role/claims snapshot;
+ -- the next acceptance block must explicitly resume as the service worker.
+ set local role service_role;
+ set local request.jwt.claim.role='service_role';
+ set local request.jwt.claims='{"role":"service_role"}';
  do $standing$ begin
+  perform public.mizizi_read_leased_chart_research_context_v1(${q(job.job_id)}::uuid,${q(activeWorker)});
+  raise notice 'WK_AUTH_G2_POST_POLICY_ROLLBACK_LEASE=PASS';
+  perform public.mizizi_read_desk_operational_policy_v1(${j(scope)});
+  raise notice 'WK_AUTH_G2_POST_POLICY_ROLLBACK_SCOPE=PASS';
  if (public.mizizi_read_desk_operational_policy_v1(${j(scope)})->>'revision') is distinct from '1'
  or (${authority("model_disclose",envelope(1,[],[]))}->>'allowed') is distinct from 'true'
  or ${authority("model_disclose",envelope(1,[],[],{model:"fixture-opus"}))} is not null
