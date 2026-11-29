@@ -1585,44 +1585,26 @@ end $g2_existing_policy$;
    select * into strict dispatched from mizizi_private.admit_case_research_job_v1(receiving_case,${q(ws)}::uuid,2,'system:mizizi',
     idempotency,request_digest,${q(chartReason)});
    reset session authorization;
+   -- G2 does not inherit authority across a later source snapshot.
+   -- Require a fresh immutable G1 selection before any worker may claim.
    set local role service_role;
    perform set_config('request.jwt.claim.role','service_role',true);
    perform set_config('request.jwt.claims','{"role":"service_role"}',true);
-   select * into strict claimed from public.mizizi_claim_exact_chart_research_job_v1(dispatched.job_id,receiving_case,${q(ws)}::uuid,2,receiving_worker,300);
-   receiving_context:=public.mizizi_read_leased_chart_research_context_v1(claimed.job_id,receiving_worker);
-   receiving_scope:=jsonb_build_object('jobId',claimed.job_id,'caseId',receiving_case,'workspaceId',${q(ws)},
-    'expectedRevision',2,'workerId',receiving_worker,'leaseExpiresAt',receiving_context->'leaseExpiresAt');
-   reset role;
-   insert into mizizi_private.desk_operational_policy_versions_v1(workspace_id,case_id,revision,expected_revision,
-    membership_sha256,observation_sha256,enabled,authority_ref,credential_sha256,model_ids,question_sha256s,tool_names,
-    max_rounds,max_request_bytes,access_rules,valid_until,shared_native_auto_allowed,public_web_transient_allowed)
-   select workspace_id,case_id,1,2,membership_sha256,observation_sha256,true,'fixture:later-snapshot-owner-review',
-    ${q(credential)},array['fixture-haiku'],array[${q(questionHash)}],array['search_web','read_page'],
-    5,10000,${j(rules)},now()+interval '2 days',true,false
-   from mizizi_private.chart_candidate_subjects_v1 where case_id=receiving_case;
-   set local role service_role;
-   packet:=public.mizizi_read_desk_factual_notes_v1(receiving_scope,array[(agent->>'noteId')::uuid]);
-   if packet is null or jsonb_array_length((packet->>'bodyText')::jsonb->'notes') is distinct from 1
-    or (packet->>'bodyText')::jsonb->'notes'->0->>'caseId' is distinct from ${q(pairedId)}
-    or (packet->>'bodyText')::jsonb->'notes'->0->'sharedAttribution'->>'targetCaseId' is distinct from receiving_case::text
-    or (packet->>'bodyText')::jsonb->'notes'->0->'sharedAttribution'->>'providerTrackId' is distinct from 'admission-youtube_ke-1'
-    or (packet->>'bodyText')::jsonb->'notes'->0->'verified' is distinct from 'false'::jsonb
-    then raise exception 'STOP_AGENT_NOTE_SHARED_PROVIDER_MATCH';end if;
-   set local role authenticated;
-   perform set_config('request.jwt.claim.role','authenticated',true);
-   perform set_config('request.jwt.claim.sub',${q(second.id)},true);
-   perform set_config('request.jwt.claims',${q(JSON.stringify({role:"authenticated",sub:second.id}))},true);
-   if public.admin_mizizi_review_factual_note_v1((agent->>'noteId')::uuid,agent->>'noteSha256',0,
-    'revoked',false,'fixture:later-snapshot-revocation',now()+interval '2 minutes',
-    'I revoke this exact factual note admission.')->>'reviewRevision' is distinct from '1'
-   then raise exception 'STOP_AGENT_NOTE_LATER_SNAPSHOT_REVOKE';end if;
-   set local role service_role;
-   perform set_config('request.jwt.claim.role','service_role',true);
-   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
-   packet:=public.mizizi_read_desk_factual_notes_v1(receiving_scope,array[(agent->>'noteId')::uuid]);
-   if packet is null or jsonb_array_length((packet->>'bodyText')::jsonb->'notes') is distinct from 0
-    then raise exception 'STOP_AGENT_NOTE_LATER_SNAPSHOT_REVOKED';end if;
-   raise notice 'WK_AUTH_MIZIZI_NOTE_LATER_SNAPSHOT_REUSE_REVOCATION=PASS';
+   begin
+    perform mizizi_private.selected_g1_research_case_v2(receiving_case,${q(ws)}::uuid);
+    raise exception 'STOP_G2_LATER_SNAPSHOT_G1_SELECTION_BYPASS';
+   exception when sqlstate '42501' then null;end;
+   begin
+    perform * from public.mizizi_claim_exact_chart_research_job_v2(
+     dispatched.job_id,receiving_case,${q(ws)}::uuid,2,receiving_worker,300);
+    raise exception 'STOP_G2_UNCONFIRMED_LATER_SNAPSHOT_CLAIM';
+   exception when sqlstate '42501' then null;end;
+   if not exists(select 1 from platform_private.jobs
+      where id=dispatched.job_id and status='queued' and attempt_count=0)
+     or exists(select 1 from mizizi_private.research_passes
+      where case_id=receiving_case)
+   then raise exception 'STOP_G2_LATER_SNAPSHOT_DENIAL_SIDE_EFFECT';end if;
+   raise notice 'WK_AUTH_G2_LATER_SNAPSHOT_REQUIRES_NEW_IMMUTABLE_SHORTLIST=PASS';
    raise exception 'Rollback later snapshot fixture' using errcode='ZX002';
   exception when sqlstate 'ZX002' then null;end;
   -- The inner rollback restores the original chart projection and role.
