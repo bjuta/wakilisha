@@ -1739,7 +1739,8 @@ end $g2_existing_policy$;
    or yielded->>'command_receipt_id' is distinct from ${q(job.command_receipt_id)} then raise exception 'STOP_CONTINUATION_YIELD';end if;
   begin perform public.mizizi_read_leased_chart_research_context_v1(${q(job.job_id)}::uuid,${q(activeWorker)});
    raise exception 'STOP_CONTINUATION_OLD_LEASE';exception when sqlstate '55000' then null;end;
-  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v1(
+  perform public.wk_g2_fixture_rotate_worker_grant(${q(job.job_id)}::uuid,${q(losingWorker)});
+  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v2(
    ${q(job.job_id)}::uuid,${q(pairedId)}::uuid,${q(ws)}::uuid,2,${q(losingWorker)},300);
   if resumed.command_receipt_id::text is distinct from ${q(job.command_receipt_id)}
    or resumed.attempt_count<>2 then raise exception 'STOP_CONTINUATION_RECLAIM';end if;
@@ -1790,7 +1791,8 @@ end $g2_existing_policy$;
   if public.mizizi_continue_desk_research_job_v1(fresh_scope,second_fingerprint)->>'job_status' is distinct from 'retry_wait'
    then raise exception 'STOP_RECALL_SECOND_YIELD';end if;
   raise notice 'WK_AUTH_MIZIZI_RECALL_SECOND_YIELD=PASS';
-  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v1(
+  perform public.wk_g2_fixture_rotate_worker_grant(${q(job.job_id)}::uuid,${q(activeWorker)});
+  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v2(
    ${q(job.job_id)}::uuid,${q(pairedId)}::uuid,${q(ws)}::uuid,2,${q(activeWorker)},300);
   fresh_context:=public.mizizi_read_leased_chart_research_context_v1(resumed.job_id,${q(activeWorker)});
   third_scope:=${j(scope)}||jsonb_build_object('workerId',${q(activeWorker)},'leaseExpiresAt',fresh_context->'leaseExpiresAt');
@@ -1836,7 +1838,8 @@ end $g2_existing_policy$;
  begin
   if ${continuationSql(j(scope),continuationFingerprint)}->>'job_status' is distinct from 'retry_wait'
    then raise exception 'STOP_REOPEN_TEST_YIELD';end if;
-  select * into strict v from public.mizizi_claim_exact_chart_research_job_v1(
+  perform public.wk_g2_fixture_rotate_worker_grant(${q(job.job_id)}::uuid,${q(losingWorker)});
+  select * into strict v from public.mizizi_claim_exact_chart_research_job_v2(
    ${q(job.job_id)}::uuid,${q(pairedId)}::uuid,${q(ws)}::uuid,2,${q(losingWorker)},300);
   s:=public.mizizi_read_leased_chart_research_context_v1(v.job_id,${q(losingWorker)});
   p:=(${q(journalBodyFor(deps))}::jsonb||jsonb_build_object('ordinal',2,'question',${q(nextQuestion)},
@@ -1903,7 +1906,8 @@ end $g2_existing_policy$;
  do $reopen_claim$
  declare v record;c jsonb;s jsonb;e jsonb;offer jsonb;rid uuid:=gen_random_uuid();ct text;ch text;rt text;rh text;p text;fp text;bad text;
  begin
- select * into strict v from public.mizizi_claim_exact_chart_research_job_v1(current_setting('wk.reopen_job')::uuid,${q(pairedId)}::uuid,${q(ws)}::uuid,2,${q(activeWorker)},300);
+ perform public.wk_g2_fixture_rotate_worker_grant(current_setting('wk.reopen_job')::uuid,${q(activeWorker)});
+ select * into strict v from public.mizizi_claim_exact_chart_research_job_v2(current_setting('wk.reopen_job')::uuid,${q(pairedId)}::uuid,${q(ws)}::uuid,2,${q(activeWorker)},300);
  if v.attempt_count<>1 or v.max_attempts<>23 then raise exception 'STOP_REOPEN_CUMULATIVE_ATTEMPTS';end if;
  c:=public.mizizi_read_leased_chart_research_context_v1(v.job_id,${q(activeWorker)});
  s:=${j(scope)}||jsonb_build_object('jobId',v.job_id,'leaseExpiresAt',c->'leaseExpiresAt');
@@ -2068,7 +2072,8 @@ end $g2_existing_policy$;
  do $compact_reclaim$ declare s jsonb:=${sharedScopeSql};fresh jsonb;c jsonb;resumed record;b jsonb:=current_setting('wk.compact_batch_binding')::jsonb;
   src jsonb;a jsonb;raw text;receipt jsonb;
  begin
-  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v1((s->>'jobId')::uuid,
+  perform public.wk_g2_fixture_rotate_worker_grant((s->>'jobId')::uuid,${q(losingWorker)});
+  select * into strict resumed from public.mizizi_claim_exact_chart_research_job_v2((s->>'jobId')::uuid,
     (s->>'caseId')::uuid,(s->>'workspaceId')::uuid,2,${q(losingWorker)},300);
   c:=public.mizizi_read_leased_chart_research_context_v1(resumed.job_id,${q(losingWorker)});
   fresh:=s||jsonb_build_object('workerId',${q(losingWorker)},'leaseExpiresAt',c->'leaseExpiresAt');
