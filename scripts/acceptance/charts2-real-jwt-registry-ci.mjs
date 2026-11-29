@@ -769,6 +769,45 @@ export async function verifyCharts2RealJwtRegistryV1({
      p.original_bucket==="charts2-evidence-private-v1"&&p.original_byte_length===1024&&
      p.original_object_key===p.source_key+"/"+p.original_sha256.slice(0,2)+"/"+p.original_sha256+extension;
   }),"STOP_CHART_SCOPED_ORIGINAL_CONTEXT");
+
+ // G2 historical approval must survive the original steward's role ending.
+ // A rollback-only fixture never changes the durable real JWT evidence.
+ sql(`begin;
+  update public.user_role_assignments set expires_at=now()-interval '2 minutes'
+    where user_id='${winner.id}'::uuid and status='active';
+  set local role service_role;
+  set local request.jwt.claim.role='service_role';
+  do $g2_signout$ declare c jsonb;begin
+    c:=public.mizizi_read_leased_chart_research_context_v1('${job.job_id}'::uuid,'${workerA}');
+    if c->>'caseId' is distinct from '${pairedId}'
+      then raise exception 'STOP_G2_HISTORICAL_APPROVAL_RESUME';end if;
+  end $g2_signout$;
+  rollback;`);
+ // Revocation is its own execution authority. The old approving signature
+ // cannot replace the separately required, now-revoked worker grant.
+ sql(`begin;
+  set local role authenticated;
+  set local request.jwt.claim.role='authenticated';
+  set local request.jwt.claim.sub='${second.id}';
+  select public.admin_mizizi_revoke_chart_research_execution_v2(
+   '${issuedGrant.grantId}'::uuid,'CI fixture: explicitly revoke the selected G2 worker grant.');
+  reset role;
+  set local role service_role;
+  set local request.jwt.claim.role='service_role';
+  do $g2_revoked$ begin
+    begin
+      perform public.mizizi_read_leased_chart_research_context_v1('${job.job_id}'::uuid,'${workerA}');
+      raise exception 'STOP_G2_REVOKED_WORKER_STILL_READABLE';
+    exception when sqlstate '42501' then null;end;
+    if not exists (select 1 from mizizi_private.chart_research_worker_grants_v2
+      where id='${issuedGrant.grantId}'::uuid
+        and revoked_by='${second.id}'::uuid
+        and revocation_reason='CI fixture: explicitly revoke the selected G2 worker grant.')
+      then raise exception 'STOP_G2_REVOKE_AUDIT_INCOMPLETE';end if;
+  end $g2_revoked$;
+  rollback;`);
+ console.log("WK_AUTH_G2_HISTORICAL_STEWARD_SIGNOUT_SURVIVES_REVOKED_EXECUTION_DENIED=PASS");
+
  // Genuine JWT note readback, scoped to this current worker lease.
  let standingNoteRef;
  {
