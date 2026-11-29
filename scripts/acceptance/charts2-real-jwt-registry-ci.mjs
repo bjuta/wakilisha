@@ -1633,6 +1633,7 @@ end $g2_existing_policy$;
     on x.source_key=r.source_key and x.old_sha=r.original_sha256;
    get diagnostics inserted=row_count;
    if inserted<>2 then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_RECEIPTS';end if;
+   raise notice 'WK_AUTH_G2_LATER_RECEIPTS=PASS';
    material:=platform_private.charts2_compute_private_freeze_v1(true);
    select jsonb_agg(jsonb_build_object('disposition',v->>'disposition',
     'positions',jsonb_build_array(v-'title'-'artist'-'provider_track_id'-'disposition')))
@@ -1643,6 +1644,7 @@ end $g2_existing_policy$;
     or exists(select 1 from jsonb_array_elements(material->'investigation_positions') v
       where v->>'original_sha256' in (repeat('1',64),repeat('3',64)))
    then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_PROJECTION';end if;
+   raise notice 'WK_AUTH_G2_LATER_PROJECTION=PASS';
    set local role authenticated;
    perform set_config('request.jwt.claim.role','authenticated',true);
    perform set_config('request.jwt.claim.sub',${q(first.id)},true);
@@ -1650,13 +1652,16 @@ end $g2_existing_policy$;
    admission:=public.admin_mizizi_admit_chart_candidates_v1(material->>'input_sha256',groups);
    if admission->>'created' is distinct from '200' or admission->>'jobs_dispatched' is distinct from '0'
     then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_ADMISSION';end if;
+   raise notice 'WK_AUTH_G2_LATER_ADMISSION=PASS';
    reset role;
    select p.case_id into strict receiving_case from mizizi_private.chart_candidate_positions_v1 p
     where p.workspace_id=${q(ws)}::uuid and p.source_key='youtube_ke' and p.rank=1 and p.original_sha256=repeat('6',64);
    if receiving_case=${q(pairedId)}::uuid then raise exception 'STOP_AGENT_NOTE_NEW_CASE_ID';end if;
+   raise notice 'WK_AUTH_G2_LATER_CASE=PASS';
    set local role authenticated;
    if public.admin_mizizi_begin_chart_case_research_v1(receiving_case,1,material->>'input_sha256',${q(ack)})->>'revision' is distinct from '2'
     then raise exception 'STOP_AGENT_NOTE_RECEIVER_TRANSITION';end if;
+   raise notice 'WK_AUTH_G2_LATER_TRANSITION=PASS';
    reset role;
    idempotency:='mizizi.case_research_v1.'||receiving_case::text||'.2';
    request_digest:=encode(sha256(convert_to(concat_ws(chr(10),receiving_case::text,${q(ws)},'2','read_only_research',${q(chartReason)}),'UTF8')),'hex');
@@ -1665,6 +1670,7 @@ end $g2_existing_policy$;
     idempotency,request_digest,${q(chartReason)});
    reset session authorization;
    -- G2 does not inherit authority across a later source snapshot.
+   raise notice 'WK_AUTH_G2_LATER_JOB=PASS';
    -- Require a fresh immutable G1 selection before any worker may claim.
    set local role service_role;
    perform set_config('request.jwt.claim.role','service_role',true);
@@ -1673,11 +1679,13 @@ end $g2_existing_policy$;
     perform mizizi_private.selected_g1_research_case_v2(receiving_case,${q(ws)}::uuid);
     raise exception 'STOP_G2_LATER_SNAPSHOT_G1_SELECTION_BYPASS';
    exception when sqlstate '42501' then null;end;
+   raise notice 'WK_AUTH_G2_LATER_G1_DENIAL=PASS';
    begin
     perform * from public.mizizi_claim_exact_chart_research_job_v2(
      dispatched.job_id,receiving_case,${q(ws)}::uuid,2,receiving_worker,300);
     raise exception 'STOP_G2_UNCONFIRMED_LATER_SNAPSHOT_CLAIM';
    exception when sqlstate '42501' then null;end;
+   raise notice 'WK_AUTH_G2_LATER_CLAIM_DENIAL=PASS';
    if not exists(select 1 from platform_private.jobs
       where id=dispatched.job_id and status='queued' and attempt_count=0)
      or exists(select 1 from mizizi_private.research_passes
