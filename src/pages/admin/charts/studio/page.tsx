@@ -101,6 +101,22 @@ type RegistryTrack = {
   }>;
   provider_keys: string[];
 };
+type ShortlistProposal = {
+  contract:"charts2-research-shortlist/v1";
+  algorithm_version:string;membership_sha256:string;input_sha256:string;
+  chart_program_id:string;chart_length:number;reserve_allowance:number;
+  reserve_rule:"ceil(chart_length/4)";
+  primaries:Array<{slot:number;identity_type:"canonical_track"|"hypothesis";
+    identity_key:string;qualified_existing:boolean;research_required:boolean;
+    score_units:number;source_count:number}>;
+  reserves:Array<{slot:number;identity_type:"hypothesis";identity_key:string;
+    qualified_existing:false;research_required:true;
+    score_units:number;source_count:number}>;
+  qualified_existing_count:number;research_primary_count:number;reserve_count:number;
+  total_positions:number;blocked_group_count:number;
+  deep_research_authorized:false;batch_budget_approved:false;
+  jobs_dispatched:0;can_publish:false;
+};
 type RegistryDiscoveryPosition = EvidenceRow & {
   candidate_count:number;
   credit_evidence:"artist_not_supplied"|"artist_credit_agrees"|"artist_credit_unconfirmed";
@@ -219,6 +235,14 @@ export default function ChartsStudioPage() {
   const [registrySearchAttempted,setRegistrySearchAttempted]=useState(false);
   const registrySearchSequence=useRef(0);
   const [selectedTrack,setSelectedTrack]=useState<RegistryTrack|null>(null);
+  const [shortlist,setShortlist]=useState<ShortlistProposal|null>(null);
+  const [shortlistError,setShortlistError]=useState("");
+  const [shortlistLoading,setShortlistLoading]=useState(false);
+  const [shortlistConsent,setShortlistConsent]=useState(false);
+  const [shortlistConfirming,setShortlistConfirming]=useState(false);
+  const [shortlistReceipt,setShortlistReceipt]=useState<{id:string;membership_sha256:string;
+    input_sha256:string;replayed:boolean;research_authorized:false;
+    approved_provider_calls:0;jobs_dispatched:0;can_publish:false}|null>(null);
   const [registryDiscovery,setRegistryDiscovery]=useState<{preview:Preview;result:RegistryDiscovery}|null>(null);
   const [registryDiscoveryError,setRegistryDiscoveryError]=useState("");
   const [registryDiscoveryLoading,setRegistryDiscoveryLoading]=useState(false);
@@ -283,6 +307,7 @@ export default function ChartsStudioPage() {
 
 
   const refresh=useCallback(async()=>{
+    setShortlist(null);setShortlistError("");setShortlistConsent(false);setShortlistReceipt(null);
     setLoading(true);setError("");
     try {setSnapshot(await invokeStudio("studio_preview") as StudioResponse);}
     catch(e){setError(e instanceof Error?e.message:"studio_load_failed");}
@@ -933,6 +958,94 @@ export default function ChartsStudioPage() {
           <p className="mt-2 text-[12px] text-wk-text-muted">
             Search the Registry from a selected chart position. Missing Track and Artist
             intake will be connected here through governed, receipt-bound handoffs.
+          </p>
+        </WkSurface>
+        <WkSurface className="space-y-3 p-4">
+          <h3 className="text-[15px] font-black text-wk-text">Clean chart candidates</h3>
+          <p className="text-[12px] text-wk-text-muted">
+            Privately preview one bounded research shortlist from five verified originals.
+            This is a scheduling proposal, not approval, spending authority, a Registry
+            identity decision or a published chart. Only source-qualified candidates appear.
+          </p>
+          <button type="button" className={buttonPrimary}
+            disabled={!admin.can("manage_registry")||!admin.can("manage_charts")||
+              !!busy||loading||shortlistLoading}
+            onClick={()=>{
+              setShortlist(null);setShortlistError("");setShortlistConsent(false);setShortlistReceipt(null);setShortlistLoading(true);
+              void invokeStudio("studio_mizizi_shortlist",{}).then(raw=>{
+                const next=raw as ShortlistProposal;
+                if(next.contract!=="charts2-research-shortlist/v1"||
+                  next.chart_program_id!=="top100"||
+                  !Number.isSafeInteger(next.chart_length)||next.chart_length<1||
+                  next.reserve_allowance!==Math.ceil(next.chart_length/4)||
+                  next.total_positions!==600||
+                  next.primaries?.length!==next.chart_length||
+                  next.reserves?.length>next.reserve_allowance||
+                  next.deep_research_authorized!==false||
+                  next.jobs_dispatched!==0||next.can_publish!==false)
+                  throw new Error("Private shortlist readback is incomplete.");
+                setShortlist(next);
+              }).catch(e=>setShortlistError(e instanceof Error?e.message:
+                "Shortlist unavailable.")).finally(()=>setShortlistLoading(false));
+            }}>{shortlistLoading?"Verifying original receipts…":"Clean chart candidates"}</button>
+          {shortlistError&&<p role="alert" className="text-[12px] text-wk-warning">{shortlistError}</p>}
+          {shortlist&&<div className="space-y-2 text-[12px] text-wk-text">
+            <p className="font-bold">{shortlist.primaries.length} primary slots, {shortlist.reserve_count} reserves (up to {shortlist.reserve_allowance}, 25% rounded up), {shortlist.qualified_existing_count} already-qualified Tracks.</p>
+            <p>{shortlist.research_primary_count} primary research hypotheses. No research jobs dispatched and no budget approved.</p>
+            <p className="break-all font-mono text-[11px] text-wk-text-muted">Membership SHA-256: {shortlist.membership_sha256}</p>
+            <WkDisclosure summary="Inspect ordered primary and reserve selection" className="text-[12px] text-wk-text-muted"
+              triggerClassName="min-h-11 font-bold text-wk-text underline underline-offset-4">
+              <ol className="space-y-1 pt-2">
+                {[...shortlist.primaries,...shortlist.reserves].map(item=><li key={item.slot}>
+                  #{item.slot} · {item.qualified_existing?"Existing canonical Track":"Review hypothesis"} · {item.source_count??"?"} source positions · {item.score_units} credit units
+                </li>)}
+              </ol>
+            </WkDisclosure>
+          </div>}
+          {shortlist&&!shortlistReceipt&&<div className="space-y-3 border-t border-wk-border pt-3">
+            <label className="flex items-start gap-2 text-[12px] text-wk-text">
+              <input type="checkbox" className="mt-1" checked={shortlistConsent}
+                onChange={event=>setShortlistConsent(event.target.checked)}
+                disabled={shortlistConfirming||!!busy||loading}/>
+              <span>I confirm this exact private shortlist. I do not authorize research, spending,
+                Registry changes, or publication.</span>
+            </label>
+            <button type="button" className={buttonPrimary}
+              disabled={!shortlistConsent||!admin.can("manage_registry")||
+                !admin.can("manage_charts")||shortlistConfirming||shortlistLoading||
+                !!busy||loading}
+              onClick={()=>{
+                setShortlistError("");setShortlistConfirming(true);
+                const acknowledgement="I confirm this exact private shortlist. I do not authorize research, spending, Registry changes, or publication.";
+                void invokeStudio("studio_mizizi_confirm_shortlist",{
+                  expected_input_sha256:shortlist.input_sha256,
+                  expected_membership_sha256:shortlist.membership_sha256,
+                  acknowledgement,
+                }).then(raw=>{
+                  const data=raw as {contract:string;record:{id:string;
+                    membership_sha256:string;input_sha256:string;replayed:boolean;
+                    research_authorized:false;approved_provider_calls:0;
+                    jobs_dispatched:0;can_publish:false}};
+                  if(data?.contract!=="charts2-research-shortlist-confirmation/v1"||
+                    data.record?.membership_sha256!==shortlist.membership_sha256||
+                    data.record?.input_sha256!==shortlist.input_sha256||
+                    data.record?.research_authorized!==false||
+                    Number(data.record?.approved_provider_calls)!==0||
+                    data.record?.jobs_dispatched!==0||data.record?.can_publish!==false)
+                    throw new Error("Private shortlist confirmation was not verified.");
+                  setShortlistReceipt(data.record);
+                  setShortlistConsent(false);
+                }).catch(e=>setShortlistError(e instanceof Error?e.message:
+                  "Private shortlist confirmation unavailable.")).finally(()=>setShortlistConfirming(false));
+              }}>{shortlistConfirming?"Confirming Shortlist…":"Confirm Private Shortlist"}</button>
+          </div>}
+          {shortlistReceipt&&<div className="space-y-1 text-[12px] text-wk-text">
+            <p className="font-bold">Private shortlist confirmed.</p>
+            <p>{shortlistReceipt.replayed?"Existing immutable record verified.":"New immutable record stored."} No research jobs or spending approved.</p>
+            <p className="break-all font-mono text-[11px] text-wk-text-muted">Confirmation ID: {shortlistReceipt.id}</p>
+          </div>}
+          <p className="text-[11px] text-wk-text-muted">
+            Research approval and provider spending remain disabled. This only records the reviewed private shortlist.
           </p>
         </WkSurface>
         {currentShazamReviews.length>0 &&

@@ -1,4 +1,5 @@
 import {describe,expect,it} from "vitest";
+import {buildCharts2ShortlistProposalV1} from "../../supabase/functions/_shared/charts2-shortlist-v1.mjs";
 import {inspectCharts2FrozenEditionProjectionV1} from "../../supabase/functions/_shared/charts2-publication-bridge-v1.mjs";
 import {buildCharts2PrivateNativeReviewV1,buildCharts2RegistryDiscoveryV1,readCharts2RegistryDiscoveryV1,createCharts2RegistryCatalogueCohortV1,buildCharts2InvestigationInputV1,verifyCharts2InvestigationParityV1} from "../../supabase/functions/_shared/charts2-private-native-review-v1.mjs";
 import {suggestRecordingReviewGroups,buildRecordingInvestigationGroups,bindRecordingInvestigationGroups} from "../../src/services/chartsPrivate/recordingReviewSuggestions";
@@ -1399,5 +1400,70 @@ describe("Shared Registry-first catalogue transport",()=>{
     ] as const){
       await expect(readCharts2RegistryDiscoveryV1(client(options).server,unresolved)).rejects.toThrow(code);
     }
+  });
+});
+
+
+describe("Charts2 G1 bounded research shortlist (read-only)",()=>{
+  it("uses all 600 positions with qualified Tracks, stable ordered 100+25 and no dispatch",async()=>{
+    const receipts=fullReceipts();
+    const snapshot={contract:"charts2-private-studio/v1",receipts,
+      registry_links:[link("apple_ke",1,200),link("mdundo_ke",1,201)],
+      observation_reviews:[]};
+    const input=buildCharts2InvestigationInputV1(snapshot);
+    const groups=bindRecordingInvestigationGroups(input);
+    const scored=score(receipts,snapshot.registry_links);
+    const chart_program={id:"top100",series_slug:"top100",market_slug:"KE",chart_size:100};
+    const payload={input,groups,candidates:scored.candidates,input_sha256:"a".repeat(64),
+      methodology:CHARTS2_PRIVATE_METHODOLOGY_V1,chart_program};
+    const selected=await buildCharts2ShortlistProposalV1(payload);
+    expect(selected.chart_length).toBe(100);
+    expect(selected.reserve_allowance).toBe(25);
+    expect(selected.primaries).toHaveLength(100);
+    expect(selected.reserves).toHaveLength(25);
+    const fifty=await buildCharts2ShortlistProposalV1({...payload,
+      chart_program:{...chart_program,id:"top50",series_slug:"top50",chart_size:50}});
+    expect(fifty.primaries).toHaveLength(50);
+    expect(fifty.reserve_allowance).toBe(13);
+    expect(fifty.reserves).toHaveLength(13);
+    expect(fifty.reserves[0].slot).toBe(51);
+    expect(fifty.membership_sha256).not.toBe(selected.membership_sha256);
+    const twenty=await buildCharts2ShortlistProposalV1({...payload,
+      chart_program:{...chart_program,id:"top20",series_slug:"top20",chart_size:20}});
+    expect(twenty.primaries).toHaveLength(20);
+    expect(twenty.reserves).toHaveLength(5);
+    expect(twenty.reserve_allowance).toBe(5);
+    expect(selected.total_positions).toBe(600);
+    expect(selected.qualified_existing_count).toBe(2);
+    expect(selected.research_primary_count).toBe(98);
+    expect(selected.jobs_dispatched).toBe(0);
+    expect(selected.deep_research_authorized).toBe(false);
+    expect(selected.can_publish).toBe(false);
+    expect(selected.primaries.filter(row=>row.qualified_existing)).toHaveLength(2);
+    const again=await buildCharts2ShortlistProposalV1({...payload,
+      input:{...input,sources:[...input.sources].reverse(),unresolved:[...input.unresolved].reverse()},
+      groups:[...groups].reverse(),candidates:[...scored.candidates].reverse()});
+    expect(again.membership_sha256).toBe(selected.membership_sha256);
+    await expect(buildCharts2ShortlistProposalV1({...payload,groups:groups.slice(1)}))
+      .rejects.toThrow("charts2_shortlist_partition_incomplete");
+    const tampered=structuredClone(groups);
+    tampered.find(row=>row.disposition==="research")!.observations[0].title="Forged";
+    await expect(buildCharts2ShortlistProposalV1({...payload,groups:tampered}))
+      .rejects.toThrow("charts2_shortlist_group_disagreement");
+  });
+  it("exposes a capability-gated read-only shortlist, not new research approval",()=>{
+    expect(STUDIO_WORKER).toContain('if(mode==="studio_mizizi_shortlist")');
+    expect(STUDIO_WORKER).toContain('.eq("id","top100").single()');
+    expect(STUDIO_WORKER).toContain('return (await prepareMiziziChartCandidates(server)).shortlist');
+    expect(STUDIO_PAGE).toContain('invokeStudio("studio_mizizi_shortlist",{})');
+    expect(STUDIO_WORKER).toContain('if(mode==="studio_mizizi_confirm_shortlist")');
+    expect(STUDIO_WORKER).toContain('authClient.rpc("admin_charts2_record_research_shortlist_v1"');
+    expect(STUDIO_WORKER).not.toContain('server.rpc("admin_charts2_record_research_shortlist_v1"');
+    expect(STUDIO_WORKER).toContain('charts2_manage_charts_required');
+    expect(STUDIO_WORKER).toContain('charts2_shortlist_serialization_disagreement');
+    expect(STUDIO_WORKER).toContain('charts2_shortlist_sql_receipt_invalid');
+    expect(STUDIO_PAGE).toContain('invokeStudio("studio_mizizi_confirm_shortlist"');
+    expect(STUDIO_PAGE).toContain('Confirm Private Shortlist');
+    expect(STUDIO_PAGE).toContain('Research approval and provider spending remain disabled.');
   });
 });

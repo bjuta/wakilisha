@@ -22,6 +22,13 @@ function roleBlock(
     ),
   );
 
+  if (!match && role === "administrator" && source.includes("administrator: ADMINISTRATOR_CAPABILITIES,")) {
+    const named = source.match(
+      /const ADMINISTRATOR_CAPABILITIES: Capability\[\] = \[(.*?)\];/s,
+    );
+    if (named) return named[1];
+  }
+
   if (!match) {
     throw new Error(
       `Capability matrix row missing: ${role}`,
@@ -63,6 +70,13 @@ describe("Article trust capability parity", () => {
     );
     expect(source).toContain(
       "await fetchRoleCapabilities(roles)",
+    );
+    // Custom Preview role keys must reach the DB grant reader unchanged.
+    expect(source).toContain(
+      "const roles = liveAssignments.map((row) => row.role_key as UserRole);",
+    );
+    expect(source).toContain(
+      "const role = primaryRole(roles.map(normalizeRole));",
     );
     expect(source).toContain(
       "if (error || !data)",
