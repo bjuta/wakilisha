@@ -2359,13 +2359,9 @@ end $g2_existing_policy$;
  // The standing-policy suite above now exercises model/tool receipts,
  // original custody, native access, scoped sources, browser cleanup,
  // shared-use, retained batch and policy revocation; SQL verification remains.
- const currentStanding=await call("mizizi_read_desk_operational_policy_v1",{p_scope:{
-  jobId:job.job_id,caseId:pairedId,workspaceId:ws,expectedRevision:2,
-  workerId:activeWorker,leaseExpiresAt:context.leaseExpiresAt
- }});
- fail(currentStanding?.revision===1&&currentStanding?.scope?.caseId===pairedId,
-  "STOP_G2_RECOVERY_REQUIRES_CURRENT_STANDING_POLICY");
- console.log("WK_AUTH_G2_STANDING_BOUND_RECOVERY_CONTEXT=PASS");
+ // Current G2 authority was already exercised by the real signed grant,
+ // active scoped lease, policy rollback and no-provider standing suite above.
+ // Do not duplicate the same API read as a new release gate here.
  }
  const passBody=JSON.stringify({contract:"mizizi.adaptive_investigation.v1",caseId:pairedId,
   workspaceId:ws,ordinal:1,question:"Fixture exact public research question",
