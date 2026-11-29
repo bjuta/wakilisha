@@ -468,6 +468,59 @@ export async function verifyCharts2RealJwtRegistryV1({
    "STOP_MIZIZI_ADMISSION_SCORING_CHANGED");
  console.log("WK_AUTH_MIZIZI_CHART_CANDIDATES_FULL_PARTITION_CONCURRENT_IDEMPOTENT_NO_REGISTRY_WRITE=PASS");
 
+ // G2 begins from the exact immutable G1 decision, not an arbitrary case.
+ // Use the same scoring kernel and genuine steward RPC as the actual Studio.
+ const {buildCharts2ShortlistProposalV1}=await import(
+   "../../supabase/functions/_shared/charts2-shortlist-v1.mjs");
+ const {CHARTS2_PRIVATE_METHODOLOGY_V1}=await import(
+   "../../supabase/functions/_shared/charts2-private-scoring-v1.mjs");
+ const g1Sources=JSON.parse(sql(`select jsonb_agg(jsonb_build_object(
+   'source_key',r.source_key,'receipt_id',r.id,'original_sha256',r.original_sha256,
+   'observed_depth',r.observed_depth) order by r.source_key)::text
+   from platform_private.charts2_capture_receipts_v1 r
+   join jsonb_array_elements(platform_private.charts2_compute_private_freeze_v1(true)->'source_receipts') v
+     on v->>'receipt_id'=r.id::text;`));
+ fail(g1Sources?.length===5,"STOP_CHART_G2_G1_EXACT_FIVE_SOURCES");
+ const g1Lookup=new Map(material.investigation_positions.map(p=>[p.receipt_id+":"+p.rank,p]));
+ const g1Groups=workload.map(g=>{
+   const observations=g.positions.map(p=>g1Lookup.get(p.receipt_id+":"+p.rank));
+   fail(observations.every(Boolean),"STOP_CHART_G2_G1_COORDINATE_PARITY");
+   const ordered=[...observations].sort((a,b)=>
+     Number(!a.provider_track_id)-Number(!b.provider_track_id) ||
+     a.source_key.localeCompare(b.source_key) || a.rank-b.rank);
+   return {disposition:g.disposition,key:ordered.map(p=>
+     p.source_key+":"+p.receipt_id+":"+p.rank).join("|"),observations};
+ });
+ const g1Input={contract:"charts2-investigation-input/v1",
+   total_positions:600,sources:g1Sources,
+   resolved_positions:600-material.investigation_positions.length,
+   unresolved:material.investigation_positions.filter(p=>p.disposition==="research"),
+   conflicts:material.investigation_positions.filter(p=>p.disposition==="blocked"),
+   can_publish:false,methodology_version:material.methodology_version,
+   scoring_policy_version:material.scoring_policy_version};
+ const g1=await buildCharts2ShortlistProposalV1({input:g1Input,groups:g1Groups,
+   candidates:material.ranking,input_sha256:material.input_sha256,
+   methodology:CHARTS2_PRIVATE_METHODOLOGY_V1,
+   chart_program:{id:"top100",series_slug:"top100",market_slug:"KE",chart_size:100}});
+ const g1Membership=JSON.stringify({
+   contract:g1.contract,algorithm_version:g1.algorithm_version,
+   chart_program_id:g1.chart_program_id,chart_length:g1.chart_length,
+   reserve_allowance:g1.reserve_allowance,reserve_rule:g1.reserve_rule,
+   input_sha256:g1.input_sha256,methodology_version:g1.methodology_version,
+   scoring_policy_version:g1.scoring_policy_version,sources:g1.sources,
+   primaries:g1.primaries,reserves:g1.reserves});
+ fail(createHash("sha256").update(g1Membership).digest("hex")===g1.membership_sha256,
+   "STOP_CHART_G2_G1_SERIALIZATION");
+ const g1Receipt=await accept(first.user,"admin_charts2_record_research_shortlist_v1",{
+   p_membership_json_text:g1Membership,p_expected_membership_sha256:g1.membership_sha256},
+   "STOP_CHART_G2_G1_SIGNED_CONFIRMATION");
+ fail(g1Receipt.primary_count===100&&g1Receipt.reserve_count===25&&
+   g1Receipt.membership_sha256===g1.membership_sha256&&
+   g1Receipt.research_authorized===false&&g1Receipt.approved_provider_calls===0&&
+   Number(g1Receipt.approved_spend_usd)===0,"STOP_CHART_G2_G1_RECORDED_AUTHORITY");
+ console.log("WK_AUTH_CHART_G2_REAL_SIGNED_G1_SHORTLIST_CONFIRMATION=PASS");
+
+
  // Real human transition is separate from the narrow shared job broker.
  // Queue admission below uses local SET SESSION AUTHORIZATION simulation,
  // not a claim of genuine hosted JIT connectivity or provider research.
