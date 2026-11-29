@@ -1090,6 +1090,11 @@ BEGIN
    OR has_table_privilege('anon','mizizi_private.chart_research_worker_grants_v2','SELECT')
    OR has_table_privilege('authenticated','mizizi_private.chart_research_worker_grants_v2','SELECT')
    OR has_table_privilege('service_role','mizizi_private.chart_research_worker_grants_v2','INSERT')
+   OR NOT EXISTS (SELECT 1 FROM pg_index ix JOIN pg_class idx ON idx.oid=ix.indexrelid
+      WHERE ix.indrelid='mizizi_private.chart_research_worker_grants_v2'::regclass
+        AND idx.relname='charts2_g2_one_unrevoked_worker_per_job_v2'
+        AND ix.indisunique AND ix.indpred IS NOT NULL
+        AND position('revoked_at IS NULL' in pg_get_expr(ix.indpred,ix.indrelid))>0)
    OR has_function_privilege('anon','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
    OR has_function_privilege('authenticated','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
    OR NOT has_function_privilege('service_role','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
