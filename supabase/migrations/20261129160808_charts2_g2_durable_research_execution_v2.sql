@@ -32,7 +32,12 @@ create table mizizi_private.chart_research_worker_grants_v2(
   granted_at timestamptz not null default pg_catalog.clock_timestamp(),
   valid_until timestamptz not null,
   revoked_at timestamptz,
-  check(revoked_at is null or revoked_at>=granted_at)
+  revoked_by uuid,
+  revocation_reason text,
+  check((revoked_at is null and revoked_by is null and revocation_reason is null) or
+    (revoked_at>=granted_at and revoked_by is not null and
+     length(revocation_reason) between 16 and 500 and
+     btrim(revocation_reason)=revocation_reason))
 );
 -- Retain revoked grant history, permit a later steward to reissue for a
 -- recovered job, and forbid simultaneous unrevoked worker authorities.
@@ -50,7 +55,8 @@ returns trigger language plpgsql security invoker set search_path=pg_catalog as 
 begin
  if tg_op='DELETE' or (tg_op='UPDATE' and
   (old.revoked_at is not null or new.revoked_at is null
-   or (to_jsonb(new)-'revoked_at') is distinct from (to_jsonb(old)-'revoked_at')))
+   or (to_jsonb(new)-'revoked_at'-'revoked_by'-'revocation_reason') is distinct from
+       (to_jsonb(old)-'revoked_at'-'revoked_by'-'revocation_reason')))
  then raise exception 'Immutable chart worker grant; revocation only' using errcode='42501';end if;
  if tg_op='UPDATE' and new.revoked_at<clock_timestamp()-interval '5 seconds'
  then raise exception 'Invalid chart worker revocation time' using errcode='22023';end if;
@@ -180,7 +186,8 @@ begin
  select * into g from mizizi_private.chart_research_worker_grants_v2 where id=p_grant_id for update;
  if not found then raise exception 'Worker grant not found' using errcode='42501';end if;
  update mizizi_private.chart_research_worker_grants_v2
- set revoked_at=pg_catalog.clock_timestamp() where id=p_grant_id and revoked_at is null;
+ set revoked_at=pg_catalog.clock_timestamp(),revoked_by=actor,revocation_reason=p_reason
+ where id=p_grant_id and revoked_at is null;
  return true;
 end $revoke$;
 revoke all on function public.admin_mizizi_revoke_chart_research_execution_v2(uuid,text)
