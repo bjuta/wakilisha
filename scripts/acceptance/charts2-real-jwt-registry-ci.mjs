@@ -789,6 +789,7 @@ export async function verifyCharts2RealJwtRegistryV1({
   set local role authenticated;
   set local request.jwt.claim.role='authenticated';
   set local request.jwt.claim.sub='${second.id}';
+  set local request.jwt.claims='${JSON.stringify({role:"authenticated",sub:second.id})}';
   select public.admin_mizizi_revoke_chart_research_execution_v2(
    '${issuedGrant.grantId}'::uuid,'CI fixture: explicitly revoke the selected G2 worker grant.');
   reset role;
