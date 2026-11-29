@@ -1003,13 +1003,14 @@ export default function ChartsStudioPage() {
             </WkDisclosure>
           </div>}
           {shortlist&&!shortlistReceipt&&<div className="space-y-3 border-t border-wk-border pt-3">
-            <label className="flex items-start gap-2 text-[12px] text-wk-text">
-              <input type="checkbox" className="mt-1" checked={shortlistConsent}
-                onChange={event=>setShortlistConsent(event.target.checked)}
-                disabled={shortlistConfirming||!!busy||loading}/>
-              <span>I confirm this exact private shortlist. I do not authorize research, spending,
-                Registry changes, or publication.</span>
-            </label>
+            <WkCheckbox checked={shortlistConsent} onChange={setShortlistConsent}
+              disabled={shortlistConfirming||!!busy||loading}
+              className="w-full items-start text-[12px]">
+              <span className="block min-w-0 whitespace-normal leading-relaxed">
+                I confirm this exact private shortlist. I do not authorize research, spending,
+                Registry changes, or publication.
+              </span>
+            </WkCheckbox>
             <button type="button" className={buttonPrimary}
               disabled={!shortlistConsent||!admin.can("manage_registry")||
                 !admin.can("manage_charts")||shortlistConfirming||shortlistLoading||
