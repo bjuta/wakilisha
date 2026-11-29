@@ -1523,48 +1523,28 @@ end $g2_existing_policy$;
   perform public.mizizi_read_desk_operational_policy_v1(${j(scope)});
   raise notice 'WK_AUTH_G2_POST_POLICY_ROLLBACK_SCOPE=PASS';
  if (public.mizizi_read_desk_operational_policy_v1(${j(scope)})->>'revision') is distinct from '1' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_1';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_1=PASS';
  if (${authority("model_disclose",envelope(1,[],[]))}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_2';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_2=PASS';
  if ${authority("model_disclose",envelope(1,[],[],{model:"fixture-opus"}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_3';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_3=PASS';
  if ${authority("model_disclose",envelope(1,[],[],{questionSha256:hash("unapproved question")}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_4';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_4=PASS';
  if ${authority("model_disclose",envelope(1,[],[],{questionSha256:nextQuestionHash}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_5';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_5=PASS';
  if (${authority("tool_execute",{scope,call:{name:"search_web",input:{query:refinedQuery}}})}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_6';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_6=PASS';
  if (${searchGrant(refinedQuery)}->>'publicQueryAllowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_7';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_7=PASS';
  if ${searchGrant(context.positions[0].title+" private notes")} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_8';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_8=PASS';
  if ${authority("tool_execute",{scope,call:{name:"search_web",input:{query:"unapproved private question"}}})} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_9';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_9=PASS';
  if ${authority("tool_execute",{scope,call:{name:"search_news",input:{query:context.positions[0].title}}})} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_10';end if;
- raise notice 'WK_AUTH_G2_STANDING_CHECK_10=PASS';
  if ${append(searchArgs)} is not null then raise exception 'STOP_STANDING_UNAUTHORIZED_TOOL_ADMITTED';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_1=PASS';
  if (${authority("tool_execute",searchCall)}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_SEARCH_GRANT';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_2=PASS';
  if (${append(searchArgs)}->>'outcome') is distinct from 'created' then raise exception 'STOP_STANDING_SEARCH_ADMISSION';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_3=PASS';
  if (${authority("tool_execute",readCall)}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_DYNAMIC_LEAD';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_4=PASS';
  if ${access("native_acquire",{url:"https://archive.org/unreviewed/fixture",descriptor:{},callSha256:readHash,hopSha256:hopHash})} is not null
  or ${access("native_acquire",{url,descriptor:{},callSha256:hash("other call"),hopSha256:hopHash})} is not null
  or ${append(standingPage)} is not null then raise exception 'STOP_STANDING_ACCESS_DEFAULT_DENY';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_5=PASS';
  if (${grantNative}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_NATIVE_GRANT';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_6=PASS';
  if ${append(standingPage)} is not null then raise exception 'STOP_STANDING_MISSING_EXAMINATION';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_7=PASS';
  if (${grantText}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_EXAMINATION_GRANT';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_8=PASS';
  if (${append(standingPage)}->>'outcome') is distinct from 'created' then raise exception 'STOP_STANDING_NATIVE_ADMISSION';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_9=PASS';
  if (${authority("model_disclose",envelope(3,[standingPageId],deps))}->>'allowed') is distinct from 'true'
  then raise exception 'STOP_STANDING_DYNAMIC_MODEL_TRANSCRIPT';end if;
-  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_10=PASS';
  -- Agent note authoring and recall share the same exact source/journal.
  -- Roll back the fixture so the original continuation tests stay unchanged.
  declare pass jsonb;bad jsonb;t text;fp text;outcome text;packet jsonb;agent jsonb;note_count integer;
@@ -1579,14 +1559,11 @@ end $g2_existing_policy$;
    perform * from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,encode(sha256(convert_to(t,'UTF8')),'hex'),null);
    raise exception 'STOP_AGENT_NOTE_FOREIGN_SOURCE';
   exception when insufficient_privilege then null;end;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_NEGATIVE=PASS';
   t:=pass::text;fp:=encode(sha256(convert_to(t,'UTF8')),'hex');
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'created' then raise exception 'STOP_AGENT_NOTE_APPEND';end if;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_APPEND=PASS';
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'replayed' then raise exception 'STOP_AGENT_NOTE_REPLAY';end if;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_REPLAY=PASS';
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)});
   select count(*),max(v::text)::jsonb into note_count,agent from jsonb_array_elements((packet->>'bodyText')::jsonb->'notes') v
    where v->>'consultationMethod'='autonomous_authorized_consultation';
@@ -1595,16 +1572,13 @@ end $g2_existing_policy$;
    or agent->'reviewerId' is distinct from 'null'::jsonb or agent->>'reviewRevision' is distinct from '0'
    or agent->'verified' is distinct from 'false'::jsonb or agent->'sourceReceiptIds' is distinct from jsonb_build_array(${q(standingPageId)})
    then raise exception 'STOP_AGENT_NOTE_READBACK';end if;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_READBACK=PASS';
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)},array[(agent->>'noteId')::uuid]);
   if jsonb_array_length((packet->>'bodyText')::jsonb->'notes')<>1 then raise exception 'STOP_AGENT_NOTE_TARGETED_READ';end if;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_TARGETED=PASS';
   -- Different positions in the same snapshot must never repeat a provider ID.
   -- First prove that a different current case cannot import this note.
   packet:=public.mizizi_read_desk_factual_notes_v1(${sharedScopeSql},array[(agent->>'noteId')::uuid]);
   if packet is null or jsonb_array_length((packet->>'bodyText')::jsonb->'notes') is distinct from 0
    then raise exception 'STOP_AGENT_NOTE_UNRELATED_CASE';end if;
-  raise notice 'WK_AUTH_G2_AGENT_NOTE_CROSS_CASE=PASS';
   -- A later independently admitted snapshot can contain the same recording.
   -- Replace both sources belonging to the originating paired case, so the
   -- current partition contains no partial overlap with an earlier group.
@@ -1633,7 +1607,6 @@ end $g2_existing_policy$;
     on x.source_key=r.source_key and x.old_sha=r.original_sha256;
    get diagnostics inserted=row_count;
    if inserted<>2 then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_RECEIPTS';end if;
-   raise notice 'WK_AUTH_G2_LATER_RECEIPTS=PASS';
    material:=platform_private.charts2_compute_private_freeze_v1(true);
    select jsonb_agg(jsonb_build_object('disposition',v->>'disposition',
     'positions',jsonb_build_array(v-'title'-'artist'-'provider_track_id'-'disposition')))
@@ -1644,7 +1617,6 @@ end $g2_existing_policy$;
     or exists(select 1 from jsonb_array_elements(material->'investigation_positions') v
       where v->>'original_sha256' in (repeat('1',64),repeat('3',64)))
    then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_PROJECTION';end if;
-   raise notice 'WK_AUTH_G2_LATER_PROJECTION=PASS';
    set local role authenticated;
    perform set_config('request.jwt.claim.role','authenticated',true);
    perform set_config('request.jwt.claim.sub',${q(first.id)},true);
@@ -1652,16 +1624,13 @@ end $g2_existing_policy$;
    admission:=public.admin_mizizi_admit_chart_candidates_v1(material->>'input_sha256',groups);
    if admission->>'created' is distinct from '200' or admission->>'jobs_dispatched' is distinct from '0'
     then raise exception 'STOP_AGENT_NOTE_NEW_SNAPSHOT_ADMISSION';end if;
-   raise notice 'WK_AUTH_G2_LATER_ADMISSION=PASS';
    reset role;
    select p.case_id into strict receiving_case from mizizi_private.chart_candidate_positions_v1 p
     where p.workspace_id=${q(ws)}::uuid and p.source_key='youtube_ke' and p.rank=1 and p.original_sha256=repeat('6',64);
    if receiving_case=${q(pairedId)}::uuid then raise exception 'STOP_AGENT_NOTE_NEW_CASE_ID';end if;
-   raise notice 'WK_AUTH_G2_LATER_CASE=PASS';
    set local role authenticated;
    if public.admin_mizizi_begin_chart_case_research_v1(receiving_case,1,material->>'input_sha256',${q(ack)})->>'revision' is distinct from '2'
     then raise exception 'STOP_AGENT_NOTE_RECEIVER_TRANSITION';end if;
-   raise notice 'WK_AUTH_G2_LATER_TRANSITION=PASS';
    reset role;
    idempotency:='mizizi.case_research_v1.'||receiving_case::text||'.2';
    request_digest:=encode(sha256(convert_to(concat_ws(chr(10),receiving_case::text,${q(ws)},'2','read_only_research',${q(chartReason)}),'UTF8')),'hex');
@@ -1670,7 +1639,6 @@ end $g2_existing_policy$;
     idempotency,request_digest,${q(chartReason)});
    reset session authorization;
    -- G2 does not inherit authority across a later source snapshot.
-   raise notice 'WK_AUTH_G2_LATER_JOB=PASS';
    -- Require a fresh immutable G1 selection before any worker may claim.
    set local role service_role;
    perform set_config('request.jwt.claim.role','service_role',true);
@@ -1679,13 +1647,11 @@ end $g2_existing_policy$;
     perform mizizi_private.selected_g1_research_case_v2(receiving_case,${q(ws)}::uuid);
     raise exception 'STOP_G2_LATER_SNAPSHOT_G1_SELECTION_BYPASS';
    exception when sqlstate '42501' then null;end;
-   raise notice 'WK_AUTH_G2_LATER_G1_DENIAL=PASS';
    begin
     perform * from public.mizizi_claim_exact_chart_research_job_v2(
      dispatched.job_id,receiving_case,${q(ws)}::uuid,2,receiving_worker,300);
     raise exception 'STOP_G2_UNCONFIRMED_LATER_SNAPSHOT_CLAIM';
    exception when sqlstate '42501' then null;end;
-   raise notice 'WK_AUTH_G2_LATER_CLAIM_DENIAL=PASS';
    -- Restore the disposable test database owner for private ledger SELECTs.
    -- The denied claim above ran as service_role; this is not a worker grant.
    reset role;
