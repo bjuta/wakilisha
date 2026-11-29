@@ -689,6 +689,16 @@ export async function verifyCharts2RealJwtRegistryV1({
  const workerA="mizizi-chart:"+randomUUID(),workerB="mizizi-chart:"+randomUUID();
  const scope={p_job_id:job.job_id,p_case_id:pairedId,p_workspace_id:ws,p_expected_revision:2};
 
+ // The operational rule references a custody revision, which must exist
+ // before the source rule can be installed. No live acquisition is performed.
+ sql(`insert into mizizi_private.desk_custody_policy_versions_v1(
+  workspace_id,host,revision,enabled,source_family,authority_ref,origin_key,lineage_key,use_basis,
+  private_research_allowed,metadata_retention_allowed,excerpt_retention_allowed,
+  external_model_processing_allowed,browser_render_allowed,visual_processing_allowed,
+  valid_until,batch_open_license_allowed)
+  values ('${ws}','archive.org',1,true,'public_web','fixture:reviewed-rights',
+  'fixture:original-origin','fixture:common-lineage','open_license',
+  true,true,true,true,true,true,now()+interval '2 days',true);`);
  // CI-only source/policy fixture. The actual grant uses a signed-in steward.
  const g2Rules=[{host:"archive.org",pathPrefix:"/details/",custodyRevision:1,
    operations:["native_acquire","native_text","browser_render","browser_request","browser_text","browser_visual"]}];
@@ -1033,7 +1043,7 @@ export async function verifyCharts2RealJwtRegistryV1({
   private_research_allowed,metadata_retention_allowed,excerpt_retention_allowed,external_model_processing_allowed,browser_render_allowed,visual_processing_allowed,valid_until,batch_open_license_allowed)
  select '${ws}',v.host,1,true,v.family,'fixture:reviewed-rights','fixture:original-origin',
   'fixture:common-lineage',case when v.family='public_web' then 'open_license' else 'documented_contract' end,true,true,v.family='public_web',true,v.family='public_web',v.family='public_web',now()+interval '2 days',v.family='public_web'
- from (values ('api.search.brave.com','brave_discovery'),('archive.org','public_web')) v(host,family);`);
+ from (values ('api.search.brave.com','brave_discovery')) v(host,family);`);
  const p=await call(policyName,{p_scope:scope,p_host:host});
  fail(p.host===host&&p.revision===1&&p.excerptRetentionAllowed===true&&p.externalModelProcessingAllowed===true,
   "STOP_CUSTODY_POLICY_RECEIPT");
