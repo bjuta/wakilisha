@@ -1964,7 +1964,11 @@ end $g2_existing_policy$;
  set local request.jwt.claim.role='service_role';
  set local request.jwt.claims='{"role":"service_role"}';
  -- A valid receiving lease does not itself grant shared evidence.
- do $shared_default$ begin
+ do $shared_default$ declare leased jsonb;begin
+  -- Prove the receiving lease itself is valid before testing absent shared authority.
+  leased:=public.mizizi_read_leased_chart_research_context_v1((${sharedScopeSql}->>'jobId')::uuid,${sharedScopeSql}->>'workerId');
+  if leased->>'caseId' is distinct from ${q(sharedTarget)} or leased->>'workspaceId' is distinct from ${q(ws)}
+   then raise exception 'STOP_G2_SHARED_RECEIVER_LEASE_NOT_CURRENT';end if;
   -- G2 may reject a missing worker/shared-source authority explicitly (42501)
   -- rather than return NULL. Both are fail-closed; disclosed data must never pass.
   begin
@@ -2176,7 +2180,10 @@ end $g2_existing_policy$;
  from mizizi_private.desk_operational_policy_versions_v1 where case_id=${q(sharedTarget)}::uuid and revision=1;
  set local role service_role;
  do $shared_receiver_revoked$ begin
- if ${sharedRead()} is not null then raise exception 'STOP_SHARED_RECEIVER_REVOKED';end if;
+  -- G2 denies a changed operational policy with an explicit 42501.
+  begin
+   if ${sharedRead()} is not null then raise exception 'STOP_SHARED_RECEIVER_REVOKED';end if;
+  exception when insufficient_privilege then null;end;
  end $shared_receiver_revoked$;
  reset role;
  rollback to savepoint receiver_policy_revocation;
@@ -2295,17 +2302,38 @@ end $g2_existing_policy$;
  from mizizi_private.desk_operational_policy_versions_v1 where case_id=${q(pairedId)} and revision=1;
  set local role service_role;
  do $standing$ begin
- if ${read(searchId)} is not null or ${read(standingPageId)} is not null
- or ${authority("model_disclose",envelope(1,[],[]))} is not null then raise exception 'STOP_STANDING_REVOKED_USE';end if;
- if public.mizizi_read_desk_same_case_recall_candidate_v1(${j(scope)}) is not null
- or ${authority("tool_execute",{scope,call:{name:"recall_evidence",input:{query:"case evidence"}}})} is not null
- then raise exception 'STOP_RECALL_REVOKED_AUTHORITY';end if;
+ -- Check each revoked operation separately; G2 rejects stale grants with 42501.
+ -- A non-NULL data result remains a hard failure.
+ begin
+  if ${read(searchId)} is not null then raise exception 'STOP_STANDING_REVOKED_SEARCH';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if ${read(standingPageId)} is not null then raise exception 'STOP_STANDING_REVOKED_PAGE';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if ${authority("model_disclose",envelope(1,[],[]))} is not null then raise exception 'STOP_STANDING_REVOKED_MODEL';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if public.mizizi_read_desk_same_case_recall_candidate_v1(${j(scope)}) is not null
+  then raise exception 'STOP_RECALL_REVOKED_CANDIDATE';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if ${authority("tool_execute",{scope,call:{name:"recall_evidence",input:{query:"case evidence"}}})} is not null
+  then raise exception 'STOP_RECALL_REVOKED_TOOL';end if;
+ exception when insufficient_privilege then null;end;
  raise notice 'WK_AUTH_MIZIZI_RECALL_REVOCATION=PASS';
- if ${sharedRead()} is not null then raise exception 'STOP_SHARED_ORIGIN_REVOKED';end if;
- if public.mizizi_read_desk_tool_receipt_v1(${sharedScopeSql},${q(sharedResultId)}::uuid) is not null
- or public.mizizi_authorize_desk_model_operation_v1(${sharedScopeSql},'model_disclose',current_setting('wk.shared_model_envelope'),
-  encode(sha256(convert_to(current_setting('wk.shared_model_envelope'),'UTF8')),'hex')) is not null
- then raise exception 'STOP_SHARED_REVOKED_MODEL';end if;
+ begin
+  if ${sharedRead()} is not null then raise exception 'STOP_SHARED_ORIGIN_REVOKED';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if public.mizizi_read_desk_tool_receipt_v1(${sharedScopeSql},${q(sharedResultId)}::uuid) is not null
+  then raise exception 'STOP_SHARED_REVOKED_RECEIPT';end if;
+ exception when insufficient_privilege then null;end;
+ begin
+  if public.mizizi_authorize_desk_model_operation_v1(${sharedScopeSql},'model_disclose',current_setting('wk.shared_model_envelope'),
+   encode(sha256(convert_to(current_setting('wk.shared_model_envelope'),'UTF8')),'hex')) is not null
+  then raise exception 'STOP_SHARED_REVOKED_MODEL';end if;
+ exception when insufficient_privilege then null;end;
  begin perform * from public.mizizi_read_research_passes_v1((${sharedScopeSql}->>'jobId')::uuid,${sharedScopeSql}->>'workerId');
   raise exception 'STOP_SHARED_REVOKED_JOURNAL';exception when sqlstate '42501' then null;end;
  begin perform * from ${journalRead};raise exception 'STOP_STANDING_REVOKED_JOURNAL';
