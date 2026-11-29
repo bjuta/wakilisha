@@ -419,9 +419,9 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
    calls.push({fn,args});
    if(fn==="mizizi_recover_expired_chart_research_job_v1")
     return {data:overrides.recovery??0,error:null};
-   if(fn==="mizizi_claim_exact_chart_research_job_v1")
+   if(fn==="mizizi_claim_exact_chart_research_job_v2")
     return {data:overrides.claim??[exactRow],error:null};
-   if(fn==="mizizi_read_leased_chart_research_context_v1")
+   if(fn==="mizizi_read_leased_chart_research_context_v2")
     return {data:overrides.contexts?overrides.contexts[reads++]:context,error:null};
    if(fn==="mizizi_continue_desk_research_job_v1")return overrides.continuationError?
     {data:null,error:{message:"indeterminate continuation"}}:{data:overrides.continuation??{
@@ -450,9 +450,9 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
   });
   expect(result).toMatchObject({claimed:1,succeeded:1,failed:0});
   expect(h.calls.map(c=>c.fn)).toEqual([
-   "mizizi_recover_expired_chart_research_job_v1","mizizi_claim_exact_chart_research_job_v1",
-   "mizizi_read_leased_chart_research_context_v1","mizizi_read_leased_chart_research_context_v1",
-   "mizizi_read_leased_chart_research_context_v1","mizizi_read_leased_chart_research_context_v1",
+   "mizizi_recover_expired_chart_research_job_v1","mizizi_claim_exact_chart_research_job_v2",
+   "mizizi_read_leased_chart_research_context_v2","mizizi_read_leased_chart_research_context_v2",
+   "mizizi_read_leased_chart_research_context_v2","mizizi_read_leased_chart_research_context_v2",
    "mizizi_complete_case_research_job_v1"]);
   expect(h.calls[1].args).toMatchObject({p_job_id:JOB,p_case_id:CASE,p_workspace_id:WORKSPACE,
    p_expected_revision:2,p_worker_id:workerId});
@@ -3261,7 +3261,7 @@ with tempfile.TemporaryDirectory() as root:
     title:s.caseId===ids[0]?"Absent":"Home Bound",artist:s.caseId===ids[0]?null:"Artist A"}));
    const rpc:WorkerRpc=async(fn,args)=>{
     if(fn==="mizizi_recover_expired_chart_research_job_v1")return {data:0,error:null};
-    if(fn==="mizizi_claim_exact_chart_research_job_v1"){claimed.push(String(args.p_case_id));return {data:[],error:null};}
+    if(fn==="mizizi_claim_exact_chart_research_job_v2"){claimed.push(String(args.p_case_id));return {data:[],error:null};}
     throw Error("UNEXPECTED_COHORT_RPC");
    };
    const configurationForJob=vi.fn(async()=>{throw Error("NO_LEASE");});
