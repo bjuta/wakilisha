@@ -1074,5 +1074,51 @@ BEGIN
  RAISE NOTICE 'WK_MIZIZI_YOUTUBE_API_SCHEMA_FENCES=PASS';
 END $youtube_api_sql_gate$;
 
+
+-- G2 extends the existing disposable evidence verifier, not a second suite.
+-- The v2 migration is optional for older exact-head clean replays; once
+-- present, all its deny-by-default security invariants are mandatory.
+DO $g2_sql_gate$
+DECLARE existing_context text;new_context text;old_event text;new_event text;claims integer;
+BEGIN
+ IF to_regprocedure('public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)') IS NOT NULL THEN
+  SELECT count(*) INTO claims FROM mizizi_private.chart_research_worker_grants_v2;
+  IF claims<>0 OR NOT EXISTS(
+     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='mizizi_private' AND c.relname='chart_research_worker_grants_v2'
+       AND c.relrowsecurity AND c.relforcerowsecurity)
+   OR has_table_privilege('anon','mizizi_private.chart_research_worker_grants_v2','SELECT')
+   OR has_table_privilege('authenticated','mizizi_private.chart_research_worker_grants_v2','SELECT')
+   OR has_table_privilege('service_role','mizizi_private.chart_research_worker_grants_v2','INSERT')
+   OR has_function_privilege('anon','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
+   OR has_function_privilege('authenticated','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
+   OR NOT has_function_privilege('service_role','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
+   OR has_function_privilege('anon','public.admin_mizizi_grant_chart_research_execution_v2(uuid,uuid,integer,text,timestamptz,text)','EXECUTE')
+   OR NOT has_function_privilege('authenticated','public.admin_mizizi_grant_chart_research_execution_v2(uuid,uuid,integer,text,timestamptz,text)','EXECUTE')
+  THEN RAISE EXCEPTION 'G2_WORKER_GRANT_PRIVILEGE_FENCE';END IF;
+  existing_context:=pg_get_functiondef('mizizi_private.read_leased_chart_research_context_v1(uuid,text)'::regprocedure);
+  new_context:=pg_get_functiondef('mizizi_private.read_leased_chart_research_context_v2(uuid,text)'::regprocedure);
+  old_event:=pg_get_functiondef('mizizi_private.desk_reopening_event_current_v1(mizizi_private.desk_reopening_events_v1)'::regprocedure);
+  new_event:=pg_get_functiondef('mizizi_private.desk_reopening_event_current_v2(mizizi_private.desk_reopening_events_v1)'::regprocedure);
+  IF position('read_leased_chart_research_context_v2' in existing_context)=0
+   OR position('assert_chart_research_worker_grant_current_v2' in new_context)=0
+   OR position('case_events' in new_context)=0
+   OR position('assert_chart_candidate_research_actor_v1' in old_event)=0
+   OR position('desk_reopening_events_v1 prior' in new_event)=0
+   OR position('assert_chart_candidate_research_actor_v1(e.workspace_id,e.actor_id)' in new_event)<>0
+   OR position('selected_g1_research_case_v2' in
+       pg_get_functiondef('mizizi_private.assert_chart_research_worker_grant_current_v2(uuid,text,uuid,uuid,integer,text,text)'::regprocedure))=0
+  THEN RAISE EXCEPTION 'G2_HISTORICAL_APPROVAL_OR_CURRENT_LEASE_FENCE';END IF;
+  BEGIN
+   PERFORM mizizi_private.assert_chart_research_worker_grant_current_v2(
+    gen_random_uuid(),'mizizi-chart:00000000-0000-4000-8000-000000000001',
+    gen_random_uuid(),gen_random_uuid(),2,repeat('a',64),repeat('b',64));
+   RAISE EXCEPTION 'G2_UNISSUED_WORKER_GRANT_ALLOWED';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+  RAISE NOTICE 'WK_CHARTS2_G2_EXACT_LEASE_AND_HISTORICAL_GRANT=PASS';
+ END IF;
+END $g2_sql_gate$;
+
+
 rollback;
 \echo WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK=PASS
