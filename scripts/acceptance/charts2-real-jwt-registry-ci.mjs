@@ -1965,7 +1965,12 @@ end $g2_existing_policy$;
  set local request.jwt.claims='{"role":"service_role"}';
  -- A valid receiving lease does not itself grant shared evidence.
  do $shared_default$ begin
- if ${sharedRead()} is not null then raise exception 'STOP_SHARED_RECEIVER_DEFAULT_DENY';end if;
+  -- G2 may reject a missing worker/shared-source authority explicitly (42501)
+  -- rather than return NULL. Both are fail-closed; disclosed data must never pass.
+  begin
+   if ${sharedRead()} is not null then raise exception 'STOP_SHARED_RECEIVER_DEFAULT_DENY';end if;
+  exception when insufficient_privilege then null;end;
+  raise notice 'WK_AUTH_G2_SHARED_ATTRIBUTION_DEFAULT_DENIED=PASS';
  end $shared_default$;
  -- Exercise actual autonomous search and read path before any manual
  -- attribution, in a savepoint so the earlier manual contract remains intact.
