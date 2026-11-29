@@ -10,6 +10,41 @@ const SHA=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
 const HOST="www.googleapis.com",MAX_BYTES=131072,TIMEOUT_MS=10000,SOURCE_TTL=29*86400000;
 const hash=(v)=>createHash("sha256").update(v).digest("hex");
 const deny=(code)=>{throw Error("MIZIZI_YOUTUBE_"+code)};
+const SAFE_UPSTREAM_ERRORS=new Set([
+ "MIZIZI_YOUTUBE_DNS_LOOKUP_FAILED","MIZIZI_YOUTUBE_DNS_DENIED",
+ "MIZIZI_YOUTUBE_HTTP_NON_200","MIZIZI_YOUTUBE_HTTP_REDIRECT_DENIED",
+ "MIZIZI_YOUTUBE_HTTP_CONTENT_TYPE_DENIED","MIZIZI_YOUTUBE_TLS_CERTIFICATE_REJECTED",
+ "MIZIZI_YOUTUBE_TRANSPORT_TIMEOUT","MIZIZI_YOUTUBE_CONNECTION_UNCONFIRMED",
+ "MIZIZI_YOUTUBE_TRANSPORT_UNCONFIRMED","MIZIZI_YOUTUBE_RESPONSE_UNCONFIRMED",
+ "MIZIZI_YOUTUBE_RESPONSE_BOUND",
+]);
+/** Only static, bounded categories and numeric HTTP status may leave this adapter. */
+export function youtubeSafeUpstreamFailureV1(error){
+ const message=typeof error?.message==="string"?error.message:"";
+ if(/^MIZIZI_YOUTUBE_HTTP_STATUS_(?:4\d\d|5\d\d)$/.test(message)||SAFE_UPSTREAM_ERRORS.has(message))
+  return message;
+ return "MIZIZI_YOUTUBE_UPSTREAM_UNCONFIRMED";
+}
+/** No headers, bodies, destinations, or raw TLS/network exceptions are exposed. */
+export function youtubeClassifyNodeFailureV1(error){
+ const code=typeof error?.code==="string"?error.code:"";
+ if(["ABORT_ERR","ETIMEDOUT","ESOCKETTIMEDOUT"].includes(code)||error?.name==="AbortError")return "TRANSPORT_TIMEOUT";
+ if(["SELF_SIGNED_CERT_IN_CHAIN","UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY","DEPTH_ZERO_SELF_SIGNED_CERT",
+  "CERT_HAS_EXPIRED","ERR_TLS_CERT_ALTNAME_INVALID"].includes(code))return "TLS_CERTIFICATE_REJECTED";
+ if(["ECONNRESET","ECONNREFUSED","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code))
+  return "CONNECTION_UNCONFIRMED";
+ return "TRANSPORT_UNCONFIRMED";
+}
+/** Central predicate used by the real response path and offline regressions. */
+export function youtubeHttpFailureClassV1(status,location,contentType){
+ if(location)return "HTTP_REDIRECT_DENIED";
+ if(status!==200)return Number.isInteger(status)&&status>=400&&status<=599?
+  "HTTP_STATUS_"+status:"HTTP_NON_200";
+ if(!String(contentType??"").toLowerCase().startsWith("application/json"))
+  return "HTTP_CONTENT_TYPE_DENIED";
+ return null;
+}
 const obj=(v)=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const bounded=(v,max,min=1)=>typeof v==="string"&&v.length>=min&&v.length<=max&&v.trim()===v&&!/[\p{Cc}\p{Cf}]/u.test(v);
 const clean=(v,max)=>typeof v==="string"?v.replace(/[\p{Cc}\p{Cf}]/gu," ").replace(/\s+/g," ").trim().slice(0,max):"";
@@ -43,8 +78,8 @@ export async function youtubeGoogleTransportV1(url,apiKey){
  const u=new URL(url);
  if(u.origin!=="https://"+HOST||!["/youtube/v3/videos","/youtube/v3/search"].includes(u.pathname)||
   u.username||u.password||u.hash||u.port||!bounded(apiKey,512,16))deny("TARGET_DENIED");
- const ips=await new Promise((resolve,reject)=>dnsLookup(HOST,{family:4,all:true},
-  (e,records)=>e?reject(e):resolve(records)));
+ let ips;try{ips=await new Promise((resolve,reject)=>dnsLookup(HOST,{family:4,all:true},
+  (e,records)=>e?reject(e):resolve(records)));}catch{deny("DNS_LOOKUP_FAILED")}
  const ip=ips.find(a=>publicIPv4(a.address))?.address;
  if(!ip)deny("DNS_DENIED");
  return await new Promise((resolve,reject)=>{
@@ -54,16 +89,15 @@ export async function youtubeGoogleTransportV1(url,apiKey){
    agent:false,rejectUnauthorized:true,signal:AbortSignal.timeout(TIMEOUT_MS),
    lookup:(_h,_opts,callback)=>callback(null,ip,4),
    headers:{"X-Goog-Api-Key":apiKey,Accept:"application/json","Accept-Encoding":"identity"}},res=>{
-    if(res.statusCode!==200||res.headers.location||
-       !String(res.headers["content-type"]??"").toLowerCase().startsWith("application/json")){
-      res.resume();fail("HTTP_DENIED");return;
-    }
+    const httpFailure=youtubeHttpFailureClassV1(
+      res.statusCode,res.headers.location,res.headers["content-type"]);
+    if(httpFailure){res.resume();fail(httpFailure);return;}
     let bytes=0;const pieces=[];
     res.on("data",chunk=>{bytes+=chunk.length;if(bytes>MAX_BYTES){req.destroy();fail("RESPONSE_BOUND");return;}pieces.push(chunk)});
     res.on("end",()=>{if(!settled){settled=true;resolve(Buffer.concat(pieces,bytes).toString("utf8"))}});
     res.on("error",()=>fail("RESPONSE_UNCONFIRMED"));
    });
-  req.on("error",()=>fail("TRANSPORT_UNCONFIRMED"));req.end();
+  req.on("error",error=>fail(youtubeClassifyNodeFailureV1(error)));req.end();
  });
 }
 function itemsOf(raw){
@@ -121,7 +155,9 @@ export function createDeskYouTubeDataApiV1(options){
      res.resource!==resource||res.units!==1||!current(now(),res.validUntil))deny("RESERVATION_DENIED");
   if(await options.quota.consume(res,options.credentialSha256)!==true)deny("CONSUME_DENIED");
   // All failures from here forward count as an already consumed unit.
-  let raw;try{raw=await transport(url,options.apiKey)}catch{deny("UPSTREAM_UNCONFIRMED")}
+  let raw;try{raw=await transport(url,options.apiKey)}catch(error){
+   throw Error(youtubeSafeUpstreamFailureV1(error));
+  }
   const items=itemsOf(raw),retrievedAt=new Date(now()).toISOString();
   const expiresAt=new Date(Math.min(Date.parse(s.leaseExpiresAt),now()+SOURCE_TTL)).toISOString();
   const base={contract:"mizizi.youtube_data_api_receipt.v1",requestSha256,

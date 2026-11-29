@@ -369,6 +369,39 @@ describe("MIZIZI fixed YouTube API research contract",()=>{
   expect(results.filter(v=>v.status==="fulfilled")).toHaveLength(1);
   expect(consumed).toBe(1);expect(sent).toBe(1);
  });
+ it("preserves only allowlisted upstream status/classes after quota consumption",async()=>{
+  const {youtubeHttpFailureClassV1,youtubeClassifyNodeFailureV1,
+   youtubeSafeUpstreamFailureV1}=await import(
+   "../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
+  expect(youtubeHttpFailureClassV1(200,null,"application/json; charset=UTF-8")).toBeNull();
+  expect(youtubeHttpFailureClassV1(403,null,"text/html")).toBe("HTTP_STATUS_403");
+  expect(youtubeHttpFailureClassV1(429,null,"application/json")).toBe("HTTP_STATUS_429");
+  expect(youtubeHttpFailureClassV1(503,null,"application/json")).toBe("HTTP_STATUS_503");
+  expect(youtubeHttpFailureClassV1(302,"https://example.invalid/","text/html")).toBe("HTTP_REDIRECT_DENIED");
+  expect(youtubeHttpFailureClassV1(200,null,"text/html")).toBe("HTTP_CONTENT_TYPE_DENIED");
+  expect(youtubeClassifyNodeFailureV1({code:"SELF_SIGNED_CERT_IN_CHAIN"})).toBe("TLS_CERTIFICATE_REJECTED");
+  expect(youtubeClassifyNodeFailureV1({code:"ETIMEDOUT"})).toBe("TRANSPORT_TIMEOUT");
+  expect(youtubeClassifyNodeFailureV1({code:"ECONNRESET"})).toBe("CONNECTION_UNCONFIRMED");
+  expect(youtubeClassifyNodeFailureV1({code:"SECRET_DEPENDENCY_ERR",message:key})).toBe("TRANSPORT_UNCONFIRMED");
+  const secret="private response details and secret="+key;
+  for(const upstream of [
+    "MIZIZI_YOUTUBE_HTTP_STATUS_403","MIZIZI_YOUTUBE_HTTP_STATUS_429",
+    "MIZIZI_YOUTUBE_HTTP_STATUS_503","MIZIZI_YOUTUBE_TLS_CERTIFICATE_REJECTED",
+    "MIZIZI_YOUTUBE_HTTP_REDIRECT_DENIED","MIZIZI_YOUTUBE_TRANSPORT_TIMEOUT",
+    "MIZIZI_YOUTUBE_HTTP_STATUS_200",secret]){
+   const failed=await make({transport:async()=>{throw Error(upstream);}});
+   const error=await failed.api.run({...common,operation:"videos_list",videoId}).then(()=>null,(e:Error)=>e);
+   const expected=/^MIZIZI_YOUTUBE_HTTP_STATUS_(?:4\d\d|5\d\d)$/.test(upstream)||
+    upstream==="MIZIZI_YOUTUBE_TLS_CERTIFICATE_REJECTED"||
+    upstream==="MIZIZI_YOUTUBE_HTTP_REDIRECT_DENIED"||
+    upstream==="MIZIZI_YOUTUBE_TRANSPORT_TIMEOUT"?upstream:"MIZIZI_YOUTUBE_UPSTREAM_UNCONFIRMED";
+   expect(error?.message).toBe(expected);
+   expect(error?.message).not.toContain(key);
+   expect(failed.counts).toMatchObject({quote:1,reserve:1,consume:1,send:0});
+  }
+  expect(youtubeSafeUpstreamFailureV1(new Error("MIZIZI_YOUTUBE_HTTP_STATUS_200")))
+   .toBe("MIZIZI_YOUTUBE_UPSTREAM_UNCONFIRMED");
+ });
  it("rejects statistics, copied publisher expression, and multi-owner feeds",async()=>{
   const {createYouTubeOriginalNoteV1,youtubeWebHostDeniedV1}=await import(
    "../../scripts/registry/agents/mizizi/runtime/desk-youtube-data-api-v1.mjs");
