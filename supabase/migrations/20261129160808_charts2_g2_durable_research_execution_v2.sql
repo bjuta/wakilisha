@@ -35,8 +35,8 @@ create table mizizi_private.chart_research_worker_grants_v2(
   revoked_by uuid,
   revocation_reason text,
   check((revoked_at is null and revoked_by is null and revocation_reason is null) or
-    (revoked_at>=granted_at and revoked_by is not null and
-     length(revocation_reason) between 16 and 500 and
+    (revoked_at is not null and revoked_at>=granted_at and revoked_by is not null and
+     revocation_reason is not null and length(revocation_reason) between 16 and 500 and
      btrim(revocation_reason)=revocation_reason))
 );
 -- Retain revoked grant history, permit a later steward to reissue for a
