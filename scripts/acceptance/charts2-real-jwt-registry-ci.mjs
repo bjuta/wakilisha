@@ -795,6 +795,13 @@ export async function verifyCharts2RealJwtRegistryV1({
     set revoked_at=clock_timestamp(),revoked_by='${second.id}'::uuid,
       revocation_reason='CI fixture: explicitly revoke the selected G2 worker grant.'
     where id='${issuedGrant.grantId}'::uuid and revoked_at is null;
+  do $g2_audit$ begin
+    if not exists (select 1 from mizizi_private.chart_research_worker_grants_v2
+      where id='${issuedGrant.grantId}'::uuid
+        and revoked_by='${second.id}'::uuid
+        and revocation_reason='CI fixture: explicitly revoke the selected G2 worker grant.')
+      then raise exception 'STOP_G2_REVOKE_AUDIT_INCOMPLETE';end if;
+  end $g2_audit$;
   set local role service_role;
   set local request.jwt.claim.role='service_role';
   set local request.jwt.claims='{"role":"service_role"}';
@@ -803,11 +810,7 @@ export async function verifyCharts2RealJwtRegistryV1({
       perform public.mizizi_read_leased_chart_research_context_v1('${job.job_id}'::uuid,'${workerA}');
       raise exception 'STOP_G2_REVOKED_WORKER_STILL_READABLE';
     exception when sqlstate '42501' then null;end;
-    if not exists (select 1 from mizizi_private.chart_research_worker_grants_v2
-      where id='${issuedGrant.grantId}'::uuid
-        and revoked_by='${second.id}'::uuid
-        and revocation_reason='CI fixture: explicitly revoke the selected G2 worker grant.')
-      then raise exception 'STOP_G2_REVOKE_AUDIT_INCOMPLETE';end if;
+
   end $g2_revoked$;
   rollback;`);
  console.log("WK_AUTH_G2_REVOKE_SQL_PROOF=PASS");
