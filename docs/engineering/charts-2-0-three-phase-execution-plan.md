@@ -1,6 +1,8 @@
 # Charts 2.0: Five-Source Kenya Top 100, three-phase execution plan
 
 **Status:** Phase 1 accepted; Phase 2 engineering accepted under the 19 November 2026 bounded-identity amendment below. Phase 3 engineering may begin, but public publication and automation remain gated.  
+**Founder-directed five-pass execution amendment (29 November 2026):** [Charts 2.0 — Five passes from actual Preview to released Top 100](charts2-five-pass-preview-top100-release-20261129.md) is the binding Phase 3 delivery order. Deep research is restricted to 100 primary candidates plus at most 25 ranked replacements; all five source lists remain scoring inputs. The five gates culminate in an independently verified real published 100, not a synthetic fixture or private freeze. This does not revise previously accepted source/methodology decisions, authorise Production release, or supersede Registry and publisher security controls.
+
 **Decision date:** 18 November 2026 (EAT).  
 **Target:** Existing Kenya `top100` programme and public chart routes.  
 **Scope:** One repeatable consumption-led chart, one Admin operations workspace, one secure collector.  
