@@ -2679,6 +2679,18 @@ end $g2_existing_policy$;
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===1,"STOP_CHART_SCOPED_RECOVERY_COUNT");
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===0,"STOP_CHART_SCOPED_DOUBLE_RECOVERY");
  sql("update platform_private.jobs set available_at=now()-interval '1 second' where id='"+job.job_id+"';");
+ // A recovered job requires a newly signed grant: no inherited worker authority.
+ await accept(second.user,"admin_mizizi_revoke_chart_research_execution_v2",{
+   p_grant_id:issuedGrant.grantId,
+   p_reason:"Revoke original G2 worker authority before explicitly reviewed recovery"
+ },"STOP_G2_SIGNED_RECOVERY_REVOKE");
+ const recoveryGrant=await accept(second.user,"admin_mizizi_grant_chart_research_execution_v2",{
+   p_job_id:job.job_id,p_case_id:pairedId,p_expected_revision:2,p_worker_id:losingWorker,
+   p_valid_until:new Date(Date.now()+8*60*1000).toISOString(),
+   p_acknowledgement:"I authorize one short-lived G1-selected worker lease. Provider and finance authority remain separately enforced."
+ },"STOP_G2_SIGNED_RECOVERY_GRANT");
+ fail(recoveryGrant.workerId===losingWorker&&recoveryGrant.grantId!==issuedGrant.grantId,
+   "STOP_G2_RECOVERY_GRANT_REISSUE");
  const resumed=await call(claimName,{...claimArgs,p_worker_id:losingWorker});
  fail(resumed.length===1&&resumed[0].attempt_count===2,"STOP_CHART_SCOPED_RESUME_RECEIPT");
  const resumedContext={p_job_id:job.job_id,p_worker_id:losingWorker};
@@ -2686,10 +2698,15 @@ end $g2_existing_policy$;
  const history=await call(readName,resumedContext);
  fail(history.length===1&&history[0].fingerprint===fingerprint,"STOP_CHART_SCOPED_HISTORY_LOST");
  sql("update public.user_role_assignments set expires_at=now()-interval '1 second' where user_id='"+winner.id+"' and role_key='administrator';");
- await deny(contextName,resumedContext,"42501");
- await deny(readName,resumedContext,"42501");
- await deny(appendName,{...passArgs,p_worker_id:losingWorker},"42501");
- await deny(completeName,{...resumedContext,p_result:result},"42501");
+ // G2: recorded original consent survives sign-out; the newer scoped grant
+ // remains the sole execution authority, without any old-steward role lookup.
+ const afterSignout=await call(contextName,resumedContext);
+ fail(afterSignout.jobId===job.job_id&&afterSignout.caseId===pairedId,
+   "STOP_G2_RECORDED_STEWARD_SIGNOUT_REVOKED_LEASE");
+ fail((await call(readName,resumedContext)).length===1,
+   "STOP_G2_SIGNOUT_LOST_DURABLE_RESEARCH_PASS");
+ await deny(contextName,{...resumedContext,p_worker_id:activeWorker},"55000");
+ console.log("WK_AUTH_G2_STEWARD_SIGNOUT_LIVE_WORKER_GRANTED=PASS");
  sql("update public.user_role_assignments set expires_at=now()+interval '10 minutes' where user_id='"+winner.id+"' and role_key='administrator';");
  const completed=await call(completeName,{...resumedContext,p_result:result});
  fail(completed.job_id===job.job_id&&completed.case_id===pairedId&&
