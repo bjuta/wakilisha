@@ -1522,17 +1522,26 @@ end $g2_existing_policy$;
   raise notice 'WK_AUTH_G2_POST_POLICY_ROLLBACK_LEASE=PASS';
   perform public.mizizi_read_desk_operational_policy_v1(${j(scope)});
   raise notice 'WK_AUTH_G2_POST_POLICY_ROLLBACK_SCOPE=PASS';
- if (public.mizizi_read_desk_operational_policy_v1(${j(scope)})->>'revision') is distinct from '1'
- or (${authority("model_disclose",envelope(1,[],[]))}->>'allowed') is distinct from 'true'
- or ${authority("model_disclose",envelope(1,[],[],{model:"fixture-opus"}))} is not null
- or ${authority("model_disclose",envelope(1,[],[],{questionSha256:hash("unapproved question")}))} is not null
- or ${authority("model_disclose",envelope(1,[],[],{questionSha256:nextQuestionHash}))} is not null
- or (${authority("tool_execute",{scope,call:{name:"search_web",input:{query:refinedQuery}}})}->>'allowed') is distinct from 'true'
- or (${searchGrant(refinedQuery)}->>'publicQueryAllowed') is distinct from 'true'
- or ${searchGrant(context.positions[0].title+" private notes")} is not null
- or ${authority("tool_execute",{scope,call:{name:"search_web",input:{query:"unapproved private question"}}})} is not null
- or ${authority("tool_execute",{scope,call:{name:"search_news",input:{query:context.positions[0].title}}})} is not null
- then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE';end if;
+ if (public.mizizi_read_desk_operational_policy_v1(${j(scope)})->>'revision') is distinct from '1' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_1';end if;
+ raise notice 'WK_G2_STANDING_CHECK_1=PASS';
+ if (${authority("model_disclose",envelope(1,[],[]))}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_2';end if;
+ raise notice 'WK_G2_STANDING_CHECK_2=PASS';
+ if ${authority("model_disclose",envelope(1,[],[],{model:"fixture-opus"}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_3';end if;
+ raise notice 'WK_G2_STANDING_CHECK_3=PASS';
+ if ${authority("model_disclose",envelope(1,[],[],{questionSha256:hash("unapproved question")}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_4';end if;
+ raise notice 'WK_G2_STANDING_CHECK_4=PASS';
+ if ${authority("model_disclose",envelope(1,[],[],{questionSha256:nextQuestionHash}))} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_5';end if;
+ raise notice 'WK_G2_STANDING_CHECK_5=PASS';
+ if (${authority("tool_execute",{scope,call:{name:"search_web",input:{query:refinedQuery}}})}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_6';end if;
+ raise notice 'WK_G2_STANDING_CHECK_6=PASS';
+ if (${searchGrant(refinedQuery)}->>'publicQueryAllowed') is distinct from 'true' then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_7';end if;
+ raise notice 'WK_G2_STANDING_CHECK_7=PASS';
+ if ${searchGrant(context.positions[0].title+" private notes")} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_8';end if;
+ raise notice 'WK_G2_STANDING_CHECK_8=PASS';
+ if ${authority("tool_execute",{scope,call:{name:"search_web",input:{query:"unapproved private question"}}})} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_9';end if;
+ raise notice 'WK_G2_STANDING_CHECK_9=PASS';
+ if ${authority("tool_execute",{scope,call:{name:"search_news",input:{query:context.positions[0].title}}})} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_10';end if;
+ raise notice 'WK_G2_STANDING_CHECK_10=PASS';
  if ${append(searchArgs)} is not null then raise exception 'STOP_STANDING_UNAUTHORIZED_TOOL_ADMITTED';end if;
  if (${authority("tool_execute",searchCall)}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_SEARCH_GRANT';end if;
  if (${append(searchArgs)}->>'outcome') is distinct from 'created' then raise exception 'STOP_STANDING_SEARCH_ADMISSION';end if;
