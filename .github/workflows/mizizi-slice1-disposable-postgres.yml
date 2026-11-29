@@ -121,6 +121,22 @@ jobs:
           test -z "$(docker volume ls --filter 'label=com.supabase.cli.project=wakilisha' --format '{{.Name}}')"
           echo "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS"
 
+      # Temporary CI-only evidence step on PRs from ci/charts2-g2-cli-mint-*.
+      # Not part of the product workflow or intended to be merged.
+      - name: Mint canonical G2 migration filename with pinned Supabase CLI
+        if: ${{ startsWith(github.head_ref, 'ci/charts2-g2-cli-mint-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain -- supabase/migrations)"
+          supabase migration new charts2_g2_durable_research_execution_v2
+          mapfile -t minted < <(find supabase/migrations -maxdepth 1 -type f -name '*_charts2_g2_durable_research_execution_v2.sql' | sort)
+          test "${#minted[@]}" -eq 1
+          test -f "${minted[0]}"
+          test "$(wc -c < "${minted[0]}" | tr -d ' ')" -eq 0
+          echo "WK_G2_CLI_MINTED_PATH=${minted[0]}"
+          echo WK_G2_CLI_MINT_PROVENANCE=PASS
+
   disposable-operator-jwt:
     name: disposable-operator-jwt
     if: ${{ github.event.pull_request.draft == false }}
