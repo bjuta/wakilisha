@@ -224,7 +224,7 @@ function validateChartContext(raw:unknown,job:ResearchJobV1,nowMs:number):Leased
   externalModelProcessingAllowed:false});
 }
 async function readChartContext(rpc:WorkerRpc,job:ResearchJobV1,workerId:string,nowMs:number){
- return validateChartContext(confirmed(await rpc("mizizi_read_leased_chart_research_context_v1",{
+ return validateChartContext(confirmed(await rpc("mizizi_read_leased_chart_research_context_v2",{
   p_job_id:job.jobId,p_worker_id:workerId
  }),"CHART_CONTEXT"),job,nowMs);
 }
@@ -376,7 +376,7 @@ export async function runResearchWorkerCycleV1(input:Readonly<{
  ),"RECOVERY");
  if(typeof recovered!=="number"||!Number.isSafeInteger(recovered)||recovered<0||recovered>(exact?1:100))
    throw new TypeError("MIZIZI_WORKER_UNTRUSTED_RECOVERY_RECEIPT");
- const raw=confirmed(await rpc(exact?"mizizi_claim_exact_chart_research_job_v1":
+ const raw=confirmed(await rpc(exact?"mizizi_claim_exact_chart_research_job_v2":
    "mizizi_claim_case_research_jobs_v1",exact?
    {...exact,p_worker_id:workerId,p_lease_seconds:leaseSeconds}:
    {p_worker_id:workerId,p_limit:limit,p_lease_seconds:leaseSeconds}
