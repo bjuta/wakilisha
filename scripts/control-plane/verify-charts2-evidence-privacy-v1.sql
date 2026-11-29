@@ -1100,6 +1100,16 @@ BEGIN
    OR NOT has_function_privilege('service_role','public.mizizi_claim_exact_chart_research_job_v2(uuid,uuid,uuid,integer,text,integer)','EXECUTE')
    OR has_function_privilege('anon','public.admin_mizizi_grant_chart_research_execution_v2(uuid,uuid,integer,text,timestamptz,text)','EXECUTE')
    OR NOT has_function_privilege('authenticated','public.admin_mizizi_grant_chart_research_execution_v2(uuid,uuid,integer,text,timestamptz,text)','EXECUTE')
+   OR NOT EXISTS (SELECT 1 FROM pg_attribute
+     WHERE attrelid='mizizi_private.chart_research_worker_grants_v2'::regclass
+       AND attname='revoked_by' AND NOT attisdropped)
+   OR NOT EXISTS (SELECT 1 FROM pg_attribute
+     WHERE attrelid='mizizi_private.chart_research_worker_grants_v2'::regclass
+       AND attname='revocation_reason' AND NOT attisdropped)
+   OR position('revocation_reason' in pg_get_functiondef(
+       'public.admin_mizizi_revoke_chart_research_execution_v2(uuid,text)'::regprocedure))=0
+   OR position('s.admission_input_sha256' in pg_get_functiondef(
+       'mizizi_private.selected_g1_research_case_v2(uuid,uuid)'::regprocedure))=0
   THEN RAISE EXCEPTION 'G2_WORKER_GRANT_PRIVILEGE_FENCE';END IF;
   existing_context:=pg_get_functiondef('mizizi_private.read_leased_chart_research_context_v1(uuid,text)'::regprocedure);
   new_context:=pg_get_functiondef('mizizi_private.read_leased_chart_research_context_v2(uuid,text)'::regprocedure);
