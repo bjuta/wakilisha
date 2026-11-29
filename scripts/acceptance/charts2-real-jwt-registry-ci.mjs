@@ -669,11 +669,40 @@ export async function verifyCharts2RealJwtRegistryV1({
  {
  const workerBaseline=JSON.parse(proof());
  fail(typeof service?.rpc==="function","STOP_CHART_SCOPED_SERVICE_CLIENT");
- const claimName="mizizi_claim_exact_chart_research_job_v1",
+ const claimName="mizizi_claim_exact_chart_research_job_v2",
   recoverName="mizizi_recover_expired_chart_research_job_v1",
   contextName="mizizi_read_leased_chart_research_context_v1";
  const workerA="mizizi-chart:"+randomUUID(),workerB="mizizi-chart:"+randomUUID();
  const scope={p_job_id:job.job_id,p_case_id:pairedId,p_workspace_id:ws,p_expected_revision:2};
+
+ // CI-only source/policy fixture. The actual grant uses a signed-in steward.
+ const g2Rules=[{host:"archive.org",pathPrefix:"/details/",custodyRevision:1,
+   operations:["native_acquire","native_text","browser_render","browser_request","browser_text","browser_visual"]}];
+ const g2QuestionHash=createHash("sha256").update("Fixture exact public research question").digest("hex");
+ sql(`insert into mizizi_private.desk_operational_policy_versions_v1(
+   workspace_id,case_id,revision,expected_revision,membership_sha256,
+   observation_sha256,enabled,authority_ref,credential_sha256,model_ids,
+   question_sha256s,tool_names,max_rounds,max_request_bytes,access_rules,
+   valid_until,adaptive_followups_allowed,public_query_terms,
+   shared_native_auto_allowed,public_retained_batch_allowed,public_web_transient_allowed)
+   select workspace_id,case_id,1,2,membership_sha256,observation_sha256,true,
+     'fixture:standing-owner-review','${"d".repeat(64)}',array['fixture-haiku'],
+     array['${g2QuestionHash}'],
+     array['search_web','read_page','browse_page','inspect_visual','recall_evidence'],5,10000,
+     '${JSON.stringify(g2Rules)}'::jsonb,now()+interval '2 days',true,
+     array['recording credits'],true,true,false
+   from mizizi_private.chart_candidate_subjects_v1
+   where case_id='${pairedId}'::uuid;`);
+ const issuedGrant=await accept(second.user,"admin_mizizi_grant_chart_research_execution_v2",{
+   p_job_id:job.job_id,p_case_id:pairedId,p_expected_revision:2,p_worker_id:workerA,
+   p_valid_until:new Date(Date.now()+8*60*1000).toISOString(),
+   p_acknowledgement:"I authorize one short-lived G1-selected worker lease. Provider and finance authority remain separately enforced."
+ },"STOP_G2_SIGNED_WORKER_GRANT");
+ fail(issuedGrant.jobId===job.job_id&&issuedGrant.workerId===workerA&&
+   issuedGrant.providerCallsApproved===false&&issuedGrant.publicationApproved===false,
+   "STOP_G2_WORKER_GRANT_SCOPE");
+ console.log("WK_AUTH_G2_GENUINE_JWT_STEWARD_GRANT_NO_PROVIDER_AUTHORITY=PASS");
+
  const claimArgs={...scope,p_worker_id:workerA,p_lease_seconds:300};
  const contextArgs={p_job_id:job.job_id,p_worker_id:workerA};
  const call=(name,args)=>accept(service,name,args,"STOP_CHART_SCOPED_"+name);
@@ -687,12 +716,12 @@ export async function verifyCharts2RealJwtRegistryV1({
   fail((await call(claimName,{...claimArgs,...patch})).length===0,"STOP_CHART_SCOPED_CROSS_JOB_CLAIM");
  fail(sql("select attempt_count::text from platform_private.jobs where id='"+job.job_id+"';")==="0",
   "STOP_CHART_SCOPED_WRONG_SCOPE_INCREMENT");
- const race=await Promise.all([service.rpc(claimName,claimArgs),
-   service.rpc(claimName,{...claimArgs,p_worker_id:workerB})]);
+ await deny(claimName,{...claimArgs,p_worker_id:workerB},"42501");
+ const race=await Promise.all([service.rpc(claimName,claimArgs),service.rpc(claimName,claimArgs)]);
  fail(race.every(x=>!x.error&&Array.isArray(x.data))&&
    race[0].data.length+race[1].data.length===1,"STOP_CHART_SCOPED_CLAIM_RACE");
- const activeWorker=race[0].data.length===1?workerA:workerB;
- const losingWorker=activeWorker===workerA?workerB:workerA;
+ const activeWorker=workerA;
+ const losingWorker=workerB;
  const leased=race.find(x=>x.data.length===1).data[0];
  fail(leased.job_id===job.job_id&&leased.command_receipt_id===job.command_receipt_id&&
    leased.resource_id===pairedId&&leased.attempt_count===1&&leased.max_attempts===25,
