@@ -80,7 +80,9 @@ begin
  into coordinates
  from mizizi_private.chart_candidate_positions_v1 p
  where p.case_id=p_case_id and p.workspace_id=p_workspace_id;
- input_sha:=platform_private.charts2_compute_private_freeze_v1(true)->>'input_sha256';
+ -- The confirmed shortlist is bound to the original admission snapshot.
+ -- Unrelated position reviews must not invalidate a still-current exact case.
+ input_sha:=s.admission_input_sha256;
  select m.id into manifest_id
  from mizizi_private.charts2_research_shortlist_manifests_v1 m,
  lateral pg_catalog.jsonb_array_elements(m.manifest_json_text::jsonb->'primaries') slot
