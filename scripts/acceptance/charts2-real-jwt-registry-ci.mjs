@@ -1543,18 +1543,28 @@ end $g2_existing_policy$;
  if ${authority("tool_execute",{scope,call:{name:"search_news",input:{query:context.positions[0].title}}})} is not null then raise exception 'STOP_STANDING_MODEL_OR_TOOL_SCOPE_10';end if;
  raise notice 'WK_AUTH_G2_STANDING_CHECK_10=PASS';
  if ${append(searchArgs)} is not null then raise exception 'STOP_STANDING_UNAUTHORIZED_TOOL_ADMITTED';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_1=PASS';
  if (${authority("tool_execute",searchCall)}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_SEARCH_GRANT';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_2=PASS';
  if (${append(searchArgs)}->>'outcome') is distinct from 'created' then raise exception 'STOP_STANDING_SEARCH_ADMISSION';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_3=PASS';
  if (${authority("tool_execute",readCall)}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_DYNAMIC_LEAD';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_4=PASS';
  if ${access("native_acquire",{url:"https://archive.org/unreviewed/fixture",descriptor:{},callSha256:readHash,hopSha256:hopHash})} is not null
  or ${access("native_acquire",{url,descriptor:{},callSha256:hash("other call"),hopSha256:hopHash})} is not null
  or ${append(standingPage)} is not null then raise exception 'STOP_STANDING_ACCESS_DEFAULT_DENY';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_5=PASS';
  if (${grantNative}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_NATIVE_GRANT';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_6=PASS';
  if ${append(standingPage)} is not null then raise exception 'STOP_STANDING_MISSING_EXAMINATION';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_7=PASS';
  if (${grantText}->>'allowed') is distinct from 'true' then raise exception 'STOP_STANDING_EXAMINATION_GRANT';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_8=PASS';
  if (${append(standingPage)}->>'outcome') is distinct from 'created' then raise exception 'STOP_STANDING_NATIVE_ADMISSION';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_9=PASS';
  if (${authority("model_disclose",envelope(3,[standingPageId],deps))}->>'allowed') is distinct from 'true'
  then raise exception 'STOP_STANDING_DYNAMIC_MODEL_TRANSCRIPT';end if;
+  raise notice 'WK_AUTH_G2_RECEIPT_CHECK_10=PASS';
  -- Agent note authoring and recall share the same exact source/journal.
  -- Roll back the fixture so the original continuation tests stay unchanged.
  declare pass jsonb;bad jsonb;t text;fp text;outcome text;packet jsonb;agent jsonb;note_count integer;
