@@ -1128,7 +1128,21 @@ export async function verifyCharts2RealJwtRegistryV1({
   fingerprint:sourceHash,authorityRef:p.authorityRef,useBasis:p.useBasis,observedAt,expiresAt:p.validUntil,revokedAt:null,
   privateResearchAllowed:true,externalModelProcessingAllowed:true,privateEvidenceRetentionAllowed:true};
  const sharedName="mizizi_read_desk_shared_attribution_v1";
- const sharedTarget=sql("select s.case_id from mizizi_private.chart_candidate_subjects_v1 s join mizizi_private.cases c on c.id=s.case_id and c.workspace_id=s.workspace_id join mizizi_private.chart_candidate_positions_v1 p on p.case_id=s.case_id and p.workspace_id=s.workspace_id join jsonb_array_elements(platform_private.charts2_compute_private_freeze_v1(true)->'investigation_positions') v on v->>'receipt_id'=p.receipt_id::text and (v->>'rank')::int=p.rank and v->>'source_key'=p.source_key where s.initial_disposition='research' and s.member_count=1 and c.case_state='open' and c.current_stage='triage' and length(v->>'title') between 2 and 140 and length(v->>'artist') between 2 and 140 order by s.case_id limit 1;");
+ // G2 second-case fixtures use one of the exact confirmed G1 primaries.
+ const selectedSharedSingle=g1.primaries.find(slot=>slot.identity_type==="hypothesis"&&
+   slot.research_required===true&&slot.positions.length===1&&
+   material.investigation_positions.some(p=>p.receipt_id===slot.positions[0].receipt_id&&
+     p.source_key===slot.positions[0].source_key&&p.rank===slot.positions[0].rank&&
+     p.title.length>=2&&p.title.length<=140&&p.artist.length>=2&&p.artist.length<=140));
+ fail(selectedSharedSingle?.positions.length===1,"STOP_G2_SHARED_SELECTED_G1_PRIMARY");
+ const selectedPosition=selectedSharedSingle.positions[0];
+ const sharedTarget=sql("select s.case_id from mizizi_private.chart_candidate_subjects_v1 s "+
+   "join mizizi_private.cases c on c.id=s.case_id and c.workspace_id=s.workspace_id "+
+   "join mizizi_private.chart_candidate_positions_v1 p on p.case_id=s.case_id and p.workspace_id=s.workspace_id "+
+   "where s.initial_disposition='research' and s.member_count=1 and c.case_state='open' "+
+   "and c.current_stage='triage' and p.source_key="+q(selectedPosition.source_key)+
+   " and p.receipt_id="+q(selectedPosition.receipt_id)+"::uuid and p.rank="+selectedPosition.rank+
+   " and p.original_sha256="+q(selectedPosition.original_sha256)+" order by s.case_id limit 1;");
  const sharedLabel=JSON.parse(sql("select jsonb_build_object('title',v->>'title','artist',v->>'artist')::text from mizizi_private.chart_candidate_positions_v1 p join jsonb_array_elements(platform_private.charts2_compute_private_freeze_v1(true)->'investigation_positions') v on v->>'receipt_id'=p.receipt_id::text and (v->>'rank')::int=p.rank and v->>'source_key'=p.source_key where p.case_id="+q(sharedTarget)+"::uuid;"));
  const sharedPair=sharedLabel.title+" by "+sharedLabel.artist;
  const standingExcerpt={source:standingSource,excerpt:"Synthetic standing source, no live acquisition. "+sharedPair+".",citation:url+"#plain_text"};
@@ -1279,21 +1293,35 @@ export async function verifyCharts2RealJwtRegistryV1({
  perform set_config('wk.shared_job',v.job_id::text,true);
  end $shared_dispatch$;
  reset session authorization;
- set local role service_role;
- set local request.jwt.claim.role='service_role';
- set local request.jwt.claims='{"role":"service_role"}';
- do $shared_claim$ declare v record;c jsonb;begin
- select * into strict v from public.mizizi_claim_exact_chart_research_job_v1(current_setting('wk.shared_job')::uuid,${q(sharedTarget)}::uuid,${q(ws)}::uuid,2,${q(sharedWorker)},300);
- c:=public.mizizi_read_leased_chart_research_context_v1(v.job_id,${q(sharedWorker)});
- perform set_config('wk.shared_scope',jsonb_build_object('jobId',v.job_id,'caseId',${q(sharedTarget)},'workspaceId',${q(ws)},'expectedRevision',2,'workerId',${q(sharedWorker)},'leaseExpiresAt',c->'leaseExpiresAt')::text,true);
- end $shared_claim$;
- reset role;
  insert into mizizi_private.desk_operational_policy_versions_v1(workspace_id,case_id,revision,expected_revision,
  membership_sha256,observation_sha256,enabled,authority_ref,credential_sha256,model_ids,question_sha256s,tool_names,
  max_rounds,max_request_bytes,access_rules,valid_until,shared_native_auto_allowed,public_retained_batch_allowed,public_opening_batch_allowed)
  select workspace_id,case_id,1,2,membership_sha256,observation_sha256,true,'fixture:receiving-owner-review',
  ${q(credential)},array['fixture-haiku'],array[${q(questionHash)}],array['search_web','read_page'],5,10000,${j(rules)},now()+interval '2 days',true,true,true
  from mizizi_private.chart_candidate_subjects_v1 where case_id=${q(sharedTarget)}::uuid;
+ set local role authenticated;
+ set local request.jwt.claim.role='authenticated';
+ set local request.jwt.claim.sub=${q(first.id)};
+ set local request.jwt.claims=${q(JSON.stringify({role:"authenticated",sub:first.id}))};
+ do $shared_g2_grant$ declare g jsonb;begin
+  g:=public.admin_mizizi_grant_chart_research_execution_v2(
+    current_setting('wk.shared_job')::uuid,${q(sharedTarget)}::uuid,2,
+    ${q(sharedWorker)},now()+interval '8 minutes',
+    'I authorize one short-lived G1-selected worker lease. Provider and finance authority remain separately enforced.');
+  if g->>'workerId' is distinct from ${q(sharedWorker)}
+   or g->>'caseId' is distinct from ${q(sharedTarget)}
+  then raise exception 'STOP_G2_SHARED_SIGNED_GRANT';end if;
+ end $shared_g2_grant$;
+ reset role;
+ set local role service_role;
+ set local request.jwt.claim.role='service_role';
+ set local request.jwt.claims='{"role":"service_role"}';
+ do $shared_claim$ declare v record;c jsonb;begin
+ select * into strict v from public.mizizi_claim_exact_chart_research_job_v2(current_setting('wk.shared_job')::uuid,${q(sharedTarget)}::uuid,${q(ws)}::uuid,2,${q(sharedWorker)},300);
+ c:=public.mizizi_read_leased_chart_research_context_v1(v.job_id,${q(sharedWorker)});
+ perform set_config('wk.shared_scope',jsonb_build_object('jobId',v.job_id,'caseId',${q(sharedTarget)},'workspaceId',${q(ws)},'expectedRevision',2,'workerId',${q(sharedWorker)},'leaseExpiresAt',c->'leaseExpiresAt')::text,true);
+ end $shared_claim$;
+ reset role;
  do $g2_existing_policy$ begin
  if not exists(select 1 from mizizi_private.desk_operational_policy_versions_v1
   where workspace_id=${q(ws)}::uuid and case_id=${q(pairedId)}::uuid
