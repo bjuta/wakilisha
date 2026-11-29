@@ -278,7 +278,7 @@ begin
     join mizizi_private.desk_tool_receipts_v1 r on r.id::text=d->>'receiptId'
     where r.operation in ('browse_page','render_page','inspect_visual')))) then return false;end if;
  return true;
-end $function$
+end $function$;
 
 
 CREATE OR REPLACE FUNCTION mizizi_private.desk_reopening_job_current_v2(j platform_private.jobs, c mizizi_private.cases, cr platform_private.command_receipts)
@@ -310,7 +310,7 @@ begin
  if e.predecessor_ordinal=0 then return not exists(
   select 1 from mizizi_private.research_passes h where h.case_id=c.id);end if;
  return (select h.fingerprint from mizizi_private.research_passes h where h.case_id=c.id order by h.ordinal desc limit 1)=e.predecessor_fingerprint;
-end $function$
+end $function$;
 
 
 CREATE OR REPLACE FUNCTION mizizi_private.read_leased_chart_research_context_v2(p_job_id uuid, p_worker_id text)
@@ -400,7 +400,7 @@ begin
   'expectedRevision',c.revision,'leaseExpiresAt',j.lease_expires_at,
   'membershipSha256',s.membership_sha256,'observationSha256',s.observation_sha256,
   'positions',positions,'publicSourceSearchApproved',false,'externalModelProcessingAllowed',false);
-end $function$
+end $function$;
 
 
 CREATE OR REPLACE FUNCTION public.mizizi_claim_exact_chart_research_job_v2(p_job_id uuid, p_case_id uuid, p_workspace_id uuid, p_expected_revision integer, p_worker_id text, p_lease_seconds integer DEFAULT 300)
@@ -445,7 +445,7 @@ begin
  return query select claimed.id,claimed.command_receipt_id,claimed.resource_id,
   claimed.command_type,claimed.job_type,claimed.attempt_count,claimed.max_attempts,
   claimed.input_payload,claimed.lease_expires_at;
-end $function$
+end $function$;
 
 
 -- The unmodified v1 event-issuance function retains the live steward check.
