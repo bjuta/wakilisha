@@ -76,7 +76,7 @@ export async function readPreviewCalibrationManifestV1(path:string,digest:string
  if(mode!=="admit"){
   const c=m.case;
   if(!c||!UUID.test(c.caseId)||!SHA.test(c.membershipSha256)||!SHA.test(c.admissionSha256)||
-   !text(c.question,8,1000)||![c.policyReviewRef,c.sourceReviewRef,c.financeReviewRef,c.runtimeReviewRef].every(x=>text(x))||
+   !text(c.question,8,500)||![c.policyReviewRef,c.sourceReviewRef,c.financeReviewRef,c.runtimeReviewRef].every(x=>text(x))||
    !SHA.test(c.credentialSha256)||!SHA.test(c.nativeAccountFingerprint)||
    !Number.isSafeInteger(c.maximumCostMicrousd)||c.maximumCostMicrousd<1||c.maximumCostMicrousd>600000||
    !Number.isSafeInteger(c.costBudgetUnits)||c.costBudgetUnits<1||c.costBudgetUnits>1000||
