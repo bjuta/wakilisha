@@ -148,6 +148,59 @@ export async function beginMiziziCaseResearchV1(
     throw new TypeError("Headquarters transition receipt does not match the requested case");
   return Object.freeze({caseId,revision:expectedRevision+1,stage:"research" as const});
 }
+/** Authenticated exact-ID note readback; never list private Notes via Data API.
+ * A note remains an attributed original observation, not a verified claim.
+ * Only the existing stewardship SQL RPC may return the private content. */
+export type HeadquartersFactualNoteV1 = Readonly<{
+  noteId:string;caseId:string;workspaceId:string;expectedRevision:number;
+  noteSha256:string;fieldKey:string;noteKind:string;consultationMethod:string;
+  sourceLocator:string;noteText:string;observedAt:string;
+  authorKind:"operator"|"research_worker";
+  reviewRevision:number;reviewDecision:"admitted"|"revoked"|null;
+  verified:false;
+}>;
+const NOTE_SHA=/^[a-f0-9]{64}$/;
+const NOTE_FIELDS=new Set(["subject_version","release_date","performer",
+  "composition_credits","recording_production","label_distribution"]);
+const NOTE_KINDS=new Set(["direct_observation","attributed_claim","inference"]);
+export async function loadHeadquartersFactualNoteV1(
+  caseId:string,noteId:string,rpc:HeadquartersRpc=directRpc,
+):Promise<HeadquartersFactualNoteV1|null>{
+  const expectedCase=uuid(caseId),expectedNote=uuid(noteId);
+  const raw=await call(rpc,"admin_mizizi_read_factual_note_v1",{p_note_id:expectedNote});
+  if(raw===null)return null;
+  const packet=obj(raw);
+  if(packet.contract!=="mizizi.factual_note_private_read.v1"||packet.verified!==false)
+    throw new TypeError("Unverified factual note readback shape");
+  const n=obj(packet.note);
+  const actualId=uuid(n.note_id),actualCase=uuid(n.case_id),workspaceId=uuid(n.workspace_id);
+  const sha=str(n.note_sha256),fieldKey=str(n.field_key),noteKind=str(n.note_kind);
+  const method=str(n.consultation_method);
+  if(actualId!==expectedNote||actualCase!==expectedCase||
+    !NOTE_SHA.test(sha)||!NOTE_FIELDS.has(fieldKey)||!NOTE_KINDS.has(noteKind)||
+    !["manual_public_consultation","manual_first_party_consultation",
+      "autonomous_authorized_consultation"].includes(method)||
+    typeof n.note_text!=="string"||n.note_text.length<8||n.note_text.length>1200||
+    typeof n.source_locator!=="string"||!/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/.test(n.source_locator)||
+    (n.author_id===null)===(n.author_job_id===null))
+    throw new TypeError("Factual note source or case identity changed");
+  const review=packet.latestReview===null?null:obj(packet.latestReview);
+  let reviewRevision=0,reviewDecision:"admitted"|"revoked"|null=null;
+  if(review!==null){
+    reviewRevision=revision(review.revision);
+    reviewDecision=review.decision==="admitted"?"admitted":
+      review.decision==="revoked"?"revoked":null;
+    if(reviewDecision===null||uuid(review.note_id)!==expectedNote||
+      str(review.note_sha256)!==sha||!UUID.test(str(review.reviewer_id)))
+      throw new TypeError("Factual note review mismatch");
+  }
+  return Object.freeze({noteId:actualId,caseId:actualCase,workspaceId,
+    expectedRevision:revision(n.expected_revision),noteSha256:sha,
+    fieldKey,noteKind,consultationMethod:method,sourceLocator:n.source_locator,
+    noteText:n.note_text,observedAt:date(n.observed_at),
+    authorKind:n.author_id===null?"research_worker" as const:"operator" as const,
+    reviewRevision,reviewDecision,verified:false as const});
+}
 export function projectWorkspaceHoldsV1(raw:unknown):readonly HeadquartersHold[]{
   const seen=new Set<string>();
   return list(raw).map(value=>{
