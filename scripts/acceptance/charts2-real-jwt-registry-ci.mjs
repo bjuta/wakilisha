@@ -1222,12 +1222,17 @@ export async function verifyCharts2RealJwtRegistryV1({
  select workspace_id,case_id,1,2,membership_sha256,observation_sha256,true,'fixture:receiving-owner-review',
  ${q(credential)},array['fixture-haiku'],array[${q(questionHash)}],array['search_web','read_page'],5,10000,${j(rules)},now()+interval '2 days',true,true,true
  from mizizi_private.chart_candidate_subjects_v1 where case_id=${q(sharedTarget)}::uuid;
- insert into mizizi_private.desk_operational_policy_versions_v1(workspace_id,case_id,revision,expected_revision,
- membership_sha256,observation_sha256,enabled,authority_ref,credential_sha256,model_ids,question_sha256s,tool_names,
- max_rounds,max_request_bytes,access_rules,valid_until,adaptive_followups_allowed,public_query_terms,shared_native_auto_allowed,public_retained_batch_allowed,public_web_transient_allowed)
- values (${q(ws)},${q(pairedId)},1,2,${q(context.membershipSha256)},${q(context.observationSha256)},true,
- 'fixture:standing-owner-review',${q(credential)},array['fixture-haiku'],array[${q(questionHash)}],
- array['search_web','read_page','browse_page','inspect_visual','recall_evidence'],5,10000,${j(rules)},now()+interval '2 days',true,array['recording credits'],true,true,false);
+ do $g2_existing_policy$ begin
+ if not exists(select 1 from mizizi_private.desk_operational_policy_versions_v1
+  where workspace_id=${q(ws)}::uuid and case_id=${q(pairedId)}::uuid
+   and revision=1 and expected_revision=2 and enabled
+   and membership_sha256=${q(context.membershipSha256)}
+   and observation_sha256=${q(context.observationSha256)}
+   and credential_sha256=${q(credential)}
+   and question_sha256s=array[${q(questionHash)}]
+   and access_rules=${j(rules)})
+ then raise exception 'STOP_G2_INITIAL_OPERATIONAL_POLICY_PARITY';end if;
+end $g2_existing_policy$;
  -- Database-owner-only structural checks, no simulated provider entitlement.
  do $notebook_authority$ declare a jsonb;b jsonb;begin
   a:=jsonb_build_object('caseId','origin','workspaceId',${q(ws)},'positions',jsonb_build_array(
