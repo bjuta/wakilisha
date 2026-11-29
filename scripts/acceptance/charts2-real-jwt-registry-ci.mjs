@@ -1158,7 +1158,16 @@ export async function verifyCharts2RealJwtRegistryV1({
   denied(await actor.rpc(batchBeginName,{p_scope:scope,p_binding_text:"{}",p_binding_sha256:hash("{}"),p_reservation_id:randomUUID(),p_body_text:"{}"}),"42501","STOP_BATCH_BEGIN_BROWSER_ACL");
   denied(await actor.rpc(batchEventName,{p_reservation_id:randomUUID(),p_account_fingerprint:credential,p_state:"accepted",p_provider_batch_id:"msgbatch_fixture",p_result_sha256:null,p_usage:{}}),"42501","STOP_BATCH_EVENT_BROWSER_ACL");
  }
- fail(await call(batchProbeName,{p_scope:scope})===false&&(await call(batchReadName,batchReadArgs))?.state==="disabled","STOP_BATCH_DEFAULT_DENY");
+ // The G2 steward has already installed exact standing policy: the opening
+  // batch can be available without authorizing any provider call or inventing
+  // a reusable retained source. Wrong credentials remain default-denied.
+  const batchState=await call(batchReadName,batchReadArgs);
+  fail(await call(batchProbeName,{p_scope:scope})===false&&
+    batchState?.state==="available"&&batchState?.openingAllowed===false&&
+    batchState?.retainedAllowed===true&&
+    (await call(batchReadName,{...batchReadArgs,
+      p_account_fingerprint:hash("unreviewed fixture credential")}))?.state==="disabled",
+    "STOP_BATCH_G2_STANDING_POLICY_AND_EXACT_CREDENTIAL_DENY");
  const sharedScopeSql="current_setting('wk.shared_scope')::jsonb";
  const sharedRead=(field="recording_title",scopeSql=sharedScopeSql,source=standingPageId)=>
   "public."+sharedName+"("+scopeSql+","+q(source)+"::uuid,"+q(field)+")";
