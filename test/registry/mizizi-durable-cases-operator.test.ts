@@ -8,6 +8,7 @@ import {
   loadDurableHeadquartersCasesV1,
   loadHeadquartersDashboardV1,
   loadHeadquartersCaseEventsV1,
+  loadHeadquartersFactualNoteV1,
   projectHeadquartersCaseEventsV1,
   loadHeadquartersHoldsV1,
   projectDurableCasesV1,
@@ -39,6 +40,9 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
   expect(brief).toContain('<MiziziDurableCasesPanel />');
   expect(panel).toContain('data-wk-mizizi-durable-cases');
   expect(panel).toContain('Immutable case event timeline');
+  expect(panel).toContain('Inspect Factual Research Note');
+  expect(panel).toContain('<WkTextField ariaLabel="Factual Note ID"');
+  expect(panel).toContain('<FactualNoteInspector caseId={item.caseId}/>');
  });
  it("reads actual DB02 cases rather than projecting Registry review counts as cases",async()=>{
   const rpc=rpcFixture([recorded]);
@@ -48,6 +52,29 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
   expect(rpc).toHaveBeenCalledWith("admin_mizizi_cases_v1",{
    p_limit:100,p_before_updated_at:null,p_before_case_id:null,
   });
+  // G2 uses the authenticated, exact-ID factual Note RPC rather than private
+  // table queries or treating the note as a verified recording fact.
+  const noteId="ffffffff-ffff-4fff-bfff-ffffffffffff";
+  const note={note_id:noteId,case_id:caseId,workspace_id:workspaceId,
+   expected_revision:2,note_sha256:"f".repeat(64),field_key:"performer",
+   note_kind:"attributed_claim",consultation_method:"manual_public_consultation",
+   source_locator:"https://musicbrainz.org/recording/example",
+   note_text:"Public contributor statement, not an independently verified credit.",
+   observed_at:"2026-11-29T09:00:00Z",author_id:subjectId,author_job_id:null};
+  const noteRpc=rpcFixture({contract:"mizizi.factual_note_private_read.v1",
+   note,latestReview:null,verified:false});
+  await expect(loadHeadquartersFactualNoteV1(caseId,noteId,noteRpc))
+   .resolves.toMatchObject({noteId,caseId,verified:false,reviewDecision:null,
+    noteKind:"attributed_claim",authorKind:"operator"});
+  expect(noteRpc).toHaveBeenCalledWith("admin_mizizi_read_factual_note_v1",{p_note_id:noteId});
+  await expect(loadHeadquartersFactualNoteV1(subjectId,noteId,noteRpc))
+   .rejects.toThrow("Factual note source or case identity changed");
+  await expect(loadHeadquartersFactualNoteV1(caseId,noteId,
+   rpcFixture({contract:"mizizi.factual_note_private_read.v1",
+    note:{...note,note_sha256:"invalid"},latestReview:null,verified:false})))
+   .rejects.toThrow();
+  await expect(loadHeadquartersFactualNoteV1(caseId,noteId,rpcFixture(null)))
+   .resolves.toBeNull();
  });
  it("paginates a live case ledger without inventing additional cases",async()=>{
   const full=Array.from({length:100},(_,i)=>({...recorded,
