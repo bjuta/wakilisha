@@ -12,6 +12,8 @@ import {
   HeadquartersAuthorizationDeniedError,
   loadHeadquartersDashboardV1,
   loadHeadquartersCaseEventsV1,
+  loadHeadquartersFactualNoteV1,
+  type HeadquartersFactualNoteV1,
   type HeadquartersCaseEvent,
   type HeadquartersDashboardLoadV1,
   releaseWorkspaceHoldV1,
@@ -28,6 +30,44 @@ function ReasonField({value,onChange,label}:{value:string;onChange:(v:string)=>v
     <Label className="mb-1 block text-[12px] font-semibold text-wk-text">{label}</Label>
     <TextArea rows={2} className="wk-input min-w-0 w-full resize-y rounded-xl border-wk-border bg-wk-surface p-3 text-[13px] text-wk-text" />
   </TextField>;
+}
+
+/** Read-only authenticated research Note lookup, scoped to a recorded case.
+ * No private-table query, automatic note search, or claim of verification. */
+function FactualNoteInspector({caseId}:{caseId:string}){
+  const [noteId,setNoteId]=useState("");
+  const [view,setView]=useState<{status:"idle"|"loading"|"unavailable"|"missing"|"ready";
+    note?:HeadquartersFactualNoteV1}>({status:"idle"});
+  const load=async()=>{
+    if(view.status==="loading"||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(noteId))return;
+    setView({status:"loading"});
+    try{
+      const note=await loadHeadquartersFactualNoteV1(caseId,noteId);
+      setView(note?{status:"ready",note}:{status:"missing"});
+    }catch{setView({status:"unavailable"});}
+  };
+  return <section aria-label="Private factual research note" className="mt-3 space-y-2 rounded-xl border border-wk-border p-3">
+    <h4 className="text-[13px] font-semibold text-wk-text">Inspect Factual Research Note</h4>
+    <p className="text-[12px] text-wk-text-muted">Enter the exact Note ID from its recorded research receipt. Only a signed-in steward can read a Note belonging to this case. Source claims are not independently verified.</p>
+    <TextField aria-label="Factual Note ID" value={noteId} onChange={v=>{setNoteId(v.trim());setView({status:"idle"});}}>
+      <Label className="mb-1 block text-[12px] font-semibold text-wk-text">Factual Note ID</Label>
+      <input className="wk-input w-full rounded-xl border-wk-border bg-wk-surface p-3 text-[13px] text-wk-text" placeholder="Note UUID" autoComplete="off"/>
+    </TextField>
+    <WkButton variant="soft" className="wk-button-sm" disabled={view.status==="loading"||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(noteId)}
+      onClick={()=>void load()}>{view.status==="loading"?"Checking note…":"Inspect Exact Note"}</WkButton>
+    {view.status==="missing"&&<p role="status" className="text-[12px] text-wk-text-muted">No accessible Note has that ID. No conclusion can be inferred.</p>}
+    {view.status==="unavailable"&&<p role="alert" className="text-[12px] text-wk-danger">This Note could not be verified for this case. No information was disclosed.</p>}
+    {view.status==="ready"&&view.note&&<div className="space-y-2 rounded-xl bg-wk-surface-raised p-3 text-[12px] text-wk-text">
+      <p className="font-semibold">Recorded original Note · Not factually verified</p>
+      <p>{view.note.fieldKey.replaceAll("_"," ")} · {view.note.noteKind.replaceAll("_"," ")} · {view.note.authorKind==="research_worker"?"Research worker":"Human author"}</p>
+      <p className="whitespace-pre-wrap break-words">{view.note.noteText}</p>
+      <p>Consultation: {view.note.consultationMethod.replaceAll("_"," ")} · Observed <WkZonedTimestamp value={view.note.observedAt}/></p>
+      <p className="break-all">Source: <a href={view.note.sourceLocator} target="_blank" rel="noopener noreferrer" className="font-semibold underline">View recorded source</a></p>
+      <p>Reviewer standing: {view.note.reviewDecision??"Not reviewed"} · Revision {view.note.reviewRevision}</p>
+      <p className="break-all font-mono text-[11px] text-wk-text-muted">Note SHA-256: {view.note.noteSha256}</p>
+    </div>}
+  </section>;
 }
 
 /** The Registry queue above remains the source of review facts.
@@ -147,6 +187,7 @@ export function MiziziDurableCasesPanel() {
               <p className="mt-1 text-[11px] text-wk-text-muted">Recorded <WkZonedTimestamp value={event.recordedAt}/></p>
             </div>)}
           </section> : null}
+          {item.claimFamily==="charts2_recording_investigation_v1" ? <FactualNoteInspector caseId={item.caseId}/> : null}
           {item.reviewId ? <a className="mt-2 inline-block text-[12px] font-semibold text-wk-brand hover:underline"
             href={`/admin/review/queue?review=${encodeURIComponent(item.reviewId)}`}>Inspect Source Review</a> : null}
           {item.state==="open"&&item.stage==="triage" ? <div className="mt-3">
