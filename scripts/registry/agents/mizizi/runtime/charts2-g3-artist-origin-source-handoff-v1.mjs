@@ -60,11 +60,6 @@ function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
  return {manifest,member,credits};
 }
 /**
- * Build only private investigation questions. NO query, provider permission,
- * worker grant or evidence is produced here. A combined/unresolved Artist
- * label never becomes a purported identified person or a single country.
- */
-/**
  * Verify an origin handoff against the existing service-role, current-lease
  * research journal readback. Not a lease issuer, source-rights grant, source
  * acquisition, human consultation, or substitute for independent review.
@@ -118,6 +113,11 @@ export async function verifyG3ChartOriginLeasedJournalV1({
  return matched;
 }
 
+/**
+ * Build only private investigation questions. NO query, provider permission,
+ * worker grant or evidence is produced here. A combined/unresolved Artist
+ * label never becomes a purported identified person or a single country.
+ */
 export function planG3ChartArtistOriginResearchV1({
  manifestJsonText,membershipSha256,slot,currentCase
 }={}){
