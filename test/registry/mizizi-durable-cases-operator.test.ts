@@ -9,6 +9,8 @@ import {
   loadHeadquartersDashboardV1,
   loadHeadquartersCaseEventsV1,
   loadHeadquartersFactualNoteV1,
+  loadHeadquartersChartArtistOriginV1,
+  projectHeadquartersChartArtistOriginV1,
   projectHeadquartersCaseEventsV1,
   loadHeadquartersHoldsV1,
   projectDurableCasesV1,
@@ -43,6 +45,8 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
   expect(panel).toContain('Inspect Factual Research Note');
   expect(panel).toContain('<WkTextField ariaLabel="Factual Note ID"');
   expect(panel).toContain('<FactualNoteInspector key={item.caseId} caseId={item.caseId}/>');
+  expect(panel).toContain('Inspect Artist Origins');
+  expect(panel).toContain('ChartArtistOriginInspector');
  });
  it("reads actual DB02 cases rather than projecting Registry review counts as cases",async()=>{
   const rpc=rpcFixture([recorded]);
@@ -75,6 +79,64 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
    .rejects.toThrow();
   await expect(loadHeadquartersFactualNoteV1(caseId,noteId,rpcFixture(null)))
    .resolves.toBeNull();
+ });
+
+ it("reads two distinct signed-in chart-only Artist-origin review outcomes and rejects forged readback",async()=>{
+  const leadCredit="1".repeat(64),featuredCredit="2".repeat(64);
+  const leadNote="11111111-1111-4111-8111-111111111111";
+  const featuredNote="22222222-2222-4222-8222-222222222222";
+  const leadIdentity="3".repeat(64),featuredIdentity="4".repeat(64);
+  const author="11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const reviewer="22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const createNote=(creditKey:string,creditRole:"lead"|"featured",artistDisplay:string,
+   identity:string,claimedOriginIso2:string,noteId:string,authorId:string,sourceLocator:string)=>({
+   noteId,caseId,creditKey,creditRole,artistDisplay,artistIdentitySha256:identity,
+   claimedOriginIso2,consultationMethod:"manual_public_consultation",
+   sourceLocator,sourcePayloadSha256:"e".repeat(64),noteSha256:"f".repeat(64),
+   originalNote:"Original locally recorded evidence describing a separately identified credited Artist's country of origin.",
+   observedAt:"2026-11-30T14:00:00Z",authorId,
+  });
+  const notes=[
+   createNote(leadCredit,"lead","International chart lead",leadIdentity,"US",leadNote,author,"https://example.org/fixture/lead-origin"),
+   createNote(featuredCredit,"featured","Kenyan credited feature",featuredIdentity,"KE",featuredNote,reviewer,"https://archive.org/details/featured-origin"),
+  ];
+  const reviewNote="Independently checked the exact credited Artist and synthetic original source record, with no canonical Registry write.";
+  const review=(n:(typeof notes)[number],reviewerId:string)=>({
+   creditKey:n.creditKey,reviewRevision:1,artistDisplay:n.artistDisplay,
+   creditRole:n.creditRole,artistIdentitySha256:n.artistIdentitySha256,
+   disposition:"supported",originIso2:n.claimedOriginIso2,noteIds:[n.noteId],
+   reviewerId,reviewRef:"ci:exact-independent-origin-review",reviewNote,
+   recordedAt:"2026-11-30T14:10:00Z",
+  });
+  const packet={contract:"charts2.g3.artist_origin_private_readback.v1",
+   caseId,workspaceId,expectedRevision:2,membershipSha256:"a".repeat(64),
+   observationSha256:"b".repeat(64),originPolicy:"informational_non_blocking",
+   registryWrites:0,publicExposure:false,notes,
+   reviews:[review(notes[0],reviewer),review(notes[1],author)]};
+  const rpc=rpcFixture(packet);
+  const received=await loadHeadquartersChartArtistOriginV1(caseId,2,rpc);
+  expect(received).toMatchObject({caseId,expectedRevision:2,registryWrites:0,publicExposure:false});
+  expect(received.reviews.map(v=>[v.creditRole,v.originIso2]))
+   .toEqual([["lead","US"],["featured","KE"]]);
+  expect(rpc).toHaveBeenCalledWith("admin_mizizi_read_chart_artist_origin_v1",{
+   p_case_id:caseId,p_expected_revision:2,
+  });
+  const read=(changed:unknown)=>projectHeadquartersChartArtistOriginV1(changed,caseId,2);
+  expect(()=>read({...packet,caseId:subjectId})).toThrow();
+  expect(()=>read({...packet,expectedRevision:3})).toThrow();
+  expect(()=>read({...packet,publicExposure:true})).toThrow();
+  expect(()=>read({...packet,registryWrites:1})).toThrow();
+  expect(()=>read({...packet,reviews:[{...packet.reviews[0],reviewerId:author},packet.reviews[1]]})).toThrow();
+  expect(()=>read({...packet,reviews:[{...packet.reviews[0],noteIds:[featuredNote]},packet.reviews[1]]})).toThrow();
+  expect(()=>read({...packet,reviews:[packet.reviews[0],packet.reviews[0]]})).toThrow();
+  expect(()=>read({...packet,notes:[{...notes[0],sourceLocator:"https://example.org/fixture/lead-origin?secret=abc"},notes[1]]})).toThrow();
+  expect(()=>read({...packet,notes:[{...notes[0],claimedOriginIso2:"ZZZ"},notes[1]]})).toThrow();
+  expect(read({...packet,reviews:[{...packet.reviews[0],disposition:"unknown",originIso2:null},packet.reviews[1]]})
+   .reviews[0].originIso2).toBeNull();
+  await expect(loadHeadquartersChartArtistOriginV1(caseId,2,
+   vi.fn(async()=>({data:null,error:{code:"42501",message:"denied"}}))))
+   .rejects.toThrow("Headquarters authorization denied");
+  await expect(loadHeadquartersChartArtistOriginV1(caseId,2,rpcFixture(null))).rejects.toThrow();
  });
  it("paginates a live case ledger without inventing additional cases",async()=>{
   const full=Array.from({length:100},(_,i)=>({...recorded,
