@@ -8,6 +8,7 @@ import type {ExactResearchQueryV1} from "../../scripts/registry/agents/mizizi/ru
 
 const uuid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const HASH="a".repeat(64),WS=uuid(80),CASE=uuid(81),JOB=uuid(82),COMMAND=uuid(83);
+const WORKER="mizizi-chart:"+uuid(84);
 const ACK="I authorize read-only investigation of this chart recording hypothesis.";
 const REASON="Investigate receipt-bound chart recording identity.";
 const sources=["apple_ke","audiomack_ke","mdundo_ke","shazam_ke","youtube_ke"].map((source_key,i)=>({
@@ -32,7 +33,7 @@ function harness(){
   if(fn==="mizizi_recover_expired_chart_research_job_v1")return {data:0,error:null};
   if(fn==="mizizi_claim_exact_chart_research_job_v2"){
    expect(args).toMatchObject({p_job_id:JOB,p_case_id:CASE,p_workspace_id:WS,p_expected_revision:2});
-   expect(args.p_worker_id).toMatch(/^mizizi-chart:/);
+   expect(args.p_worker_id).toBe(WORKER);
    return {data:[],error:null}; // no available lease; never simulate paid research
   }
   throw Error("UNEXPECTED_SERVICE_RPC");
@@ -69,7 +70,7 @@ function harness(){
    command_receipt_id:COMMAND,job_id:JOB,job_status:"queued",outcome:"created"}],rowCount:1};
  });
  const worker={
-  serviceRpc,storage:{from:vi.fn(()=>({download:async()=>{throw Error("NO_STORAGE_WITHOUT_LEASE");}}))},
+  workerId:WORKER,serviceRpc,storage:{from:vi.fn(()=>({download:async()=>{throw Error("NO_STORAGE_WITHOUT_LEASE");}}))},
   registryClient:{from:vi.fn(()=>{throw Error("NO_REGISTRY_WITHOUT_LEASE");})},
   preflight:vi.fn(async()=>{order.push("worker_preflight");return true;}),
   runtime:{credentials:{anthropic:{apiKey:"synthetic-fixture-only"},nativeAccountFingerprint:HASH},
@@ -83,6 +84,14 @@ function harness(){
  return {serviceRpc,operatorRpc,executorQuery,worker,prepare,order};
 }
 describe("MIZIZI receipt-bound calibration composition",()=>{
+ it("rejects missing or malformed worker identity before any RPC",async()=>{
+  const h=harness();
+  for(const workerId of ["","legacy-worker","mizizi-chart:invalid"]){
+   await expect(runChartCalibrationJobV1({...h.worker,receipt,workerId})).rejects.toThrow("WORKER_ID_REQUIRED");
+  }
+  expect(h.serviceRpc).not.toHaveBeenCalled();
+  expect(h.worker.preflight).not.toHaveBeenCalled();
+ });
  it("connects the existing admission, exact operator transition, JIT job and real scoped worker with ordered checkpoints",async()=>{
   const h=harness(),plan=await h.prepare();
   expect(plan.groups).toHaveLength(2);
