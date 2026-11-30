@@ -294,4 +294,5 @@ export async function runChartG3SelectedPrimaryTickV1(input:Readonly<{
  * custody/credit/journal verifiers are mandatory at the calling host. */
 export {planG3ChartArtistOriginResearchV1,
  prepareG3ChartArtistOriginSourceHandoffV1,
- verifyG3ChartOriginLeasedJournalV1} from "./charts2-g3-artist-origin-source-handoff-v1.mjs";
+ verifyG3ChartOriginLeasedJournalV1,
+ verifyG3ChartOriginLeasedCaseContextV1} from "./charts2-g3-artist-origin-source-handoff-v1.mjs";
