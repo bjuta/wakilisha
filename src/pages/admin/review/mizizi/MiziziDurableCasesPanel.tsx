@@ -88,7 +88,7 @@ function ChartArtistOriginInspector({caseId,caseRevision}:{
   }catch{setView({status:"unavailable"});}
  };
  const data=view.status==="ready"?view.data:undefined;
- const reviewed=new Set(data?.reviews.map(review=>review.creditKey)??[]);
+ const reviewedNoteIds=new Set(data?.reviews.flatMap(review=>review.noteIds)??[]);
  return <section aria-label="Private chart Artist-origin research" className="mt-3 space-y-3 rounded-xl border border-wk-border p-3">
   <h4 className="text-[13px] font-semibold text-wk-text">Chart Artist Country-of-Origin Evidence</h4>
   <p className="text-[12px] text-wk-text-muted">Private original source claims and independent review for this exact chart case. A foreign or unknown Artist origin never blocks a chart entry or creates a canonical Registry Artist.</p>
@@ -114,7 +114,7 @@ function ChartArtistOriginInspector({caseId,caseRevision}:{
       <p className="break-all font-mono text-[11px] text-wk-text-muted">Note SHA-256: {note.noteSha256}</p>
      </div>)}
    </article>)}
-   {data.notes.filter(note=>!reviewed.has(note.creditKey)).map(note=>
+   {data.notes.filter(note=>!reviewedNoteIds.has(note.noteId)).map(note=>
     <article key={note.noteId} className="space-y-2 rounded-xl bg-wk-surface-raised p-3">
      <p className="font-semibold">{note.artistDisplay} · {note.creditRole}</p>
      <p>Original Artist-origin claim · Awaiting independent review · Claimed ISO2 {note.claimedOriginIso2??"unknown"}</p>
