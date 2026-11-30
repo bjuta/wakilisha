@@ -111,6 +111,65 @@ export async function verifyG3ChartOriginLeasedCaseContextV1({
 }
 
 /**
+ * Recheck one journaled source against the EXISTING G2 worker's trusted,
+ * current-use ResearchSourceVerifierV1(job, sourceIds) authority. A journal
+ * receipt and a source URL do not grant rights. No provider call is made
+ * here; the host must reuse a permission/custody verifier independently
+ * backed by its real source system, never a model or fixture callback.
+ *
+ * The current lease and G1 membership must also be confirmed by the
+ * separate SQL v2 case adapter. This check does not authorize disclosure
+ * to a model, original-Note submission, or human reviewer attestation.
+ */
+export async function verifyG3ChartOriginCurrentSourceAuthorityV1({
+ verifySources,job,binding,now=Date.now
+}={}){
+ if(typeof verifySources!=='function'||!object(job)||!object(job.chartContext)||
+  !object(binding)||binding.contract!==G3_ORIGIN_SOURCE_HANDOFF_CONTRACT||
+  typeof now!=='function'||!UUID.test(job.jobId)||
+  job.caseId!==binding.caseId||job.workspaceId!==binding.workspaceId||
+  job.expectedRevision!==binding.expectedRevision||
+  job.chartContext.contract!=='mizizi.charts.research_context.v1'||
+  job.chartContext.jobId!==job.jobId||
+  job.chartContext.caseId!==binding.caseId||
+  job.chartContext.workspaceId!==binding.workspaceId||
+  job.chartContext.expectedRevision!==binding.expectedRevision||
+  job.chartContext.membershipSha256!==binding.caseMembershipSha256||
+  job.chartContext.observationSha256!==binding.observationSha256||
+  job.chartContext.publicSourceSearchApproved!==false||
+  job.chartContext.externalModelProcessingAllowed!==false||
+  !UUID.test(binding.sourceId)||!SHA.test(binding.sourcePayloadSha256)||
+  !bases.has(binding.sourceUseBasis)||
+  !text(binding.sourceOriginKey,8,500)||
+  !text(binding.sourceLineageKey,8,500)||
+  !text(binding.sourceAuthorityRef,8,500)||
+  !validTime(binding.observedAt,Date.now()))return false;
+ let clock;
+ try{clock=now();}catch{return false;}
+ if(!Number.isFinite(clock)||!validTime(binding.observedAt,clock))return false;
+ let records;
+ try{records=await verifySources(job,Object.freeze([binding.sourceId]));}
+ catch{return false;}
+ if(!Array.isArray(records)||records.length!==1)return false;
+ const source=records[0];
+ if(!object(source)||source.sourceId!==binding.sourceId||
+  source.caseId!==binding.caseId||source.workspaceId!==binding.workspaceId||
+  source.sourceUseBasis!==binding.sourceUseBasis||
+  source.permissionAuthorityRef!==binding.sourceAuthorityRef||
+  source.sourceOriginRef!==binding.sourceOriginKey||
+  source.lineageKey!==binding.sourceLineageKey||
+  source.sourcePayloadFingerprint!==binding.sourcePayloadSha256||
+  source.privateResearchAllowed!==true||source.revokedAt!==null||
+  !validTime(source.observedAt,clock)||
+  Date.parse(source.observedAt)!==Date.parse(binding.observedAt)||
+  (source.validUntil!==null&&
+   (typeof source.validUntil!=='string'||
+    !Number.isFinite(Date.parse(source.validUntil))||
+    Date.parse(source.validUntil)<=clock)))return false;
+ return true;
+}
+
+/**
  * Verify an origin handoff against the existing service-role, current-lease
  * research journal readback. Not a lease issuer, source-rights grant, source
  * acquisition, human consultation, or substitute for independent review.
