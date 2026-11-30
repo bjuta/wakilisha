@@ -46,6 +46,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
+      - name: TEMPORARY pinned CLI mint G3 origin migration filename (no apply)
+        run: npx --yes supabase@2.107.0 migration new charts2_g3_artist_origin_custody_v1
+
       - name: Reject undeclared runtime identifiers
         run: npm run audit:runtime-identifiers
 
