@@ -37,8 +37,9 @@ const coordinate=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':
 // (case, membership, credit, source, original Note, timestamp, author), NOT
 // SHA256(original Note text). Keep BOTH digests distinct. The private signed
 // SQL readback must independently confirm evidenceId (Note ID), noteSha256,
-// the exact text and human actor; this packet validator cannot do so.
-const evidenceFields=['evidenceId','sourceLocator','sourcePayloadSha256','lineageKey','originalFactualNote','noteSha256','noteTextSha256','observedAt','consultationMethod','claimKind','claimedOriginIso2','artistIdentitySha256'];
+// the exact text and EACH original Note author; this packet validator cannot
+// independently authenticate anyone's signature or source permission.
+const evidenceFields=['evidenceId','sourceLocator','sourcePayloadSha256','lineageKey','originalFactualNote','noteSha256','noteTextSha256','noteAuthorId','observedAt','consultationMethod','claimKind','claimedOriginIso2','artistIdentitySha256'];
 const creditFields=['creditKey','role','disposition','originIso2','rationale','researchAttemptRefs','evidence'];
 
 /**
@@ -120,6 +121,7 @@ export function validateG3ArtistOriginPacketV1({
       lineages.has(e.lineageKey)||!str(e.originalFactualNote,24,1200)||
       !SHA.test(e.noteSha256)||!SHA.test(e.noteTextSha256)||
       sha(e.originalFactualNote)!==e.noteTextSha256||
+      !UUID.test(e.noteAuthorId)||e.noteAuthorId===packet.reviewerId||
       !validDate(e.observedAt,Date.parse(packet.reviewedAt))||
       !['manual_public_consultation','manual_first_party_consultation','authorized_worker_consultation'].includes(e.consultationMethod)||
       e.claimKind!=='artist_country_of_origin'||!validIso2(e.claimedOriginIso2))FAIL('SOURCE_PROVENANCE');
@@ -191,7 +193,7 @@ export async function recordG3ArtistOriginReviewV1({
      workspaceId:assessment.workspaceId,expectedRevision:assessment.expectedRevision,
      membershipSha256:assessment.membershipSha256,
      observationSha256:assessment.observationSha256,
-     reviewerId:assessment.reviewerId,authorId:assessment.authorId,
+     reviewerId:assessment.reviewerId,
      ...evidence}))!==true)FAIL('SOURCE_NOT_VERIFIED');
  }
  const packet=JSON.parse(input.packetText);
