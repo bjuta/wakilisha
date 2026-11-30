@@ -135,7 +135,7 @@ export async function runPreviewG2ZeroModelCommandV1(args:readonly string[]){
     r.data.jobId!==receipt.jobId||r.data.caseId!==CASE||
     r.data.workerId!==workerId||r.data.modelProcessingAllowed!==false||
     r.data.providerCallsApproved!==false||r.data.publicationApproved!==false||
-    r.data.validUntil!==validUntil||typeof r.data.grantId!=="string"||
+    Date.parse(String(r.data.validUntil))!==Date.parse(validUntil)||typeof r.data.grantId!=="string"||
     !UUID.test(r.data.grantId))fail("ZERO_MODEL_OWNER_GRANT_UNCONFIRMED");
    const seal=await writeOnce(grantPath,r.data);
    return {phase:"granted",jobId:receipt.jobId,workerId,grantSha256:seal,
