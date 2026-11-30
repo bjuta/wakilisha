@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-11-30T17:47:07Z",
+  "generatedAt": "2026-11-30T18:24:18Z",
   "typesSha256": "d3f8200df45b4669119ed4f7a60d6fc1c8d68afa2ab3c798755678b995ddfdf8",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 317,
-  "latestMigration": "20261130173450_charts2_g3_artist_origin_custody_v1.sql",
+  "migrationCount": 318,
+  "latestMigration": "20261130180823_charts2_g3_artist_origin_review_alias_v1.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
     "baseMainSha": "9847216a6946ae89f0eb52684a27231ce6e4b15d",
-    "replayCandidateHeadSha": "2e54d546161a402e62676fda8d248bab06d3c27a",
-    "workflowRunId": 46476296303,
-    "migrationHead": "20261130173450"
+    "replayCandidateHeadSha": "a65aa83d0706052c89c320874840fe4a86545e66",
+    "workflowRunId": 46483021118,
+    "migrationHead": "20261130180823"
   }
 }
