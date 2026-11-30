@@ -523,6 +523,11 @@ test('signed SQL Note URL grammar rejects research-acceptable paths that the Not
   'https://musicbrainz.org/artist/abc%5cdef',
   'https://musicbrainz.org/artist/abc%25def',
   'https://musicbrainz.org/artist/abc%00def',
+  'https://musicbrainz.home/artist/abc',
+  'https://2musicbrainz.org/artist/abc',
+  'https://a..musicbrainz.org/artist/abc',
+  'https://-musicbrainz.org/artist/abc',
+  'https://musicbrainz.org./artist/abc',
  ];
  for(const sourceLocator of writerInvalid){
   const f=signedSqlReadbackFixture();
