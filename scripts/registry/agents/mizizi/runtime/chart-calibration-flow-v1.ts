@@ -1,3 +1,4 @@
+import {runG3SelectedPrimaryTickV1} from "./charts2-g3-selected-tick-v1.mjs";
 /** Server-only composition of existing chart admission, exact job gateway
  * and operational desk worker. No credential acquisition, grant issuance,
  * canonical write or alternate provider transport. Callers must supply real
@@ -258,4 +259,32 @@ export async function runChartCalibrationFlowV1(input:Readonly<{
  const result=await runChartCalibrationJobV1({...input.worker,receipt:job});
  await input.checkpoint({stage:"worker_returned",receipt:result});
  return Object.freeze({admission,transition,job,worker:result});
+}
+
+
+/**
+ * G3 selected-primary adapter onto the ALREADY installed G2 exact-job worker.
+ * This does not admit a job, issue a grant, iterate a bulk catalogue or
+ * supply an external provider. A trusted operator/service must read the
+ * immutable G1 manifest and current candidate coordinates from SQL, supply
+ * an existing accepted job receipt, and durably acknowledge checkpoints.
+ * SQL still rechecks exact current G1 case, revocable worker grant, finance,
+ * source rights, source originals and lease at the actual execution boundary.
+ */
+export async function runChartG3SelectedPrimaryTickV1(input:Readonly<{
+ manifestJsonText:string;membershipSha256:string;slot:number;
+ receipt:TrustedResearchJobReceiptV1;
+ readCaseBinding:(caseId:string,workspaceId:string)=>Promise<unknown>;
+ preflight:(authority:Readonly<Record<string,unknown>>)=>Promise<boolean>;
+ checkpoint:(event:Readonly<Record<string,unknown>>)=>Promise<boolean>;
+ worker:Omit<Parameters<typeof runChartCalibrationJobV1>[0],"receipt">;
+}>){
+ return runG3SelectedPrimaryTickV1({
+  manifestJsonText:input.manifestJsonText,
+  membershipSha256:input.membershipSha256,slot:input.slot,receipt:input.receipt,
+  readCaseBinding:input.readCaseBinding,preflight:input.preflight,
+  checkpoint:input.checkpoint,
+  runExistingWorker:(receipt:TrustedResearchJobReceiptV1)=>
+   runChartCalibrationJobV1({...input.worker,receipt}),
+ });
 }
