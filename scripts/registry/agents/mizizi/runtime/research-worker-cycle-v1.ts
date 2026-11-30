@@ -5,6 +5,7 @@
  */
 import {verifyCharts2OriginalBytesV1} from "../../../../../supabase/functions/_shared/charts2-original-candidate.mjs";
 import {readCharts2RegistryDiscoveryV1,createCharts2RegistryCatalogueCohortV1} from "../../../../../supabase/functions/_shared/charts2-private-native-review-v1.mjs";
+import {readDeskOwnerAttestationV1,type DeskOwnerAttestationV1} from "./desk-owner-attestation-readback-v1.ts";
 export const RESEARCH_WORKER_CYCLE_CONTRACT = "mizizi.research_worker_cycle.v1" as const;
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const WORKER=/^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
@@ -23,6 +24,8 @@ export type ChartResearchScopeV1=Readonly<{
  registryClient:Readonly<{from:(table:string)=>any}>;
  /** Process-local ID/title discovery snapshot, never authoritative evidence. */
  registryCatalogueCohort?:ReturnType<typeof createCharts2RegistryCatalogueCohortV1>;
+ /** G2-only explicit opt-in for non-model owner-attestation metadata. */
+ ownerAttestationReadback?:boolean;
 }>;
 export type LeasedChartPositionV1=Readonly<{
  source_key:string;receipt_id:string;original_sha256:string;rank:number;
@@ -47,6 +50,8 @@ export type ResearchJobV1=Readonly<{
  chartContext?:LeasedChartResearchContextV1;
  /** Discovery leads, never identity proof or source permission. */
  chartRegistryDiscovery?:Readonly<Awaited<ReturnType<typeof readCharts2RegistryDiscoveryV1>>>;
+ /** No-content owner review pointer; never factual evidence or model input. */
+ chartOwnerAttestation?:DeskOwnerAttestationV1;
 }>;
 export type ReadOnlyResearchResultV1=Readonly<{
  contract:"mizizi.read_only_research_result.v1";caseId:string;
@@ -362,6 +367,7 @@ export async function runResearchWorkerCycleV1(input:Readonly<{
  if(scope!==undefined){
    if(!scope||typeof scope.preflight!=="function"||typeof scope.readOriginal!=="function"||
       typeof scope.registryClient?.from!=="function"||
+      (scope.ownerAttestationReadback!==undefined&&typeof scope.ownerAttestationReadback!=="boolean")||
       limit!==1||!CHART_WORKER.test(workerId))
     throw new TypeError("MIZIZI_CHART_WORKER_INVALID_SCOPE");
    exact={p_job_id:uuid(scope.jobId),p_case_id:uuid(scope.caseId),
@@ -428,6 +434,19 @@ export async function runResearchWorkerCycleV1(input:Readonly<{
      if(JSON.stringify(afterDiscovery)!==JSON.stringify(job.chartContext))
        throw new Error("MIZIZI_CHART_WORKER_CONTEXT_CHANGED_AFTER_REGISTRY");
      job=Object.freeze({...job,chartRegistryDiscovery:Object.freeze(discovery)});
+     if(scope.ownerAttestationReadback===true){
+       // The service yields only a bound owner-attested NOTE POINTER. No text,
+       // locator, source verification, model consent or publication authority.
+       const noteScope={jobId:job.jobId,caseId:job.caseId,workspaceId:job.workspaceId,
+         expectedRevision:job.expectedRevision,workerId,leaseExpiresAt:job.leaseExpiresAt};
+       const note=await readDeskOwnerAttestationV1(rpc,noteScope,{
+         membershipSha256:afterDiscovery.membershipSha256,
+         observationSha256:afterDiscovery.observationSha256},now);
+       const afterNote=await readChartContext(rpc,job,workerId,now());
+       if(JSON.stringify(afterNote)!==JSON.stringify(afterDiscovery))
+         throw new Error("MIZIZI_CHART_WORKER_CONTEXT_CHANGED_AFTER_OWNER_NOTE");
+       if(note)job=Object.freeze({...job,chartOwnerAttestation:note});
+     }
    }
    let researchResult:Readonly<Record<string,unknown>>;
    try{
