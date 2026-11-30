@@ -33,7 +33,12 @@ const validHttps=x=>{
  }catch{return false;}
 };
 const coordinate=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':');
-const evidenceFields=['evidenceId','sourceLocator','sourcePayloadSha256','lineageKey','originalFactualNote','noteSha256','observedAt','consultationMethod','claimKind','claimedOriginIso2','artistIdentitySha256'];
+// The G3 signed SQL Note SHA is a digest of the complete stewardship tuple
+// (case, membership, credit, source, original Note, timestamp, author), NOT
+// SHA256(original Note text). Keep BOTH digests distinct. The private signed
+// SQL readback must independently confirm evidenceId (Note ID), noteSha256,
+// the exact text and human actor; this packet validator cannot do so.
+const evidenceFields=['evidenceId','sourceLocator','sourcePayloadSha256','lineageKey','originalFactualNote','noteSha256','noteTextSha256','observedAt','consultationMethod','claimKind','claimedOriginIso2','artistIdentitySha256'];
 const creditFields=['creditKey','role','disposition','originIso2','rationale','researchAttemptRefs','evidence'];
 
 /**
@@ -113,7 +118,8 @@ export function validateG3ArtistOriginPacketV1({
       globalEvidenceIds.has(e.evidenceId)||e.artistIdentitySha256!==subject.artistIdentitySha256||
       !validHttps(e.sourceLocator)||!SHA.test(e.sourcePayloadSha256)||!str(e.lineageKey,8,256)||
       lineages.has(e.lineageKey)||!str(e.originalFactualNote,24,1200)||
-      !SHA.test(e.noteSha256)||sha(e.originalFactualNote)!==e.noteSha256||
+      !SHA.test(e.noteSha256)||!SHA.test(e.noteTextSha256)||
+      sha(e.originalFactualNote)!==e.noteTextSha256||
       !validDate(e.observedAt,Date.parse(packet.reviewedAt))||
       !['manual_public_consultation','manual_first_party_consultation','authorized_worker_consultation'].includes(e.consultationMethod)||
       e.claimKind!=='artist_country_of_origin'||!validIso2(e.claimedOriginIso2))FAIL('SOURCE_PROVENANCE');
@@ -146,6 +152,9 @@ export function validateG3ArtistOriginPacketV1({
  * stored based on a digest. Those proofs must come from separate trusted
  * services. Failing any proof STOPs; no automatic retry or default-false
  * assumed-success persistence. At most one packet per invocation.
+ * IMPORTANT: appendImmutable/readbackExact store a packet-shaped artifact,
+ * unlike the signed G3 SQL RPC which writes a per-credit review of Note IDs.
+ * This generic adapter is NOT proof of the signed SQL writer/readback.
  */
 export async function recordG3ArtistOriginReviewV1({
   verifyArtistCredit,verifySourceCustody,verifyResearchAttempt,verifyReviewerAuthority,appendImmutable,readbackExact,
@@ -179,7 +188,10 @@ export async function recordG3ArtistOriginReviewV1({
 
  for(const evidence of assessment.evidence){
    if(await verifySourceCustody(Object.freeze({caseId:assessment.caseId,
-     workspaceId:assessment.workspaceId,observationSha256:assessment.observationSha256,
+     workspaceId:assessment.workspaceId,expectedRevision:assessment.expectedRevision,
+     membershipSha256:assessment.membershipSha256,
+     observationSha256:assessment.observationSha256,
+     reviewerId:assessment.reviewerId,authorId:assessment.authorId,
      ...evidence}))!==true)FAIL('SOURCE_NOT_VERIFIED');
  }
  const packet=JSON.parse(input.packetText);
@@ -201,5 +213,6 @@ export async function recordG3ArtistOriginReviewV1({
     FAIL('READBACK_NOT_CONFIRMED');
  return Object.freeze({contract:assessment.contract,caseId:assessment.caseId,
   packetSha256:assessment.packetSha256,credits:assessment.credits,
-  originPolicy:'informational_non_blocking',durableReadbackVerified:true});
+  originPolicy:'informational_non_blocking',durableReadbackVerified:true,
+  signedSqlReviewVerified:false});
 }
