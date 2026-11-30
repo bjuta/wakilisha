@@ -636,7 +636,12 @@ async function main(){
  console.log("WK_AUTH_ALL_IDENTITIES_AND_CASES=DISPOSABLE_LOCAL_ONLY");
 }
 main().catch(error=>{
- console.error("WK_AUTH_STOP="+String(error?.message||"UNKNOWN")
-  .replace(/[A-Za-z0-9_-]{48,}/g,"[redacted]").slice(0,230));
+ const msg=String(error?.message||"UNKNOWN");
+ // TEMP CI-ONLY diagnostic: a fixed, source-controlled stop code is safe.
+ // Never output arbitrary PostgREST/SQL error messages, payloads or credentials.
+ const checked=readFileSync(new URL("./charts2-real-jwt-registry-ci.mjs",import.meta.url),"utf8");
+ const allowed=new Set([...checked.matchAll(/["']((?:STOP|ROLLBACK)_[A-Z0-9_]+)["']/g)].map(v=>v[1]));
+ if(allowed.has(msg))console.error("WK_AUTH_SAFE_ASSERTION="+msg);
+ console.error("WK_AUTH_STOP="+msg.replace(/[A-Za-z0-9_-]{48,}/g,"[redacted]").slice(0,230));
  process.exitCode=1;
 });
