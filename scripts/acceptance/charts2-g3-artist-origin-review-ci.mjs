@@ -32,13 +32,14 @@ function fixture(){
  const manifest={contract:'charts2-research-shortlist/v1',algorithm_version:'weighted-case-groups-chart-size-v2',
   chart_program_id:'top100',chart_length:100,reserve_allowance:25,reserve_rule:'ceil(chart_length/4)',
   input_sha256:'f'.repeat(64),sources,primaries,reserves};
- const manifestJsonText=JSON.stringify(manifest),membershipSha256=sha(manifestJsonText),observationSha256='b'.repeat(64);
+ const manifestJsonText=JSON.stringify(manifest),membershipSha256=sha(manifestJsonText),
+  caseMembershipSha256='c'.repeat(64),observationSha256='b'.repeat(64);
  const creditSubjects=[credit('1'.repeat(64),'lead','International Lead','3'.repeat(64)),
   credit('2'.repeat(64),'featured','Kenyan Feature','4'.repeat(64))];
  const caseSnapshot={caseId:A,workspaceId:B,expectedRevision:3,admissionInputSha256:manifest.input_sha256,
-  membershipSha256,observationSha256,caseState:'in_progress',currentStage:'research',positions:[pos(0,2)],creditSubjects};
+  membershipSha256:caseMembershipSha256,observationSha256,caseState:'in_progress',currentStage:'research',positions:[pos(0,2)],creditSubjects};
  const packet={contract:CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,chartProgramId:'top100',caseId:A,workspaceId:B,
-  expectedRevision:3,membershipSha256,observationSha256,artistCreditRevision:4,
+  expectedRevision:3,membershipSha256:caseMembershipSha256,observationSha256,artistCreditRevision:4,
   authorId:C,reviewerId:D,reviewRef:'signed-admin-review-20261130-001',reviewedAt:'2026-11-30T18:00:00.000Z',
   originPolicy:'informational_non_blocking',credits:[
    {creditKey:'1'.repeat(64),role:'lead',disposition:'supported',originIso2:'US',
@@ -48,7 +49,7 @@ function fixture(){
     rationale:'Independent distinct featured Artist identity and consulted origin evidence.',
     researchAttemptRefs:['permitted-source-2222'],evidence:[ke]},
   ]};
- const packetText=JSON.stringify(packet);return {manifestJsonText,membershipSha256,slot:2,caseSnapshot,
+ const packetText=JSON.stringify(packet);return {manifestJsonText,membershipSha256,caseMembershipSha256,slot:2,caseSnapshot,
   packetText,packetSha256:sha(packetText),now:Date.parse('2026-12-01T00:00:00.000Z'),packet};
 }
 const mutate=(patch)=>{const f=fixture(),data=structuredClone(f.packet);patch(data,f);return {...f,packetText:JSON.stringify(data),packetSha256:sha(JSON.stringify(data))};};
@@ -57,6 +58,9 @@ test('international lead and Kenyan featured Artist receive distinct chart-only 
  assert.deepEqual(x.credits.map(c=>[c.role,c.originIso2]),[['lead','US'],['featured','KE']]);
  assert.equal(x.originPolicy,'informational_non_blocking');
  assert.equal(x.evidence.length,2);assert.equal('registryArtistId' in x,false);
+ assert.equal(x.membershipSha256,fixture().caseMembershipSha256);
+ assert.equal(x.g1ManifestSha256,fixture().membershipSha256);
+ assert.notEqual(x.membershipSha256,x.g1ManifestSha256);
 });
 test('unknown Artist origin is retained with a recorded attempt and does not block ranking',()=>{
  const f=mutate(p=>{p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];});
@@ -134,6 +138,8 @@ test('one append and exact independent readback, not a Registry write',async()=>
   readbackExact:async()=>{calls.push('readback');return {packetText:f.packetText,packetSha256:f.packetSha256};}});
  assert.deepEqual(calls,['reviewer','source:'+'1'.repeat(64),'source:'+'2'.repeat(64),'attempt:'+'1'.repeat(64),'attempt:'+'2'.repeat(64),'append','readback']);
  assert.equal(result.durableReadbackVerified,true);assert.equal(seen.length,1);
+ assert.equal(seen[0].membershipSha256,f.caseMembershipSha256);
+ assert.notEqual(seen[0].membershipSha256,f.membershipSha256);
  assert.equal('registryArtistId' in result,false);
 });
 test('acknowledged append without exact readback fails, never retries',async()=>{
@@ -154,4 +160,18 @@ test('an unknown outcome without a verified research attempt cannot be recorded'
   verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>false,
   appendImmutable:async()=>{writes++;return true;},readbackExact:async()=>null}),/ATTEMPT_NOT_VERIFIED/);
  assert.equal(writes,0);
+});
+
+test('review packet is case-membership-bound, not G1 manifest-bound, even when both are valid SHA256',()=>{
+ const f=fixture();
+ assert.notEqual(f.membershipSha256,f.caseMembershipSha256);
+ assert.equal(validateG3ArtistOriginPacketV1(f).membershipSha256,f.caseMembershipSha256);
+ const wrongPacket=mutate(p=>{p.membershipSha256=f.membershipSha256;});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(wrongPacket),/REVIEW_AUTHORITY_BINDING/);
+ const wrongCase=fixture();wrongCase.caseSnapshot.membershipSha256=f.membershipSha256;
+ assert.throws(()=>validateG3ArtistOriginPacketV1(wrongCase),/CASE_BOUNDARY/);
+ const malformed=fixture();malformed.caseSnapshot.membershipSha256='not-a-sha';
+ assert.throws(()=>validateG3ArtistOriginPacketV1(malformed),/CASE_BOUNDARY/);
+ const wrongOther=mutate(p=>{p.membershipSha256='d'.repeat(64);});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(wrongOther),/REVIEW_AUTHORITY_BINDING/);
 });
