@@ -1,0 +1,49 @@
+# EPHEMERAL CI ONLY: generate a migration filename using accepted pinned Supabase CLI.
+# REMOVE this workflow after capturing WK_G2_OWNER_CLI_MINTED_PATH.
+# Never reads secrets, links a project, contacts Production or applies migrations.
+name: TEMP G2 owner-attestation CLI migration mint
+on:
+  pull_request:
+    types: [synchronize]
+    branches:
+      - feat/charts2-g2-durable-research-20261129
+    paths:
+      - .github/workflows/ci-only-g2-owner-cli-mint-20261130.yml
+
+permissions:
+  contents: read
+
+jobs:
+  mint-name-only:
+    if: ${{ github.event.pull_request.number == 1449 && github.event.pull_request.head.ref == 'fix/g2-owner-attested-non-model-review-20261130' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require unlinked no-remote local CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          test -z "${SUPABASE_ACCESS_TOKEN:-}"
+          test -z "${SUPABASE_PROJECT_REF:-}"
+          test -f supabase/config.toml
+          echo WK_G2_OWNER_MINT_LOCAL_UNLINKED=PASS
+      - name: Install G2 accepted pinned Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.107.0
+      - name: Generate exact CLI migration filename (no SQL apply)
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "WK_G2_OWNER_CLI_VERSION=$(supabase --version)"
+          supabase migration new mizizi_g2_owner_attested_review
+          mapfile -t paths < <(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_g2_owner_attested_review.sql' | sort)
+          test "${#paths[@]}" -eq 1
+          test -f "${paths[0]}"
+          test ! -s "${paths[0]}"
+          echo "WK_G2_OWNER_CLI_MINTED_PATH=${paths[0]}"
+          echo WK_G2_OWNER_CLI_MINT_ONLY=PASS
