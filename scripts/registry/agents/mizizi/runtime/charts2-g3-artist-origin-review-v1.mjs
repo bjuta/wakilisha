@@ -32,6 +32,12 @@ const validHttps=x=>{
    !/(?:^|\/)\.\.(?:\/|$)/.test(url.pathname);
  }catch{return false;}
 };
+// The signed SQL original-Note writer (G3 #317) has a narrower URI grammar
+// than a research provenance locator. A syntactically good HTTPS URL may be
+// impossible to submit to that writer. Match its fail-closed checks here only.
+const signedSqlNoteLocator=x=>validHttps(x)&&
+ /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/.test(x)&&
+ !/\/\.{1,2}(?:\/|$)/.test(x)&&!/%(?:2e|2f|5c|25|00)/i.test(x);
 const coordinate=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':');
 // The G3 signed SQL Note SHA is a digest of the complete stewardship tuple
 // (case, membership, credit, source, original Note, timestamp, author), NOT
@@ -253,6 +259,8 @@ export function matchG3ArtistOriginPrivateSqlReadbackV1({
  // requires 1-8 original Note IDs, including for unknown origins.
  if(evidence.some(e=>!['manual_public_consultation','manual_first_party_consultation'].includes(e.consultationMethod)))
   FAIL('SQL_CONSULTATION_METHOD_UNSUPPORTED');
+ if(evidence.some(e=>!signedSqlNoteLocator(e.sourceLocator)))
+  FAIL('SQL_SOURCE_LOCATOR_NOT_ADMISSIBLE');
  if(!SHA.test(creditKey)||!s||!c||evidence.length<1||evidence.length>8)
   FAIL('SQL_ORIGINAL_NOTE_SET_REQUIRED');
  // Signed SQL 318 requires independent SOURCE HOSTS for a conflict, not
