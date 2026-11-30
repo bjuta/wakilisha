@@ -21,6 +21,8 @@ const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const sha=x=>createHash('sha256').update(x,'utf8').digest('hex');
 const text=(x,min,max)=>typeof x==='string'&&x===x.trim()&&x.length>=min&&x.length<=max&&!/[\p{Cc}\p{Cf}]/u.test(x);
 const validTime=(x,now)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&Date.parse(x)<=now;
+const sourceExcerpt=x=>typeof x==='string'&&x.length>=24&&x.length<=10000&&
+ !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(x);
 const positionKey=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':');
 const url=x=>{
  if(!text(x,13,1000)||/[?#\\]/.test(x)||/%(?:2e|2f|5c|25|00)/i.test(x))return false;
@@ -117,7 +119,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   s.originKey==='custodian:restricted'||s.lineageKey==='custodian:restricted'||
   !bases.has(s.useBasis)||s.modelDisclosed!==true||
   !validTime(s.observedAt,clock)||!url(s.citation)||
-  !text(s.excerpt,24,4000)||/\[Source content withheld:/i.test(s.excerpt))
+  !sourceExcerpt(s.excerpt)||/\[Source content withheld:/i.test(s.excerpt))
   fail('SOURCE_EVIDENCE_NOT_ADMITTED');
  const norm=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
  const words=norm(originalNote),source=norm(s.excerpt);

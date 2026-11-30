@@ -121,6 +121,12 @@ test('rejects mismatched or unjournaled source, a lead-only result and unavailab
  const h=fixture();h.researchPass.sourceReceipts[0].excerpt='[Source content withheld: custodian-controlled human-only evidence]';
  await assert.rejects(go(h),/SOURCE_EVIDENCE_NOT_ADMITTED/);
 });
+test('accepts bounded journal excerpts with line breaks and original source custody',async()=>{
+ const f=fixture();f.researchPass.sourceReceipts[0].excerpt='Recorded biography\\nSource paragraph\\tIndependent context about an Artist.\\nAnother line with useful citations.';
+ const r=await go(f);
+ assert.equal(r.originStatus,'unverified_source_claim');
+ assert.equal(r.readyForAutomaticSubmission,false);
+});
 test('rejects insecure, private, query-bearing or unverified cited source',async()=>{
  for(const citation of ['http://archive.org/details/artist',
   'https://archive.org/details/artist?session=secret',
