@@ -3773,7 +3773,7 @@ describe("G2 product zero-model journal through the real chart worker",()=>{
    if(fn==="mizizi_read_leased_chart_research_context_v2")return {data:context,error:null};
    if(fn==="mizizi_read_desk_owner_attestation_v1"){
     noteReads++;
-    return {data:changes.changeOnSecondRead&&noteReads>1?null:changes.note??note,error:null};
+    return {data:changes.changeOnSecondRead&&noteReads>1?null:changes.note===undefined?note:changes.note,error:null};
    }
    if(fn==="mizizi_read_research_passes_v1")return {data:stored,error:null};
    if(fn==="mizizi_append_research_pass_v1"){
@@ -3813,14 +3813,18 @@ describe("G2 product zero-model journal through the real chart worker",()=>{
   expect(names.every(n=>!n.includes("anthropic")&&!n.includes("provider")&&!n.includes("model_")&&!n.includes("budget"))).toBe(true);
  });
  it("fails closed on missing or revoked owner attestation and never appends or completes",async()=>{
-  for(const changes of [{note:null},{note:{...note,modelUseEligible:true}},
-   {changeOnSecondRead:true},{appendError:true}]){
+  for(const changes of [{note:null},{changeOnSecondRead:true},{appendError:true}]){
    const h=setup(changes);
    const result=await runG2OwnerAttestedZeroModelWorkerV1({rpc:h.rpc,workerId,chartScope,now:()=>NOW});
    expect(result).toMatchObject({succeeded:0,failed:1});
    expect(h.calls.map(c=>c.fn)).not.toContain("mizizi_complete_case_research_job_v1");
    if(!("appendError" in changes))expect(h.calls.map(c=>c.fn)).not.toContain("mizizi_append_research_pass_v1");
   }
+  const malformed=setup({note:{...note,modelUseEligible:true}});
+  await expect(runG2OwnerAttestedZeroModelWorkerV1({rpc:malformed.rpc,workerId,chartScope,now:()=>NOW}))
+   .rejects.toThrow("OWNER_ATTESTATION_READBACK_DENIED");
+  expect(malformed.calls.map(c=>c.fn)).not.toContain("mizizi_append_research_pass_v1");
+  expect(malformed.calls.map(c=>c.fn)).not.toContain("mizizi_complete_case_research_job_v1");
  });
  it("does not even lease if operator preflight is denied or target scope differs",async()=>{
   const h=setup();
