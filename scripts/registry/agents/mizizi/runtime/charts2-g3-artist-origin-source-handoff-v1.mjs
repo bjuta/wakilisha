@@ -37,7 +37,8 @@ function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
  if(!member||!object(current)||!UUID.test(current.caseId)||!UUID.test(current.workspaceId)||
   !Number.isSafeInteger(current.expectedRevision)||current.expectedRevision<2||
   current.admissionInputSha256!==manifest.inputSha256||
-  current.membershipSha256!==membershipSha256||!SHA.test(current.observationSha256)||
+  !SHA.test(current.membershipSha256)||current.membershipSha256===membershipSha256||
+  !SHA.test(current.observationSha256)||
   current.caseState!=='in_progress'||current.currentStage!=='research'||
   current.initialDisposition!=='research'||!Array.isArray(current.positions)||
   current.positions.length!==member.positions.length||
@@ -59,6 +60,56 @@ function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
  });
  return {manifest,member,credits};
 }
+/**
+ * Independently revalidate selected G1 case membership using the existing
+ * service-role, current-lease SQL v2 context. This gate has no Artist-credit
+ * authority; verifyArtistCredit must still check the actual credited people.
+ * Case membership SHA and G1 manifest SHA are different hashes by design.
+ */
+export async function verifyG3ChartOriginLeasedCaseContextV1({
+ serviceRpc,jobId,workerId,binding
+}={}){
+ const chartWorker=/^mizizi-chart:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+ if(typeof serviceRpc!=='function'||!UUID.test(jobId)||!chartWorker.test(workerId)||
+  !object(binding)||binding.contract!==G3_ORIGIN_SOURCE_HANDOFF_CONTRACT||
+  !UUID.test(binding.caseId)||!UUID.test(binding.workspaceId)||
+  !SHA.test(binding.caseMembershipSha256)||!SHA.test(binding.membershipSha256)||
+  binding.caseMembershipSha256===binding.membershipSha256||
+  !SHA.test(binding.observationSha256)||!Number.isSafeInteger(binding.expectedRevision)||
+  binding.expectedRevision<2||!Array.isArray(binding.selectedPositions)||
+  binding.selectedPositions.length<1||binding.selectedPositions.length>5)return false;
+ let context;
+ try{
+  const response=await serviceRpc('mizizi_read_leased_chart_research_context_v2',{
+   p_job_id:jobId,p_worker_id:workerId});
+  if(!response||response.error||!object(response.data))return false;
+  context=response.data;
+ }catch{return false;}
+ if(context.contract!=='mizizi.charts.research_context.v1'||
+  context.jobId!==jobId||context.caseId!==binding.caseId||
+  context.workspaceId!==binding.workspaceId||
+  context.expectedRevision!==binding.expectedRevision||
+  context.membershipSha256!==binding.caseMembershipSha256||
+  context.observationSha256!==binding.observationSha256||
+  context.publicSourceSearchApproved!==false||
+  context.externalModelProcessingAllowed!==false||
+  !Array.isArray(context.positions)||
+  context.positions.length!==binding.selectedPositions.length)return false;
+ const keys=arr=>{
+  const result=[];
+  for(const p of arr){
+   if(!object(p)||!text(p.source_key,3,40)||!UUID.test(p.receipt_id)||
+    !SHA.test(p.original_sha256)||!Number.isSafeInteger(p.rank)||p.rank<1||
+    p.rank>200)return null;
+   result.push(positionKey(p));
+  }
+  return new Set(result).size===arr.length?result.sort():null;
+ };
+ const expected=keys(binding.selectedPositions),actual=keys(context.positions);
+ return expected!==null&&actual!==null&&expected.length===actual.length&&
+  expected.every((key,i)=>key===actual[i]);
+}
+
 /**
  * Verify an origin handoff against the existing service-role, current-lease
  * research journal readback. Not a lease issuer, source-rights grant, source
@@ -125,6 +176,7 @@ export function planG3ChartArtistOriginResearchV1({
  return Object.freeze({contract:'charts2.g3.artist_origin_research_questions.v1',
   caseId:currentCase.caseId,workspaceId:currentCase.workspaceId,
   expectedRevision:currentCase.expectedRevision,membershipSha256,
+  caseMembershipSha256:currentCase.membershipSha256,
   observationSha256:currentCase.observationSha256,slot,
   externalSearchAuthorized:false,registryWrites:0,chartEligibilityChanged:false,
   tasks:Object.freeze(credits.map(c=>Object.freeze({creditKey:c.creditKey,
@@ -146,16 +198,16 @@ export function planG3ChartArtistOriginResearchV1({
 export async function prepareG3ChartArtistOriginSourceHandoffV1({
  manifestJsonText,membershipSha256,slot,currentCase,creditKey,
  researchPass,sourceId,proposedOriginIso2,originalNote,
- readCurrentCase,verifyResearchJournal,verifySourceCustody,verifyArtistCredit,
+ readCurrentCase,verifyLeasedCaseContext,verifyResearchJournal,verifySourceCustody,verifyArtistCredit,
  now=Date.now
 }={}){
- const {credits}=qualifyPrimary(manifestJsonText,membershipSha256,slot,currentCase);
+ const {credits,member}=qualifyPrimary(manifestJsonText,membershipSha256,slot,currentCase);
  const credit=credits.find(c=>c.creditKey===creditKey);
  if(!credit||credit.role==='unresolved'||!credit.artistIdentitySha256||
   !UUID.test(sourceId)||(proposedOriginIso2!==null&&!validG3ArtistOriginIso2V1(proposedOriginIso2))||
   !text(originalNote,24,1200)||typeof now!=='function'||
-  !['readCurrentCase','verifyResearchJournal','verifySourceCustody','verifyArtistCredit'].every(k=>
-    typeof ({readCurrentCase,verifyResearchJournal,verifySourceCustody,verifyArtistCredit})[k]==='function'))
+  !['readCurrentCase','verifyLeasedCaseContext','verifyResearchJournal','verifySourceCustody','verifyArtistCredit'].every(k=>
+    typeof ({readCurrentCase,verifyLeasedCaseContext,verifyResearchJournal,verifySourceCustody,verifyArtistCredit})[k]==='function'))
   fail('SOURCE_HANDOFF_SCOPE_DENIED');
  const clock=now();
  if(!Number.isFinite(clock))fail('CLOCK_DENIED');
@@ -185,7 +237,9 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  const binding=Object.freeze({contract:G3_ORIGIN_SOURCE_HANDOFF_CONTRACT,
   caseId:currentCase.caseId,workspaceId:currentCase.workspaceId,
   expectedRevision:currentCase.expectedRevision,membershipSha256,
+  caseMembershipSha256:currentCase.membershipSha256,
   observationSha256:currentCase.observationSha256,slot,
+  selectedPositions:member.positions,
   creditKey:credit.creditKey,creditRevision:credit.creditRevision,
   artistIdentitySha256:credit.artistIdentitySha256,role:credit.role,
   researchPassFingerprint:researchPass.fingerprint,
@@ -209,10 +263,12 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  const freshCreditKeys=freshCredits.map(c=>[c.creditKey,c.role,c.artistDisplay,c.artistIdentitySha256,c.creditRevision].join(':'));
  if(fresh.caseId!==currentCase.caseId||fresh.workspaceId!==currentCase.workspaceId||
     fresh.expectedRevision!==currentCase.expectedRevision||
+    fresh.membershipSha256!==currentCase.membershipSha256||
     fresh.observationSha256!==currentCase.observationSha256||
     freshCreditKeys.length!==currentCreditKeys.length||
     freshCreditKeys.some((key,i)=>key!==currentCreditKeys[i]))
   fail('CURRENT_CASE_CHANGED');
+ if(await verifyLeasedCaseContext(binding)!==true)fail('LEASED_CASE_UNCONFIRMED');
  if(await verifyResearchJournal(binding)!==true)fail('JOURNAL_UNCONFIRMED');
  if(await verifyArtistCredit(binding)!==true)fail('ARTIST_IDENTITY_UNCONFIRMED');
  if(await verifySourceCustody(binding)!==true)fail('SOURCE_RIGHTS_UNCONFIRMED');
@@ -222,7 +278,8 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  // asynchronous validation boundary. Caller must recheck on real submission.
  return Object.freeze({contract:G3_ORIGIN_SOURCE_HANDOFF_CONTRACT,
   caseId:binding.caseId,workspaceId:binding.workspaceId,
-  expectedRevision:binding.expectedRevision,creditKey:binding.creditKey,
+  expectedRevision:binding.expectedRevision,caseMembershipSha256:binding.caseMembershipSha256,
+  creditKey:binding.creditKey,
   creditRevision:binding.creditRevision,role:credit.role,
   artistDisplay:credit.artistDisplay,
   artistIdentitySha256:credit.artistIdentitySha256,
