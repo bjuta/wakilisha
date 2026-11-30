@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1}
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1,verifyG3ChartOriginCurrentSourceAuthorityV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -264,4 +264,83 @@ test('requires current leased SQL v2 case membership, positions and policy befor
  await assert.rejects(go({...f,verifyLeasedCaseContext:b=>
   verifyG3ChartOriginLeasedCaseContextV1({serviceRpc:rpc,jobId,workerId:'unscoped-worker',binding:b})}),
   /LEASED_CASE_UNCONFIRMED/);
+});
+
+test('current-use source authority is checked through existing G2 verifier, not invented source metadata',async()=>{
+ const f=fixture(),jobId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const job={jobId,caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+  expectedRevision:f.currentCase.expectedRevision,chartContext:{
+   contract:'mizizi.charts.research_context.v1',jobId,
+   caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+   expectedRevision:f.currentCase.expectedRevision,
+   membershipSha256:f.currentCase.membershipSha256,
+   observationSha256:f.currentCase.observationSha256,
+   publicSourceSearchApproved:false,externalModelProcessingAllowed:false}};
+ const r=f.researchPass.sourceReceipts[0];
+ const authority={
+  sourceId:r.sourceId,caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+  sourceUseBasis:r.useBasis,permissionAuthorityRef:r.authorityRef,
+  privateResearchAllowed:true,sourceOriginRef:r.originKey,lineageKey:r.lineageKey,
+  sourcePayloadFingerprint:r.payloadFingerprint,observedAt:r.observedAt,
+  validUntil:'2026-12-01T00:00:00.000Z',revokedAt:null};
+ const calls=[];
+ const verifySources=async(j,refs)=>{calls.push([j,refs]);return [authority];};
+ const rights=b=>verifyG3ChartOriginCurrentSourceAuthorityV1({
+  verifySources,job,binding:b,now:f.now});
+ const result=await go({...f,verifySourceCustody:rights});
+ assert.equal(result.sourcePayloadSha256,r.payloadFingerprint);
+ assert.equal(result.readyForAutomaticSubmission,false);
+ assert.equal(result.externalSourceCalls,0);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][0],job);
+ assert.deepEqual(calls[0][1],[r.sourceId]);
+ assert.equal(result.independentReviewRequired,true);
+ for(const wrong of [
+  {privateResearchAllowed:false},{revokedAt:'2026-11-30T13:01:00.000Z'},
+  {validUntil:'2026-11-30T13:00:00.000Z'},
+  {permissionAuthorityRef:'withdrawn-source-permission'},
+  {sourcePayloadFingerprint:'0'.repeat(64)},{sourceOriginRef:'wrong-source-origin'},
+  {lineageKey:'unverified-lineage'},{sourceUseBasis:'unreviewed'},
+  {sourceId:'99999999-9999-4999-8999-999999999999'},
+  {caseId:'99999999-9999-4999-8999-999999999999'},
+  {workspaceId:'99999999-9999-4999-8999-999999999999'},
+  {observedAt:'2026-11-29T13:00:00.000Z'},
+ ]){
+  await assert.rejects(go({...f,verifySourceCustody:b=>
+   verifyG3ChartOriginCurrentSourceAuthorityV1({
+    verifySources:async()=>[{...authority,...wrong}],job,binding:b,now:f.now})}),
+   /SOURCE_RIGHTS_UNCONFIRMED/);
+ }
+ for(const badResponse of [[],null,[authority,authority]]){
+  await assert.rejects(go({...f,verifySourceCustody:b=>
+   verifyG3ChartOriginCurrentSourceAuthorityV1({
+    verifySources:async()=>badResponse,job,binding:b,now:f.now})}),
+   /SOURCE_RIGHTS_UNCONFIRMED/);
+ }
+ await assert.rejects(go({...f,verifySourceCustody:b=>
+  verifyG3ChartOriginCurrentSourceAuthorityV1({
+   verifySources:async()=>{throw Error('access revoked')},job,binding:b,now:f.now})}),
+   /SOURCE_RIGHTS_UNCONFIRMED/);
+});
+test('a model-supplied source claim is not independent verification or G2 lease authority',async()=>{
+ const f=fixture();
+ const job={jobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+  expectedRevision:f.currentCase.expectedRevision,chartContext:{
+   contract:'mizizi.charts.research_context.v1',
+   jobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+   caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+   expectedRevision:f.currentCase.expectedRevision,
+   membershipSha256:f.currentCase.membershipSha256,
+   observationSha256:f.currentCase.observationSha256,
+   publicSourceSearchApproved:true,externalModelProcessingAllowed:false}};
+ let called=false;
+ await assert.rejects(go({...f,verifySourceCustody:b=>
+  verifyG3ChartOriginCurrentSourceAuthorityV1({
+   verifySources:async()=>{called=true;return [];},job,binding:b,now:f.now})}),
+  /SOURCE_RIGHTS_UNCONFIRMED/);
+ assert.equal(called,false);
+ await assert.rejects(go({...f,verifySourceCustody:b=>
+  verifyG3ChartOriginCurrentSourceAuthorityV1({
+   verifySources:null,job,binding:b,now:f.now})}),/SOURCE_RIGHTS_UNCONFIRMED/);
 });
