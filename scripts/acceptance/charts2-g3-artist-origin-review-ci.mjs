@@ -462,3 +462,55 @@ test('nonmanual worker consultation is not admitted by existing signed steward S
  assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
   /SQL_CONSULTATION_METHOD_UNSUPPORTED/);
 });
+
+test('signed SQL disallows null identities on identified credits and identity digests on unresolved credits',()=>{
+ const leadUnknownIdentity=fixture();
+ leadUnknownIdentity.caseSnapshot.creditSubjects[0].artistIdentitySha256=null;
+ assert.throws(()=>validateG3ArtistOriginPacketV1(leadUnknownIdentity),/CREDIT_SCOPE/);
+ const unresolvedKnownIdentity=mutate(p=>{
+  p.credits[0].role='unresolved';p.credits[0].disposition='unknown';
+  p.credits[0].originIso2=null;p.credits[0].evidence=[];
+ });
+ unresolvedKnownIdentity.caseSnapshot.creditSubjects[0].role='unresolved';
+ assert.throws(()=>validateG3ArtistOriginPacketV1(unresolvedKnownIdentity),/CREDIT_SCOPE/);
+ unresolvedKnownIdentity.caseSnapshot.creditSubjects[0].artistIdentitySha256=null;
+ assert.equal(validateG3ArtistOriginPacketV1(unresolvedKnownIdentity).credits[0].disposition,'unknown');
+});
+function conflictedSignedSqlReadbackFixture(sameHost){
+ const f=signedSqlReadbackFixture(),c=f.packet.credits[0],e=c.evidence[0];
+ const originalFactualNote='A second personally consulted source conflicts about the same independently verified Artist origin.';
+ const e2={...e,evidenceId:'88888888-8888-4888-8888-888888888888',
+  sourceLocator:sameHost?'https://musicbrainz.org/artist/222222':'https://www.wikidata.org/wiki/Q999',
+  sourcePayloadSha256:'b'.repeat(64),lineageKey:'independent-second-host-lineage',
+  claimedOriginIso2:'CA',originalFactualNote,
+  noteSha256:sha(JSON.stringify(['synthetic-second-original-tuple',originalFactualNote])),
+  noteTextSha256:sha(originalFactualNote)};
+ c.disposition='conflicted';c.originIso2=null;c.evidence=[e,e2];
+ f.packetText=JSON.stringify(f.packet);f.packetSha256=sha(f.packetText);
+ Object.assign(f.reviewReceipt,{disposition:'conflicted',originIso2:null});
+ Object.assign(f.privateReadback.reviews[0],{
+  disposition:'conflicted',originIso2:null,noteIds:[e.evidenceId,e2.evidenceId]
+ });
+ f.privateReadback.notes.push({...f.privateReadback.notes[0],
+  noteId:e2.evidenceId,sourceLocator:e2.sourceLocator,
+  sourcePayloadSha256:e2.sourcePayloadSha256,
+  claimedOriginIso2:'CA',originalNote:e2.originalFactualNote,
+  noteSha256:e2.noteSha256});
+ return f;
+}
+test('two different lineage IDs from the same source host do not qualify a signed SQL conflict',()=>{
+ const f=conflictedSignedSqlReadbackFixture(true);
+ assert.equal(validateG3ArtistOriginPacketV1(f).credits[0].disposition,'conflicted');
+ assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
+  /SQL_CONFLICT_SOURCE_HOSTS_REQUIRED/);
+});
+test('distinct consulted hosts and country claims can match a provided per-credit SQL conflict readback',()=>{
+ const f=conflictedSignedSqlReadbackFixture(false);
+ const match=matchG3ArtistOriginPrivateSqlReadbackV1(f);
+ assert.equal(match.providedSqlReadbackMatched,true);
+ assert.deepEqual(match.noteIds.sort(),
+  ['66666666-6666-4666-8666-666666666666','88888888-8888-4888-8888-888888888888']);
+ assert.equal(match.stewardJwtAuthenticatedByThisFunction,false);
+ assert.equal(match.sourceRightsVerifiedByThisFunction,false);
+ assert.equal(match.sqlMutationPerformed,false);
+});
