@@ -142,8 +142,7 @@ export async function verifyG3ChartOriginCurrentSourceAuthorityV1({
   !bases.has(binding.sourceUseBasis)||
   !text(binding.sourceOriginKey,8,500)||
   !text(binding.sourceLineageKey,8,500)||
-  !text(binding.sourceAuthorityRef,8,500)||
-  !validTime(binding.observedAt,Date.now()))return false;
+  !text(binding.sourceAuthorityRef,8,500))return false;
  let clock;
  try{clock=now();}catch{return false;}
  if(!Number.isFinite(clock)||!validTime(binding.observedAt,clock))return false;
