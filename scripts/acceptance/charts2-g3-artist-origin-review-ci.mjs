@@ -375,3 +375,86 @@ test('unknown packet with no consulted original Note cannot falsely match SQL pe
  assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
   /SQL_ORIGINAL_NOTE_SET_REQUIRED/);
 });
+
+test('unknown original Note with NULL country and unresolved Artist matches SQL per-credit readback',()=>{
+ const f=signedSqlReadbackFixture();
+ const c=f.packet.credits[0],s=f.caseSnapshot.creditSubjects[0],e=c.evidence[0];
+ const noteText='A steward personally consulted this permitted credited source; the Artist identity and country of origin remained unresolved.';
+ e.artistIdentitySha256=null;e.claimedOriginIso2=null;
+ e.originalFactualNote=noteText;e.noteTextSha256=sha(noteText);
+ // Synthetic tuple digest only. The trusted host must obtain the actual
+ // Note tuple SHA from private signed SQL custody, not calculate trust here.
+ e.noteSha256=sha(JSON.stringify(['synthetic-unresolved-note-tuple',noteText]));
+ c.role='unresolved';c.disposition='unknown';c.originIso2=null;
+ c.rationale='Consulted original credit evidence does not support assigning a person or an origin country.';
+ s.role='unresolved';s.artistIdentitySha256=null;
+ f.packetText=JSON.stringify(f.packet);f.packetSha256=sha(f.packetText);
+ Object.assign(f.reviewReceipt,{disposition:'unknown',originIso2:null});
+ Object.assign(f.privateReadback.reviews[0],{
+  creditRole:'unresolved',artistIdentitySha256:null,disposition:'unknown',originIso2:null
+ });
+ Object.assign(f.privateReadback.notes[0],{
+  creditRole:'unresolved',artistIdentitySha256:null,claimedOriginIso2:null,
+  originalNote:noteText,noteSha256:e.noteSha256
+ });
+ const a=validateG3ArtistOriginPacketV1(f);
+ assert.equal(a.credits[0].role,'unresolved');
+ assert.equal(a.credits[0].disposition,'unknown');
+ assert.equal(a.credits[0].originIso2,null);
+ assert.equal(a.evidence[0].claimedOriginIso2,null);
+ assert.equal(a.originPolicy,'informational_non_blocking');
+ const x=matchG3ArtistOriginPrivateSqlReadbackV1(f);
+ assert.equal(x.providedSqlReadbackMatched,true);
+ assert.equal(x.sourceRightsVerifiedByThisFunction,false);
+ assert.equal(x.stewardJwtAuthenticatedByThisFunction,false);
+ assert.equal(x.sqlMutationPerformed,false);
+});
+test('SQL-compatible unknown country can have a known credited Artist without assigning an ISO2',()=>{
+ const f=signedSqlReadbackFixture();
+ const e=f.packet.credits[0].evidence[0];
+ const noteText='The original source was consulted, but it does not establish the identified Artist country of origin.';
+ e.claimedOriginIso2=null;e.originalFactualNote=noteText;
+ e.noteTextSha256=sha(noteText);
+ e.noteSha256=sha(JSON.stringify(['synthetic-unknown-country-tuple',noteText]));
+ f.packet.credits[0].disposition='unknown';f.packet.credits[0].originIso2=null;
+ f.packet.credits[0].rationale='Identity remains separately credited but consulted sources did not support a country assignment.';
+ f.packetText=JSON.stringify(f.packet);f.packetSha256=sha(f.packetText);
+ Object.assign(f.reviewReceipt,{disposition:'unknown',originIso2:null});
+ Object.assign(f.privateReadback.reviews[0],{disposition:'unknown',originIso2:null});
+ Object.assign(f.privateReadback.notes[0],{
+  claimedOriginIso2:null,originalNote:noteText,noteSha256:e.noteSha256
+ });
+ assert.equal(matchG3ArtistOriginPrivateSqlReadbackV1(f).providedSqlReadbackMatched,true);
+});
+test('null country is not an implicit origin and cannot support or manufacture a conflicting result',()=>{
+ for(const disposition of ['supported','conflicted']){
+  const f=mutate(p=>{
+   const c=p.credits[0];
+   c.disposition=disposition;
+   if(disposition==='conflicted')c.originIso2=null;
+   c.evidence[0].claimedOriginIso2=null;
+  });
+  assert.throws(()=>validateG3ArtistOriginPacketV1(f),
+   /CONTRADICTORY_SUPPORT|UNPROVEN_CONFLICT/);
+ }
+ const unresolved=mutate((p,f)=>{
+  const c=p.credits[0],s=f.caseSnapshot.creditSubjects[0];
+  s.role='unresolved';s.artistIdentitySha256=null;
+  c.role='unresolved';c.disposition='unknown';c.originIso2=null;
+  c.evidence[0].artistIdentitySha256=null;
+  // An unresolved person cannot be assigned a country even by a source Note.
+  c.evidence[0].claimedOriginIso2='KE';
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(unresolved),/AMBIGUOUS_ARTIST/);
+});
+test('nonmanual worker consultation is not admitted by existing signed steward SQL Note writer',()=>{
+ const f=signedSqlReadbackFixture();
+ f.packet.credits[0].evidence[0].consultationMethod='authorized_worker_consultation';
+ f.privateReadback.notes[0].consultationMethod='authorized_worker_consultation';
+ f.packetText=JSON.stringify(f.packet);f.packetSha256=sha(f.packetText);
+ // The general packet permits this research provenance, but migration 317
+ // restricts SQL original Note submissions to actual manual consultations.
+ assert.equal(validateG3ArtistOriginPacketV1(f).credits.length,2);
+ assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
+  /SQL_CONSULTATION_METHOD_UNSUPPORTED/);
+});
