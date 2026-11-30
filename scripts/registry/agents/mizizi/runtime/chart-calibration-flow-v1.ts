@@ -289,6 +289,10 @@ export async function runChartG3SelectedPrimaryTickV1(input:Readonly<{
  });
 }
 
+/** G3 signed-SQL private readback content matcher: read-only, not JWT proof. */
+export {matchG3ArtistOriginPrivateSqlReadbackV1}
+ from "./charts2-g3-artist-origin-review-v1.mjs";
+
 /** G3 post-research source review handoff: no SQL note submission, source request,
  * provider grant, Registry admission or publication. The independent, current
  * custody/credit/journal verifiers are mandatory at the calling host. */
