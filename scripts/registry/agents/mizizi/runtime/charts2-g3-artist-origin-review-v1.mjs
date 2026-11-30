@@ -35,9 +35,15 @@ const validHttps=x=>{
 // The signed SQL original-Note writer (G3 #317) has a narrower URI grammar
 // than a research provenance locator. A syntactically good HTTPS URL may be
 // impossible to submit to that writer. Match its fail-closed checks here only.
-const signedSqlNoteLocator=x=>validHttps(x)&&
- /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/.test(x)&&
- !/\/\.{1,2}(?:\/|$)/.test(x)&&!/%(?:2e|2f|5c|25|00)/i.test(x);
+const signedSqlNoteLocator=x=>{
+ if(!validHttps(x)||!/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/.test(x)||
+    /\/\.{1,2}(?:\/|$)/.test(x)||/%(?:2e|2f|5c|25|00)/i.test(x))return false;
+ const host=new URL(x).hostname;
+ // Match desk_custody_url_host_v1's remaining SQL host restrictions.
+ return host.length<=253&&/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/.test(host)&&
+  !/^[0-9]/.test(host)&&!host.includes('..')&&
+  !/(?:^|\.)home$/.test(host);
+};
 const coordinate=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':');
 // The G3 signed SQL Note SHA is a digest of the complete stewardship tuple
 // (case, membership, credit, source, original Note, timestamp, author), NOT
