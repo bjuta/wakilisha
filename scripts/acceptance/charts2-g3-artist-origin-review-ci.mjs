@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,validateG3ArtistOriginPacketV1,recordG3ArtistOriginReviewV1}
+ from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-review-v1.mjs';
+const sha=text=>createHash('sha256').update(text).digest('hex');
+const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',B='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const C='cccccccc-cccc-4ccc-8ccc-cccccccccccc',D='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const sourceKeys=['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke'];
+const sourceIds=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
+ '33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444','55555555-5555-4555-8555-555555555555'];
+const source=i=>({source_key:sourceKeys[i],receipt_id:sourceIds[i],original_sha256:String(i).repeat(64),observed_depth:i===3?200:100});
+const pos=(i,rank)=>({source_key:sourceKeys[i],receipt_id:sourceIds[i],original_sha256:String(i).repeat(64),rank});
+const credit=(creditKey,role,name,identity)=>({creditKey,role,artistDisplay:name,artistIdentitySha256:identity,creditRevision:4});
+const note=(id,code,locator,origin='artist_country_of_origin')=>{
+ const originalFactualNote='A distinct, independently consulted Artist biography states the Artist country of origin is '+code+'; recording credits are separately identified.';
+ return {evidenceId:id,sourceLocator:locator,sourcePayloadSha256:'e'.repeat(64),lineageKey:'independent-lineage-'+id,
+  originalFactualNote,noteSha256:sha(originalFactualNote),observedAt:'2026-11-30T16:00:00.000Z',
+  consultationMethod:'manual_public_consultation',claimKind:origin,claimedOriginIso2:code,
+  artistIdentitySha256:id.startsWith('7')?'4'.repeat(64):'3'.repeat(64)};
+};
+const us=note('66666666-6666-4666-8666-666666666666','US','https://musicbrainz.org/artist/111111');
+const ke=note('77777777-7777-4777-8777-777777777777','KE','https://www.wikidata.org/wiki/Q123');
+function fixture(){
+ const sources=sourceKeys.map((_,i)=>source(i));
+ const primaries=Array.from({length:100},(_,i)=>({slot:i+1,identity_type:'hypothesis',
+  identity_key:'selected-case-'+i,score_units:1000-i,source_count:1,positions:[pos(0,i+1)],
+  research_required:true,qualified_existing:false}));
+ const reserves=Array.from({length:25},(_,i)=>({slot:i+101,identity_type:'hypothesis',
+  identity_key:'reserve-case-'+i,score_units:100-i,source_count:1,positions:[pos(1,i+1)],
+  research_required:true,qualified_existing:false}));
+ const manifest={contract:'charts2-research-shortlist/v1',algorithm_version:'weighted-case-groups-chart-size-v2',
+  chart_program_id:'top100',chart_length:100,reserve_allowance:25,reserve_rule:'ceil(chart_length/4)',
+  input_sha256:'f'.repeat(64),sources,primaries,reserves};
+ const manifestJsonText=JSON.stringify(manifest),membershipSha256=sha(manifestJsonText),observationSha256='b'.repeat(64);
+ const creditSubjects=[credit('1'.repeat(64),'lead','International Lead','3'.repeat(64)),
+  credit('2'.repeat(64),'featured','Kenyan Feature','4'.repeat(64))];
+ const caseSnapshot={caseId:A,workspaceId:B,expectedRevision:3,admissionInputSha256:manifest.input_sha256,
+  membershipSha256,observationSha256,caseState:'in_progress',currentStage:'research',positions:[pos(0,2)],creditSubjects};
+ const packet={contract:CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,chartProgramId:'top100',caseId:A,workspaceId:B,
+  expectedRevision:3,membershipSha256,observationSha256,artistCreditRevision:4,
+  authorId:C,reviewerId:D,reviewRef:'signed-admin-review-20261130-001',reviewedAt:'2026-11-30T18:00:00.000Z',
+  originPolicy:'informational_non_blocking',credits:[
+   {creditKey:'1'.repeat(64),role:'lead',disposition:'supported',originIso2:'US',
+    rationale:'Independent credited Artist identity and observed origin evidence bind this artist alone.',
+    researchAttemptRefs:['permitted-source-1111'],evidence:[us]},
+   {creditKey:'2'.repeat(64),role:'featured',disposition:'supported',originIso2:'KE',
+    rationale:'Independent distinct featured Artist identity and consulted origin evidence.',
+    researchAttemptRefs:['permitted-source-2222'],evidence:[ke]},
+  ]};
+ const packetText=JSON.stringify(packet);return {manifestJsonText,membershipSha256,slot:2,caseSnapshot,
+  packetText,packetSha256:sha(packetText),now:Date.parse('2026-12-01T00:00:00.000Z'),packet};
+}
+const mutate=(patch)=>{const f=fixture(),data=structuredClone(f.packet);patch(data,f);return {...f,packetText:JSON.stringify(data),packetSha256:sha(JSON.stringify(data))};};
+test('international lead and Kenyan featured Artist receive distinct chart-only ISO2 outcomes',()=>{
+ const x=validateG3ArtistOriginPacketV1(fixture());
+ assert.deepEqual(x.credits.map(c=>[c.role,c.originIso2]),[['lead','US'],['featured','KE']]);
+ assert.equal(x.originPolicy,'informational_non_blocking');
+ assert.equal(x.evidence.length,2);assert.equal('registryArtistId' in x,false);
+});
+test('unknown Artist origin is retained with a recorded attempt and does not block ranking',()=>{
+ const f=mutate(p=>{p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];});
+ const x=validateG3ArtistOriginPacketV1(f);assert.equal(x.credits[0].disposition,'unknown');
+ assert.equal(x.credits[0].originIso2,null);assert.equal(x.originPolicy,'informational_non_blocking');
+});
+test('conflicting independent evidence carries no invented winning ISO2',()=>{
+ const f=mutate(p=>{p.credits[0].disposition='conflicted';p.credits[0].originIso2=null;
+  p.credits[0].evidence=[us,note('88888888-8888-4888-8888-888888888888','CA','https://www.wikidata.org/wiki/Q456')];});
+ const x=validateG3ArtistOriginPacketV1(f);assert.equal(x.credits[0].disposition,'conflicted');
+ assert.equal(x.credits[0].originIso2,null);
+});
+test('refuses to infer origin for an unresolved combined Artist credit',()=>{
+ const f=fixture();f.caseSnapshot.creditSubjects[0].role='unresolved';f.caseSnapshot.creditSubjects[0].artistIdentitySha256=null;
+ assert.throws(()=>validateG3ArtistOriginPacketV1(f),/CREDIT_REVIEW_SHAPE/);
+ const safe=mutate(p=>{p.credits[0].role='unresolved';p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];});
+ safe.caseSnapshot.creditSubjects[0].role='unresolved';safe.caseSnapshot.creditSubjects[0].artistIdentitySha256=null;
+ assert.equal(validateG3ArtistOriginPacketV1(safe).credits[0].disposition,'unknown');
+});
+test('rejects invalid/non-uppercase/pseudo ISO2, country market, and nationality claims',()=>{
+ for(const iso of ['usa','ZZ','XK','K3',''] ){
+  const f=mutate(p=>{p.credits[0].originIso2=iso;p.credits[0].evidence[0].claimedOriginIso2=iso;});
+  assert.throws(()=>validateG3ArtistOriginPacketV1(f),/UNSUPPORTED_ORIGIN|SOURCE_PROVENANCE/);
+ }
+ const f=mutate(p=>{p.credits[0].evidence[0].claimKind='chart_source_market';});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(f),/SOURCE_PROVENANCE/);
+ const g=mutate(p=>{p.credits[0].evidence[0].claimKind='artist_nationality';});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(g),/SOURCE_PROVENANCE/);
+});
+test('rejects false corroboration and a conflicting supported outcome',()=>{
+ const f=mutate(p=>{p.credits[0].evidence=[us,note('88888888-8888-4888-8888-888888888888','CA','https://www.wikidata.org/wiki/Q456')];});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(f),/CONTRADICTORY_SUPPORT/);
+ const g=mutate(p=>{p.credits[0].disposition='conflicted';p.credits[0].originIso2=null;
+  p.credits[0].evidence=[us,{...us,evidenceId:'88888888-8888-4888-8888-888888888888'}];});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(g),/SOURCE_PROVENANCE/);
+});
+test('rejects tampered packet, substituted case, stale revision, wrong G1 source, reserve slot',()=>{
+ const f=fixture();assert.throws(()=>validateG3ArtistOriginPacketV1({...f,packetText:f.packetText+' '}),/SCOPE_OR_DIGEST/);
+ for(const p of [{caseId:C},{expectedRevision:99},{observationSha256:'d'.repeat(64)}]){
+  const q=mutate(x=>Object.assign(x,p));assert.throws(()=>validateG3ArtistOriginPacketV1(q),/REVIEW_AUTHORITY_BINDING/);
+ }
+ const g=fixture();g.caseSnapshot.positions[0].rank=22;
+ assert.throws(()=>validateG3ArtistOriginPacketV1(g),/CASE_BOUNDARY/);
+ assert.throws(()=>validateG3ArtistOriginPacketV1({...fixture(),slot:101}),/SCOPE_OR_DIGEST/);
+});
+test('rejects missing Artist coverage, duplicate credit, fake Registry mutation and reviewer self-approval',()=>{
+ const tests=[p=>p.credits.pop(),p=>p.credits.push(p.credits[0]),
+  p=>p.credits[0].registryArtistId=C,p=>p.reviewerId=C];
+ for(const t of tests){const f=mutate(t);assert.throws(()=>validateG3ArtistOriginPacketV1(f),/DENIED|BINDING|SHAPE|CREDITS|CREDIT/);}
+});
+test('rejects credentials/query/fragment in evidence locator and retyped evidence',()=>{
+ for(const url of ['https://token@musicbrainz.org/artist/abc','https://musicbrainz.org/artist/abc?access=secret',
+  'http://musicbrainz.org/artist/abc','https://localhost/artist/abc']){
+  const f=mutate(p=>p.credits[0].evidence[0].sourceLocator=url);
+  assert.throws(()=>validateG3ArtistOriginPacketV1(f),/SOURCE_PROVENANCE/);
+ }
+ const x=mutate(p=>p.credits[0].evidence[0].originalFactualNote+='tamper');
+ assert.throws(()=>validateG3ArtistOriginPacketV1(x),/SOURCE_PROVENANCE/);
+});
+test('review cannot persist without independent custody and real reviewer authorization',async()=>{
+ let writes=0; const f=fixture();const baseline={...f,verifyReviewerAuthority:async()=>true,
+  verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>true,appendImmutable:async()=>{writes++;return true;},readbackExact:async()=>({packetText:f.packetText,packetSha256:f.packetSha256})};
+ await assert.rejects(recordG3ArtistOriginReviewV1({...baseline,verifyReviewerAuthority:async()=>false}),/REVIEWER_NOT_AUTHORIZED/);
+ assert.equal(writes,0);
+ await assert.rejects(recordG3ArtistOriginReviewV1({...baseline,verifySourceCustody:async()=>false}),/SOURCE_NOT_VERIFIED/);
+ assert.equal(writes,0);
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f}),/TRUSTED_ADAPTER_MISSING/);
+});
+test('one append and exact independent readback, not a Registry write',async()=>{
+ const f=fixture(),calls=[],seen=[]; const result=await recordG3ArtistOriginReviewV1({...f,
+  verifyReviewerAuthority:async()=>{calls.push('reviewer');return true;},
+  verifySourceCustody:async e=>{calls.push('source:'+e.creditKey);return true;},
+  verifyResearchAttempt:async e=>{calls.push('attempt:'+e.creditKey);return true;},
+  appendImmutable:async c=>{calls.push('append');seen.push(c);return true;},
+  readbackExact:async()=>{calls.push('readback');return {packetText:f.packetText,packetSha256:f.packetSha256};}});
+ assert.deepEqual(calls,['reviewer','source:'+'1'.repeat(64),'source:'+'2'.repeat(64),'attempt:'+'1'.repeat(64),'attempt:'+'2'.repeat(64),'append','readback']);
+ assert.equal(result.durableReadbackVerified,true);assert.equal(seen.length,1);
+ assert.equal('registryArtistId' in result,false);
+});
+test('acknowledged append without exact readback fails, never retries',async()=>{
+ const f=fixture();let appendCount=0;
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyReviewerAuthority:async()=>true,
+  verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>true,appendImmutable:async()=>{appendCount++;return true;},
+  readbackExact:async()=>({packetText:'different',packetSha256:f.packetSha256})}),/READBACK_NOT_CONFIRMED/);
+ assert.equal(appendCount,1);
+});
+test('verified contributor binding rejects an Artist-origin note reused for a different credited person',()=>{
+ const f=mutate(p=>{p.credits[1].evidence[0].artistIdentitySha256='3'.repeat(64);});
+ assert.throws(()=>validateG3ArtistOriginPacketV1(f),/SOURCE_PROVENANCE/);
+});
+test('an unknown outcome without a verified research attempt cannot be recorded',async()=>{
+ const f=mutate(p=>{p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];});
+ let writes=0;
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyReviewerAuthority:async()=>true,
+  verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>false,
+  appendImmutable:async()=>{writes++;return true;},readbackExact:async()=>null}),/ATTEMPT_NOT_VERIFIED/);
+ assert.equal(writes,0);
+});

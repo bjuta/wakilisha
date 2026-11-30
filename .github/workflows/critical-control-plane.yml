@@ -90,6 +90,7 @@ jobs:
             test/registry/mizizi-chart-calibration-flow.test.ts \
             test/registry/mizizi-research-worker-cycle.test.ts
           node --test scripts/acceptance/charts2-g3-selected-tick-ci.mjs
+          node --test scripts/acceptance/charts2-g3-artist-origin-review-ci.mjs
 
       - name: Enforce MIZIZI review-to-case/research and operator Data API contracts
         run: |
