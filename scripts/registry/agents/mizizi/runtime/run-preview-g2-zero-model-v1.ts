@@ -17,7 +17,22 @@ import pg from "pg";
 import {admitExactCaseResearchJobV1} from "./run-exact-case-research-job.ts";
 import {createChartOriginalStorageReaderV1,type WorkerRpc} from "./research-worker-cycle-v1.ts";
 import {runG2OwnerAttestedZeroModelWorkerV1} from "./chart-owner-zero-model-worker-v1.ts";
-import {validatePreviewCalibrationJitUrlV1} from "./run-preview-chart-calibration-v1.ts";
+/** Exact short-lived password login, distinct from the older permanent JIT URL.
+ * Both endpoints must be previously linked/approved; TLS is mandatory in PG.
+ */
+export function validateG2ZeroModelJitUrlV1(dsn:string,expectedHost:string):void{
+ let u:URL;
+ try{u=new URL(dsn);}catch{fail("JIT_ENDPOINT_SCOPE");}
+ const pooler=/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.pooler\\.supabase\\.com$/;
+ const direct="db."+PREVIEW+".supabase.co";
+ const goodHost=expectedHost===direct||pooler.test(expectedHost);
+ const expectedUser=expectedHost===direct?"mizizi_executor":"mizizi_executor."+PREVIEW;
+ if(!goodHost||!(u.protocol==="postgresql:"||u.protocol==="postgres:")||
+   u.hostname!==expectedHost||u.port!=="5432"||u.pathname!=="/postgres"||
+   decodeURIComponent(u.username)!==expectedUser||!u.password||
+   u.search!==""||u.hash!=="")fail("JIT_ENDPOINT_SCOPE");
+}
+
 import type {TrustedResearchJobReceiptV1} from "./shared-job-adapter.ts";
 
 const PREVIEW="ehkmjrjjhzyjkxdfsqdc";
@@ -85,7 +100,7 @@ export async function runPreviewG2ZeroModelCommandV1(args:readonly string[]){
   // This privileged, separately approved JIT login is *not* minted here.
   // We cannot claim a job on the service-role path or a new queue.
   const dsn=env("MIZIZI_PREVIEW_JIT_DATABASE_URL");
-  validatePreviewCalibrationJitUrlV1(dsn,env("MIZIZI_PREVIEW_EXECUTOR_HOST"),5432);
+  validateG2ZeroModelJitUrlV1(dsn,env("MIZIZI_PREVIEW_EXECUTOR_HOST"));
   const pool=new pg.Pool({connectionString:dsn,ssl:{rejectUnauthorized:true},
    max:1,connectionTimeoutMillis:10000,query_timeout:30000,statement_timeout:30000});
   try{
