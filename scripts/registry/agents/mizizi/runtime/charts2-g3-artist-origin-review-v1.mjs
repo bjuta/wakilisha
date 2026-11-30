@@ -218,3 +218,103 @@ export async function recordG3ArtistOriginReviewV1({
   originPolicy:'informational_non_blocking',durableReadbackVerified:true,
   signedSqlReviewVerified:false});
 }
+
+/**
+ * Strictly MATCH the signed steward SQL RPC's *provided* per-credit response
+ * and private readback to an already validated exact G1/case/review packet.
+ *
+ * This is pure, read-only shape/content comparison; it NEVER calls a
+ * privileged RPC, authenticates JWTs, verifies human consultation, or
+ * independently proves a source's rights. The host must independently
+ * authenticate the steward and obtain BOTH objects from the real, protected
+ * admin_mizizi_review_chart_artist_origin_v1 and
+ * admin_mizizi_read_chart_artist_origin_v1 RPCs.
+ *
+ * SQL stores one signed review per credit with nonempty original Note IDs;
+ * there is NO packetText column. A packet-only append/readback cannot replace
+ * this comparison. Unknown outcomes without original SQL Notes cannot match.
+ */
+export function matchG3ArtistOriginPrivateSqlReadbackV1({
+ creditKey,reviewReceipt,privateReadback,...input
+}={}){
+ const a=validateG3ArtistOriginPacketV1(input);
+ const packet=JSON.parse(input.packetText);
+ const s=input.caseSnapshot.creditSubjects.find(c=>c.creditKey===creditKey);
+ const c=packet.credits.find(c=>c.creditKey===creditKey);
+ const evidence=a.evidence.filter(e=>e.creditKey===creditKey);
+ if(!SHA.test(creditKey)||!s||!c||evidence.length<1||evidence.length>8)
+  FAIL('SQL_ORIGINAL_NOTE_SET_REQUIRED');
+ const receiptFields=['contract','caseId','creditKey','reviewRevision',
+  'disposition','originIso2','reviewerId','registryWrites','chartEligibilityChanged'];
+ if(!shape(reviewReceipt,receiptFields)||
+  reviewReceipt.contract!==CHARTS2_G3_ARTIST_ORIGIN_CONTRACT||
+  reviewReceipt.caseId!==a.caseId||reviewReceipt.creditKey!==creditKey||
+  !Number.isSafeInteger(reviewReceipt.reviewRevision)||reviewReceipt.reviewRevision<1||
+  reviewReceipt.disposition!==c.disposition||reviewReceipt.originIso2!==c.originIso2||
+  reviewReceipt.reviewerId!==a.reviewerId||reviewReceipt.registryWrites!==0||
+  reviewReceipt.chartEligibilityChanged!==false)FAIL('SQL_REVIEW_RECEIPT_MISMATCH');
+ const readbackFields=['contract','caseId','workspaceId','expectedRevision',
+  'membershipSha256','observationSha256','originPolicy','notes','reviews',
+  'registryWrites','publicExposure'];
+ if(!shape(privateReadback,readbackFields)||
+  privateReadback.contract!=='charts2.g3.artist_origin_private_readback.v1'||
+  privateReadback.caseId!==a.caseId||privateReadback.workspaceId!==a.workspaceId||
+  privateReadback.expectedRevision!==a.expectedRevision||
+  privateReadback.membershipSha256!==a.membershipSha256||
+  privateReadback.observationSha256!==a.observationSha256||
+  privateReadback.originPolicy!=='informational_non_blocking'||
+  privateReadback.registryWrites!==0||privateReadback.publicExposure!==false||
+  !Array.isArray(privateReadback.notes)||privateReadback.notes.length>256||
+  !Array.isArray(privateReadback.reviews)||privateReadback.reviews.length>12)
+  FAIL('SQL_PRIVATE_READBACK_MISMATCH');
+ const reviews=privateReadback.reviews.filter(r=>isObject(r)&&r.creditKey===creditKey);
+ if(reviews.length!==1)FAIL('SQL_REVIEW_NOT_CURRENT');
+ const r=reviews[0];
+ const reviewFields=['creditKey','reviewRevision','artistDisplay','creditRole',
+  'artistIdentitySha256','disposition','originIso2','noteIds','reviewerId',
+  'reviewRef','reviewNote','recordedAt'];
+ if(!shape(r,reviewFields)||r.reviewRevision!==reviewReceipt.reviewRevision||
+  r.creditRole!==s.role||r.artistDisplay!==s.artistDisplay||
+  r.artistIdentitySha256!==s.artistIdentitySha256||
+  r.disposition!==c.disposition||r.originIso2!==c.originIso2||
+  r.reviewerId!==a.reviewerId||r.reviewRef!==packet.reviewRef||
+  !str(r.reviewNote,40,1000)||!validDate(r.recordedAt,input.now??Date.now())||
+  !Array.isArray(r.noteIds)||r.noteIds.length!==evidence.length||
+  new Set(r.noteIds).size!==evidence.length||
+  !r.noteIds.every(id=>UUID.test(id)))FAIL('SQL_REVIEW_NOT_CURRENT');
+ const expectedIds=evidence.map(e=>e.evidenceId).sort();
+ if(expectedIds.some((id,i)=>id!==[...r.noteIds].sort()[i]))
+  FAIL('SQL_REVIEW_NOTE_SET_MISMATCH');
+ const noteFields=['noteId','caseId','creditKey','creditRole','artistDisplay',
+  'artistIdentitySha256','claimedOriginIso2','consultationMethod',
+  'sourceLocator','sourcePayloadSha256','originalNote','noteSha256',
+  'observedAt','authorId'];
+ const verified=[];
+ for(const e of evidence){
+  const notes=privateReadback.notes.filter(n=>isObject(n)&&n.noteId===e.evidenceId);
+  if(notes.length!==1)FAIL('SQL_ORIGINAL_NOTE_NOT_FOUND');
+  const n=notes[0];
+  if(!shape(n,noteFields)||n.caseId!==a.caseId||n.creditKey!==creditKey||
+   n.creditRole!==s.role||n.artistDisplay!==s.artistDisplay||
+   n.artistIdentitySha256!==s.artistIdentitySha256||
+   n.claimedOriginIso2!==e.claimedOriginIso2||
+   n.consultationMethod!==e.consultationMethod||
+   n.sourceLocator!==e.sourceLocator||
+   n.sourcePayloadSha256!==e.sourcePayloadSha256||
+   n.originalNote!==e.originalFactualNote||n.noteSha256!==e.noteSha256||
+   n.authorId!==e.noteAuthorId||n.authorId===r.reviewerId||
+   !validDate(n.observedAt,input.now??Date.now())||
+   Date.parse(n.observedAt)!==Date.parse(e.observedAt))
+   FAIL('SQL_ORIGINAL_NOTE_MISMATCH');
+  verified.push(e.evidenceId);
+ }
+ return Object.freeze({
+  contract:'charts2.g3.artist_origin_private_sql_readback_match.v1',
+  caseId:a.caseId,creditKey,reviewRevision:r.reviewRevision,
+  noteIds:Object.freeze(verified.sort()),
+  providedSqlReadbackMatched:true,
+  stewardJwtAuthenticatedByThisFunction:false,
+  sourceRightsVerifiedByThisFunction:false,
+  sqlMutationPerformed:false,
+ });
+}
