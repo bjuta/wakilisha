@@ -1,0 +1,42 @@
+# Temporary filename authority only; delete after capturing generated path.
+name: TEMP G2 zero-model CLI migration mint
+on:
+  pull_request:
+    types: [synchronize]
+    branches:
+      - feat/charts2-g2-durable-research-20261129
+    paths:
+      - .github/workflows/ci-only-g2-zero-model-mint-20261130.yml
+permissions:
+  contents: read
+jobs:
+  mint-name-only:
+    if: ${{ github.event.pull_request.number == 1449 && github.event.pull_request.head.ref == 'fix/g2-owner-attested-non-model-review-20261130' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require completely unlinked local CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          test -z "${SUPABASE_ACCESS_TOKEN:-}"
+          test -z "${SUPABASE_PROJECT_REF:-}"
+          echo G2_ZERO_MODEL_MINT_UNLINKED=PASS
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.107.0
+      - name: Mint but never apply
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "G2_ZERO_MODEL_CLI_VERSION=$(supabase --version)"
+          supabase migration new charts2_g2_zero_model_execution
+          mapfile -t paths < <(find supabase/migrations -maxdepth 1 -type f -name '*_charts2_g2_zero_model_execution.sql' | sort)
+          test "${#paths[@]}" = 1
+          test ! -s "${paths[0]}"
+          echo "G2_ZERO_MODEL_MINTED_PATH=${paths[0]}"
+          echo G2_ZERO_MODEL_MINT_ONLY=PASS
