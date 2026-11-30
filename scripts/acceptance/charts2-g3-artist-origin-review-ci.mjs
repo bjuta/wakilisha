@@ -508,7 +508,7 @@ test('distinct consulted hosts and country claims can match a provided per-credi
  const f=conflictedSignedSqlReadbackFixture(false);
  const match=matchG3ArtistOriginPrivateSqlReadbackV1(f);
  assert.equal(match.providedSqlReadbackMatched,true);
- assert.deepEqual(match.noteIds.sort(),
+ assert.deepEqual([...match.noteIds].sort(),
   ['66666666-6666-4666-8666-666666666666','88888888-8888-4888-8888-888888888888']);
  assert.equal(match.stewardJwtAuthenticatedByThisFunction,false);
  assert.equal(match.sourceRightsVerifiedByThisFunction,false);
