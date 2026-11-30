@@ -46,6 +46,10 @@ const creditFields=['creditKey','role','disposition','originIso2','rationale','r
 export function validateG3ArtistOriginPacketV1({
   manifestJsonText,membershipSha256,slot,caseSnapshot,packetText,packetSha256,now=Date.now(),
 }={}){
+ // The G1 manifest SHA protects the serialized shortlist. SQL admission
+ // independently derives EACH case's membership SHA from its exact positions.
+ // They are distinct authorities: the reviewed packet and hosted custody SQL
+ // must bind to the CASE digest, never to the G1 manifest digest.
  const selected=readG3SelectedPrimariesV1(manifestJsonText,membershipSha256);
  if(!Number.isSafeInteger(slot)||slot<1||slot>100||!isObject(caseSnapshot)||
     !SHA.test(packetSha256)||typeof packetText!=='string'||Buffer.byteLength(packetText)>256000||
@@ -57,7 +61,8 @@ export function validateG3ArtistOriginPacketV1({
    !UUID.test(caseSnapshot.caseId)||!UUID.test(caseSnapshot.workspaceId)||
    !Number.isSafeInteger(caseSnapshot.expectedRevision)||caseSnapshot.expectedRevision<1||
    caseSnapshot.admissionInputSha256!==selected.inputSha256||
-   caseSnapshot.membershipSha256!==membershipSha256||!SHA.test(caseSnapshot.observationSha256)||
+   !SHA.test(caseSnapshot.membershipSha256)||caseSnapshot.membershipSha256===membershipSha256||
+   !SHA.test(caseSnapshot.observationSha256)||
    caseSnapshot.caseState!=='in_progress'||caseSnapshot.currentStage!=='research'||
    !Array.isArray(caseSnapshot.positions)||caseSnapshot.positions.length!==member.positions.length||
    caseSnapshot.positions.some((p,i)=>!isObject(p)||coordinate(p)!==coordinate(member.positions[i]))||
@@ -71,7 +76,8 @@ export function validateG3ArtistOriginPacketV1({
   packet.contract!==CHARTS2_G3_ARTIST_ORIGIN_CONTRACT||packet.chartProgramId!=='top100'||
   packet.originPolicy!=='informational_non_blocking'||packet.caseId!==caseSnapshot.caseId||
   packet.workspaceId!==caseSnapshot.workspaceId||packet.expectedRevision!==caseSnapshot.expectedRevision||
-  packet.membershipSha256!==membershipSha256||packet.observationSha256!==caseSnapshot.observationSha256||
+  packet.membershipSha256!==caseSnapshot.membershipSha256||
+  packet.observationSha256!==caseSnapshot.observationSha256||
   !UUID.test(packet.authorId)||!UUID.test(packet.reviewerId)||packet.authorId===packet.reviewerId||
   !str(packet.reviewRef,8,500)||!validDate(packet.reviewedAt,now)||
   !Number.isSafeInteger(packet.artistCreditRevision)||packet.artistCreditRevision<1||
@@ -125,7 +131,8 @@ export function validateG3ArtistOriginPacketV1({
  if(observedCredits.size!==subjects.size)FAIL('UNCOVERED_CREDITS');
  return Object.freeze({contract:CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,
   caseId:caseSnapshot.caseId,workspaceId:caseSnapshot.workspaceId,
-  expectedRevision:caseSnapshot.expectedRevision,membershipSha256,
+  expectedRevision:caseSnapshot.expectedRevision,
+  membershipSha256:caseSnapshot.membershipSha256,g1ManifestSha256:membershipSha256,
   observationSha256:caseSnapshot.observationSha256,slot,
   packetSha256,reviewerId:packet.reviewerId,authorId:packet.authorId,
   originPolicy:'informational_non_blocking',
