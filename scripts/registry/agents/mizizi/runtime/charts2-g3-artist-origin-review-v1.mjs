@@ -109,8 +109,11 @@ export function validateG3ArtistOriginPacketV1({
     c.researchAttemptRefs.some(ref=>!str(ref,12,300))||
     !Array.isArray(c.evidence)||c.evidence.length>8)FAIL('CREDIT_REVIEW_SHAPE');
   const subject=subjects.get(c.creditKey);
+  // Unresolved Artists can carry genuinely consulted original Notes with
+  // NULL identity and NULL origin, but never a winning country code.
   if((!subject.artistIdentitySha256||subject.role==='unresolved')&&
-      (c.disposition!=='unknown'||c.originIso2!==null||c.evidence.length>0))FAIL('AMBIGUOUS_ARTIST');
+      (c.disposition!=='unknown'||c.originIso2!==null||
+       c.evidence.some(e=>!isObject(e)||e.claimedOriginIso2!==null)))FAIL('AMBIGUOUS_ARTIST');
   if(c.disposition==='supported'&&(!validIso2(c.originIso2)||c.evidence.length<1))FAIL('UNSUPPORTED_ORIGIN');
   if(c.disposition!=='supported'&&c.originIso2!==null)FAIL('NONFINAL_ORIGIN');
   const seenEvidence=new Set(),lineages=new Set(),origins=new Set();
@@ -124,8 +127,10 @@ export function validateG3ArtistOriginPacketV1({
       !UUID.test(e.noteAuthorId)||e.noteAuthorId===packet.reviewerId||
       !validDate(e.observedAt,Date.parse(packet.reviewedAt))||
       !['manual_public_consultation','manual_first_party_consultation','authorized_worker_consultation'].includes(e.consultationMethod)||
-      e.claimKind!=='artist_country_of_origin'||!validIso2(e.claimedOriginIso2))FAIL('SOURCE_PROVENANCE');
-   seenEvidence.add(e.evidenceId);globalEvidenceIds.add(e.evidenceId);lineages.add(e.lineageKey);origins.add(e.claimedOriginIso2);
+      e.claimKind!=='artist_country_of_origin'||
+      (e.claimedOriginIso2!==null&&!validIso2(e.claimedOriginIso2)))FAIL('SOURCE_PROVENANCE');
+   seenEvidence.add(e.evidenceId);globalEvidenceIds.add(e.evidenceId);lineages.add(e.lineageKey);
+   if(e.claimedOriginIso2!==null)origins.add(e.claimedOriginIso2);
    allEvidence.push(Object.freeze({creditKey:c.creditKey,...e}));
   }
   if(c.disposition==='supported'&&
@@ -242,6 +247,10 @@ export function matchG3ArtistOriginPrivateSqlReadbackV1({
  const s=input.caseSnapshot.creditSubjects.find(c=>c.creditKey===creditKey);
  const c=packet.credits.find(c=>c.creditKey===creditKey);
  const evidence=a.evidence.filter(e=>e.creditKey===creditKey);
+ // Signed SQL #317 accepts only human manual consultations and always
+ // requires 1-8 original Note IDs, including for unknown origins.
+ if(evidence.some(e=>!['manual_public_consultation','manual_first_party_consultation'].includes(e.consultationMethod)))
+  FAIL('SQL_CONSULTATION_METHOD_UNSUPPORTED');
  if(!SHA.test(creditKey)||!s||!c||evidence.length<1||evidence.length>8)
   FAIL('SQL_ORIGINAL_NOTE_SET_REQUIRED');
  const receiptFields=['contract','caseId','creditKey','reviewRevision',
