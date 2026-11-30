@@ -1,5 +1,5 @@
 -- G3 Artist-origin custody: permanent read-only SQL contract verification.
--- May run only after clean 317-migration replay; no mutations or fixtures.
+-- May run only after clean 318-migration replay; no mutations or fixtures.
 begin read only;
 set local statement_timeout='30s';
 do $g3_verify$ declare
@@ -22,6 +22,10 @@ begin
     or platform_private.registry_is_valid_iso2('ZZ')
     or platform_private.registry_is_valid_iso2('us')
  then raise exception 'WK_G3_ORIGIN_SELECTED_CASE_OR_ISO2_GUARD_MISSING';end if;
+ if position('from mizizi_private.chart_artist_origin_notes_v1 origin_source' in
+    lower(pg_get_functiondef(sig_review::regprocedure)))=0
+ then raise exception 'WK_G3_ORIGIN_REVIEW_AMBIGUOUS_ALIAS_RECURRED';end if;
+ raise notice 'WK_G3_ARTIST_ORIGIN_REVIEW_ALIAS_RESOLVED=PASS';
  foreach sig in array array[sig_note,sig_review,sig_read] loop
   if to_regprocedure(sig) is null then
    raise exception 'WK_G3_ORIGIN_RPC_MISSING: %',sig;end if;
