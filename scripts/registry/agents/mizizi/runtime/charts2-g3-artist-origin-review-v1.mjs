@@ -148,14 +148,35 @@ export function validateG3ArtistOriginPacketV1({
  * assumed-success persistence. At most one packet per invocation.
  */
 export async function recordG3ArtistOriginReviewV1({
-  verifySourceCustody,verifyResearchAttempt,verifyReviewerAuthority,appendImmutable,readbackExact,
+  verifyArtistCredit,verifySourceCustody,verifyResearchAttempt,verifyReviewerAuthority,appendImmutable,readbackExact,
   ...input
 }={}){
- if(typeof verifySourceCustody!=='function'||typeof verifyResearchAttempt!=='function'||
+ if(typeof verifyArtistCredit!=='function'||typeof verifySourceCustody!=='function'||
+    typeof verifyResearchAttempt!=='function'||
     typeof verifyReviewerAuthority!=='function'||typeof appendImmutable!=='function'||
     typeof readbackExact!=='function')FAIL('TRUSTED_ADAPTER_MISSING');
  const assessment=validateG3ArtistOriginPacketV1(input);
  if(await verifyReviewerAuthority(assessment)!==true)FAIL('REVIEWER_NOT_AUTHORIZED');
+ // A caller-supplied chart label, digest or Registry discovery lead does not
+ // independently establish the credited person. Every reviewed credit,
+ // including unresolved credits marked unknown, needs a current authoritative
+ // identity/credit readback from the trusted host before any append.
+ // The callback MUST validate this exact case/credit/role/identity tuple
+ // against an independently authorized steward/credit custody source.
+ for(const subject of input.caseSnapshot.creditSubjects){
+   const credit=assessment.credits.find(c=>c.creditKey===subject.creditKey);
+   if(!credit||await verifyArtistCredit(Object.freeze({
+     caseId:assessment.caseId,workspaceId:assessment.workspaceId,
+     expectedRevision:assessment.expectedRevision,
+     membershipSha256:assessment.membershipSha256,
+     observationSha256:assessment.observationSha256,
+     creditKey:subject.creditKey,role:subject.role,
+     artistDisplay:subject.artistDisplay,
+     artistIdentitySha256:subject.artistIdentitySha256,
+     creditRevision:subject.creditRevision
+   }))!==true)FAIL('ARTIST_CREDIT_NOT_VERIFIED');
+ }
+
  for(const evidence of assessment.evidence){
    if(await verifySourceCustody(Object.freeze({caseId:assessment.caseId,
      workspaceId:assessment.workspaceId,observationSha256:assessment.observationSha256,
