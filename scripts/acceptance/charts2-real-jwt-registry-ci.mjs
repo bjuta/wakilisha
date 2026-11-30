@@ -627,6 +627,139 @@ export async function verifyCharts2RealJwtRegistryV1({
   fail(sql("select (select count(*) from mizizi_private.desk_factual_notes_v1 where note_id='"+noteId+"')::text||'|'||(select count(*) from mizizi_private.desk_factual_note_reviews_v1 where note_id='"+noteId+"')::text;")==="1|2","STOP_NOTE_IMMUTABLE_COUNTS");
   console.log("WK_AUTH_MIZIZI_ORIGINAL_FACTUAL_NOTE_INDEPENDENT_REVIEW_REVOCATION=PASS");
  }
+
+ // G3: real GoTrue JWT and actual PostgREST author/reviewer/readback over the
+ // 317-migration chart-only Artist-origin custody. All source pages and credits
+ // below are synthetic disposable fixtures: these assertions prove security,
+ // not genuine country of origin or a completed Preview research investigation.
+ {
+  const submit="admin_mizizi_submit_chart_artist_origin_note_v1",
+   review="admin_mizizi_review_chart_artist_origin_v1",
+   read="admin_mizizi_read_chart_artist_origin_v1";
+  const noteAck="I personally consulted a permitted source and wrote this original Artist-origin note; source metadata alone does not establish the Artist country of origin.";
+  const reviewAck="I independently checked this Artist credit, origin evidence, source permissions and exact notes; I did not author these notes and I authorize no Registry changes.";
+  const beforeOrigin=proof();
+  const sha=x=>createHash("sha256").update(x).digest("hex");
+  const creditA=sha("CI isolated lead Artist in selected G1 case"),
+   creditB=sha("CI isolated featured Artist in selected G1 case");
+  const artistA=sha("CI independent lead Artist identity"),
+   artistB=sha("CI independent featured Artist identity");
+  const noteA=randomUUID(),noteB=randomUUID();
+  const observedAt=new Date(Date.now()-90000).toISOString();
+  const makeNote=(noteId,creditKey,role,artistName,identity,country,locator,payload)=>({
+   p_note_id:noteId,p_case_id:pairedId,p_expected_revision:2,
+   p_credit_key:creditKey,p_credit_role:role,p_artist_display:artistName,
+   p_artist_identity_sha256:identity,p_claimed_origin_iso2:country,
+   p_consultation_method:"manual_public_consultation",p_source_locator:locator,
+   p_source_payload_sha256:sha(payload),
+   p_note_text:"Synthetic disposable source fixture for a separately identified chart Artist. Country "+country+" is a test claim, not researched WAKILISHA knowledge.",
+   p_observed_at:observedAt,p_acknowledgement:noteAck,
+  });
+  const lead=makeNote(noteA,creditA,"lead","CI Chart Lead Artist",artistA,"US",
+   "https://example.org/fixture/g3-lead-origin","synthetic-origin-lead");
+  const feature=makeNote(noteB,creditB,"featured","CI Chart Featured Artist",artistB,"KE",
+   "https://example.org/fixture/g3-feature-origin","synthetic-origin-feature");
+  denied(await subscriber.rpc(read,{p_case_id:pairedId,p_expected_revision:2}),
+   "42501","STOP_G3_ORIGIN_SUBSCRIBER_READ");
+  denied(await reviewer.rpc(read,{p_case_id:pairedId,p_expected_revision:2}),
+   "42501","STOP_G3_ORIGIN_READONLY_REVIEWER_NOT_STEWARD");
+  denied(await subscriber.rpc(submit,lead),"42501","STOP_G3_ORIGIN_SUBSCRIBER_SUBMIT");
+  denied(await first.user.rpc(submit,{...lead,p_expected_revision:1}),
+   "42501","STOP_G3_ORIGIN_STALE_CASE_WRITE");
+  denied(await first.user.rpc(submit,{...lead,p_claimed_origin_iso2:"ZZ"}),
+   "22023","STOP_G3_ORIGIN_INVALID_COUNTRY");
+  denied(await first.user.rpc(submit,{...lead,p_source_locator:"https://example.org/fixture/g3-lead-origin?token=secret"}),
+   "22023","STOP_G3_ORIGIN_SOURCE_SECRET_URL");
+  denied(await first.user.rpc(submit,{...lead,p_acknowledgement:"yes"}),
+   "22023","STOP_G3_ORIGIN_MISSING_AUTHOR_ATTESTATION");
+  const createdA=await accept(first.user,submit,lead,"STOP_G3_ORIGIN_GENUINE_JWT_LEAD_NOTE");
+  const createdB=await accept(second.user,submit,feature,"STOP_G3_ORIGIN_GENUINE_JWT_FEATURE_NOTE");
+  fail(createdA.contract==="charts2.g3.artist_origin_original_note.v1" &&
+   createdA.noteId===noteA&&createdA.caseId===pairedId&&createdA.creditKey===creditA&&
+   /^[a-f0-9]{64}$/.test(createdA.noteSha256)&&createdA.verified===false&&
+   createdA.registryWrites===0&&createdB.noteId===noteB&&createdB.creditKey===creditB&&
+   createdB.registryWrites===0,"STOP_G3_ORIGIN_AUTHORED_NOTE_RECEIPTS");
+  const unreviewed=await accept(second.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_UNREVIEWED_READ");
+  fail(unreviewed.contract==="charts2.g3.artist_origin_private_readback.v1"&&
+   unreviewed.originPolicy==="informational_non_blocking"&&
+   unreviewed.notes?.length===2&&unreviewed.reviews?.length===0&&
+   unreviewed.registryWrites===0&&unreviewed.publicExposure===false,
+   "STOP_G3_ORIGIN_UNREVIEWED_READBACK_SCOPE");
+  const makeReview=(creditKey,noteId,disposition,origin,why)=>({
+   p_case_id:pairedId,p_expected_revision:2,p_credit_key:creditKey,
+   p_expected_review_revision:0,p_note_ids:[noteId],
+   p_disposition:disposition,p_origin_iso2:origin,
+   p_review_ref:"ci:g3:independent-review-"+creditKey.slice(0,12),
+   p_review_note:why,p_acknowledgement:reviewAck,
+  });
+  const leadReview=makeReview(creditA,noteA,"supported","US",
+   "A different signed-in steward independently examines the disposable lead-origin note, identity and test country.");
+  const featureReview=makeReview(creditB,noteB,"supported","KE",
+   "A different signed-in steward independently examines the disposable featured-origin note, identity and test country.");
+  denied(await first.user.rpc(review,leadReview),"42501","STOP_G3_ORIGIN_SELF_REVIEW_LEAD");
+  denied(await second.user.rpc(review,featureReview),"42501","STOP_G3_ORIGIN_SELF_REVIEW_FEATURE");
+  denied(await subscriber.rpc(review,leadReview),"42501","STOP_G3_ORIGIN_SUBSCRIBER_REVIEW");
+  denied(await second.user.rpc(review,{...leadReview,p_origin_iso2:"ZZ"}),
+   "22023","STOP_G3_ORIGIN_REVIEW_INVALID_ISO2");
+  denied(await second.user.rpc(review,{...leadReview,p_note_ids:[noteB]}),
+   "42501","STOP_G3_ORIGIN_CROSS_ARTIST_NOTE");
+  const reviewedA=await accept(second.user,review,leadReview,
+   "STOP_G3_ORIGIN_INDEPENDENT_LEAD_REVIEW");
+  const reviewedB=await accept(first.user,review,featureReview,
+   "STOP_G3_ORIGIN_INDEPENDENT_FEATURE_REVIEW");
+  fail(reviewedA.contract==="charts2.g3.artist_origin_review.v1"&&
+   reviewedA.disposition==="supported"&&reviewedA.originIso2==="US"&&
+   reviewedA.reviewerId===second.id&&reviewedA.reviewRevision===1&&
+   reviewedB.originIso2==="KE"&&reviewedB.reviewerId===first.id&&
+   reviewedB.reviewRevision===1&&reviewedA.registryWrites===0&&
+   reviewedB.registryWrites===0&&reviewedA.chartEligibilityChanged===false&&
+   reviewedB.chartEligibilityChanged===false,
+   "STOP_G3_ORIGIN_DISTINCT_ARTISTS_AUTHORITY");
+  denied(await second.user.rpc(review,leadReview),"PT409",
+   "STOP_G3_ORIGIN_STALE_REVIEW_CAS");
+  const finalRead=await accept(first.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_SIGNED_READBACK");
+  const byCredit=new Map(finalRead.reviews?.map(v=>[v.creditKey,v]));
+  const noteByCredit=new Map(finalRead.notes?.map(v=>[v.creditKey,v]));
+  fail(finalRead.reviews?.length===2&&finalRead.notes?.length===2&&
+   byCredit.get(creditA)?.originIso2==="US"&&byCredit.get(creditA)?.creditRole==="lead"&&
+   byCredit.get(creditB)?.originIso2==="KE"&&byCredit.get(creditB)?.creditRole==="featured"&&
+   byCredit.get(creditA)?.noteIds?.[0]===noteA&&
+   byCredit.get(creditB)?.noteIds?.[0]===noteB&&
+   noteByCredit.get(creditA)?.authorId===first.id&&
+   noteByCredit.get(creditB)?.authorId===second.id&&
+   byCredit.get(creditA)?.reviewerId===second.id&&
+   byCredit.get(creditB)?.reviewerId===first.id&&
+   noteByCredit.get(creditA)?.noteSha256===createdA.noteSha256&&
+   noteByCredit.get(creditB)?.noteSha256===createdB.noteSha256&&
+   finalRead.registryWrites===0&&finalRead.publicExposure===false,
+   "STOP_G3_ORIGIN_INDEPENDENT_EXACT_READBACK");
+  // A new immutable revision can change the assessed outcome to unknown;
+  // it never changes chart eligibility or rewrites the original source note.
+  const unknown=await accept(second.user,review,{
+   ...leadReview,p_expected_review_revision:1,p_disposition:"unknown",
+   p_origin_iso2:null,
+   p_review_note:"An independent follow-up leaves the country of origin unknown. This is a valid informational state, not a chart exclusion."
+  },"STOP_G3_ORIGIN_UNKNOWN_REVISION");
+  fail(unknown.reviewRevision===2&&unknown.disposition==="unknown"&&
+   unknown.originIso2===null&&!unknown.chartEligibilityChanged,
+   "STOP_G3_ORIGIN_UNKNOWN_MUTATED_CHART");
+  const finalUnknown=await accept(second.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_UNKNOWN_READBACK");
+  fail(finalUnknown.reviews?.find(v=>v.creditKey===creditA)?.originIso2===null&&
+   finalUnknown.reviews?.find(v=>v.creditKey===creditA)?.disposition==="unknown"&&
+   finalUnknown.reviews?.find(v=>v.creditKey===creditB)?.originIso2==="KE"&&
+   finalUnknown.notes?.length===2,
+   "STOP_G3_ORIGIN_NONBLOCKING_UNKNOWN_HISTORY");
+  fail(sql("select (select count(*) from mizizi_private.chart_artist_origin_notes_v1 "+
+   "where case_id='"+pairedId+"')::text||'|'||(select count(*) "+
+   "from mizizi_private.chart_artist_origin_reviews_v1 where case_id='"+
+   pairedId+"')::text;")==="2|3","STOP_G3_ORIGIN_IMMUTABLE_NOTE_REVIEW_COUNTS");
+  fail(JSON.stringify(JSON.parse(proof()))===JSON.stringify(JSON.parse(beforeOrigin)),
+   "STOP_G3_ORIGIN_CHANGED_CANONICAL_OR_CHART_PROJECTION");
+  console.log("WK_AUTH_G3_ARTIST_ORIGIN_TWO_SIGNED_STEWARDS_SOURCE_NOTE_REVIEW_READBACK_NO_REGISTRY=PASS");
+ }
  denyJit(jobArgs(pairedId,2,"PUBLIC_CC0_RESEARCH: Arbitrary caller supplied research question"),"42501");
  denyJit(jobArgs(pairedId,2,chartReason,"wrong-idempotency-key"),"42501");
  denyJit(jobArgs(pairedId,2),"42501",
