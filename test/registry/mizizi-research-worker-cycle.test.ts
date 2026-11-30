@@ -3750,7 +3750,8 @@ describe("G2 product zero-model journal through the real chart worker",()=>{
   caseId:g2Case,workspaceId:g2Workspace,expectedRevision:2,
   membershipSha256:memberSha,observationSha256:observationSha,
   noteId:g2Note,noteSha256:g2Sha,reviewRevision:1,
-  authorId:EVENT,reviewerId:EVENT,reviewMode:"owner_attested",independent:false,
+  authorId:"4c7e2321-567b-4e0d-987c-38dd5917828f",
+  reviewerId:"4c7e2321-567b-4e0d-987c-38dd5917828f",reviewMode:"owner_attested",independent:false,
   verified:false,modelUseEligible:false,modelProcessingAllowed:false,canPublish:false,
   validUntil:new Date(NOW+180000).toISOString()};
  const chartRow={...row,resource_id:g2Case,lease_expires_at:lease,
