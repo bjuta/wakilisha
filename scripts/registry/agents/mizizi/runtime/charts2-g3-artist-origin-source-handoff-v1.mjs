@@ -64,6 +64,60 @@ function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
  * worker grant or evidence is produced here. A combined/unresolved Artist
  * label never becomes a purported identified person or a single country.
  */
+/**
+ * Verify an origin handoff against the existing service-role, current-lease
+ * research journal readback. Not a lease issuer, source-rights grant, source
+ * acquisition, human consultation, or substitute for independent review.
+ * Only a trusted server runtime may supply serviceRpc and leased job identity.
+ */
+export async function verifyG3ChartOriginLeasedJournalV1({
+ serviceRpc,jobId,workerId,binding
+}={}){
+ const worker=/^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
+ if(typeof serviceRpc!=='function'||!UUID.test(jobId)||!worker.test(workerId)||
+  !object(binding)||binding.contract!==G3_ORIGIN_SOURCE_HANDOFF_CONTRACT||
+  !UUID.test(binding.caseId)||!UUID.test(binding.workspaceId)||
+  !UUID.test(binding.sourceId)||!SHA.test(binding.researchPassFingerprint)||
+  !SHA.test(binding.sourcePayloadSha256)||!SHA.test(binding.sourceExcerptSha256)||
+  !Number.isSafeInteger(binding.researchPassOrdinal)||binding.researchPassOrdinal<1)
+  return false;
+ let rows;
+ try{
+  const response=await serviceRpc('mizizi_read_research_passes_v1',{
+   p_job_id:jobId,p_worker_id:workerId});
+  if(!response||response.error||!Array.isArray(response.data))return false;
+  rows=response.data;
+ }catch{return false;}
+ if(rows.length<1||rows.length>10000)return false;
+ let predecessor=null,matched=false;
+ for(let i=0;i<rows.length;i++){
+  const row=rows[i];
+  if(!object(row)||row.ordinal!==i+1||!SHA.test(row.fingerprint)||
+   typeof row.body_text!=='string'||Buffer.byteLength(row.body_text,'utf8')>32768||
+   sha(row.body_text)!==row.fingerprint)return false;
+  let body;
+  try{body=JSON.parse(row.body_text);}catch{return false;}
+  if(!object(body)||body.contract!=='mizizi.adaptive_investigation.v1'||
+   body.caseId!==binding.caseId||body.workspaceId!==binding.workspaceId||
+   body.ordinal!==row.ordinal||body.predecessorFingerprint!==predecessor||
+   !Array.isArray(body.sourceReceipts))return false;
+  predecessor=row.fingerprint;
+  if(row.ordinal!==binding.researchPassOrdinal)continue;
+  if(row.fingerprint!==binding.researchPassFingerprint)return false;
+  const sources=body.sourceReceipts.filter(s=>object(s)&&s.sourceId===binding.sourceId);
+  if(sources.length!==1)return false;
+  const s=sources[0];
+  if(s.payloadFingerprint!==binding.sourcePayloadSha256||
+   s.citation!==binding.sourceLocator||s.lineageKey!==binding.sourceLineageKey||
+   s.originKey!==binding.sourceOriginKey||s.authorityRef!==binding.sourceAuthorityRef||
+   s.useBasis!==binding.sourceUseBasis||s.observedAt!==binding.observedAt||
+   s.modelDisclosed!==true||typeof s.excerpt!=='string'||
+   sha(s.excerpt)!==binding.sourceExcerptSha256)return false;
+  matched=true;
+ }
+ return matched;
+}
+
 export function planG3ChartArtistOriginResearchV1({
  manifestJsonText,membershipSha256,slot,currentCase
 }={}){
@@ -136,7 +190,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   artistIdentitySha256:credit.artistIdentitySha256,role:credit.role,
   researchPassFingerprint:researchPass.fingerprint,
   researchPassOrdinal:researchPass.ordinal,sourceId,
-  sourcePayloadSha256:s.payloadFingerprint,sourceLocator:s.citation,
+  sourcePayloadSha256:s.payloadFingerprint,sourceExcerptSha256:sha(s.excerpt),sourceLocator:s.citation,
   sourceLineageKey:s.lineageKey,sourceOriginKey:s.originKey,
   sourceAuthorityRef:s.authorityRef,sourceUseBasis:s.useBasis,
   observedAt:s.observedAt});
@@ -175,6 +229,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   proposedOriginIso2,originStatus:proposedOriginIso2===null?'source_consulted_unknown':'unverified_source_claim',
   originalNote,originalNoteSha256:sha(originalNote),
   sourceLocator:s.citation,sourcePayloadSha256:s.payloadFingerprint,
+  sourceExcerptSha256:binding.sourceExcerptSha256,
   journalPassFingerprint:researchPass.fingerprint,sourceId,
   sourceLineageKey:s.lineageKey,sourceAuthorityRef:s.authorityRef,
   consultedSourceRecordedAt:s.observedAt,
