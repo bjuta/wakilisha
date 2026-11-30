@@ -23,7 +23,7 @@ import {runG2OwnerAttestedZeroModelWorkerV1} from "./chart-owner-zero-model-work
 export function validateG2ZeroModelJitUrlV1(dsn:string,expectedHost:string):void{
  let u:URL;
  try{u=new URL(dsn);}catch{fail("JIT_ENDPOINT_SCOPE");}
- const pooler=/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.pooler\\.supabase\\.com$/;
+ const pooler=/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.pooler\.supabase\.com$/;
  const direct="db."+PREVIEW+".supabase.co";
  const goodHost=expectedHost===direct||pooler.test(expectedHost);
  const expectedUser=expectedHost===direct?"mizizi_executor":"mizizi_executor."+PREVIEW;
