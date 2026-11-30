@@ -8,8 +8,8 @@
  * checkpoint after admission is INDETERMINATE: inspect durable DB state and
  * never blindly repeat --admit. No chart publication or canonical write.
  */
-import {createHash,randomUUID} from "node:crypto";
-import {open,lstat,readFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {open,lstat,readFile,access} from "node:fs/promises";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createClient} from "@supabase/supabase-js";
@@ -75,10 +75,13 @@ async function readReceipt(path:string):Promise<TrustedResearchJobReceiptV1>{
  return r;
 }
 export async function runPreviewG2ZeroModelCommandV1(args:readonly string[]){
- if(args.length!==2||!["admit","work"].includes(args[0]))fail("ARGUMENTS");
+ if(args.length!==2||!["admit","grant","work"].includes(args[0]))fail("ARGUMENTS");
  const [mode,receiptPath]=args;
  await assertPrivateFileLocation(receiptPath);
  if(mode==="admit"){
+  // Don't mint an irreversible shared job if the output path already exists.
+  try{await access(receiptPath);fail("ADMISSION_CHECKPOINT_ALREADY_EXISTS");}
+  catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
   // This privileged, separately approved JIT login is *not* minted here.
   // We cannot claim a job on the service-role path or a new queue.
   const dsn=env("MIZIZI_PREVIEW_JIT_DATABASE_URL");
@@ -101,10 +104,62 @@ export async function runPreviewG2ZeroModelCommandV1(args:readonly string[]){
   }finally{await pool.end();}
  }
  const receipt=await readReceipt(receiptPath);
+ // Stable exact worker identity binds the human grant and leased service call
+ // without an additional checkpoint or independently generated worker token.
+ const workerId="mizizi-chart:"+receipt.jobId;
+ if(mode==="grant"){
+  const grantPath=receiptPath+".grant.json";
+  try{await access(grantPath);fail("GRANT_CHECKPOINT_ALREADY_EXISTS");}
+  catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+  const anonKey=env("MIZIZI_PREVIEW_ANON_KEY");
+  const pieces=anonKey.split(".");
+  if(pieces.length!==3)fail("ANON_KEY_SCOPE");
+  try{
+   const claims=JSON.parse(Buffer.from(pieces[1],"base64url").toString("utf8"));
+   if(claims.role!=="anon"||claims.ref!==PREVIEW)fail("ANON_KEY_SCOPE");
+  }catch{fail("ANON_KEY_SCOPE");}
+  const signed=createClient("https://"+PREVIEW+".supabase.co",anonKey,clientOptions);
+  try{
+   const auth=await signed.auth.signInWithPassword({
+    email:"admin@wakilisha.africa",password:env("MIZIZI_PREVIEW_OPERATOR_PASSWORD")});
+   if(auth.error||auth.data.user?.id!=="4c7e2321-567b-4e0d-987c-38dd5917828f"||
+    !auth.data.session?.access_token)fail("SIGNED_IN_OWNER_AUTH_REQUIRED");
+   const validUntil=new Date(Date.now()+6*60*1000).toISOString();
+   const r=await signed.rpc("admin_mizizi_grant_chart_zero_model_execution_v1",{
+    p_job_id:receipt.jobId,p_case_id:CASE,p_expected_revision:2,
+    p_worker_id:workerId,p_valid_until:validUntil,
+    p_acknowledgement:"I authorize one exact G2 zero-model worker lease with no provider calls, no model processing and no publication."
+   });
+   if(r.error||!r.data||typeof r.data!=="object"||
+    r.data.contract!=="mizizi.chart_zero_model_worker_grant.v1"||
+    r.data.jobId!==receipt.jobId||r.data.caseId!==CASE||
+    r.data.workerId!==workerId||r.data.modelProcessingAllowed!==false||
+    r.data.providerCallsApproved!==false||r.data.publicationApproved!==false||
+    r.data.validUntil!==validUntil||typeof r.data.grantId!=="string"||
+    !UUID.test(r.data.grantId))fail("ZERO_MODEL_OWNER_GRANT_UNCONFIRMED");
+   const seal=await writeOnce(grantPath,r.data);
+   return {phase:"granted",jobId:receipt.jobId,workerId,grantSha256:seal,
+    validUntil,providerCalls:0,modelCalls:0};
+  }finally{
+   await signed.auth.signOut({scope:"local"});
+  }
+ }
+ const grant=await (async()=>{
+  const file=receiptPath+".grant.json";
+  await assertPrivateFileLocation(file);
+  const stat=await lstat(file);
+  if(!stat.isFile()||(stat.mode&0o077)!==0||stat.size>4096)fail("GRANT_CHECKPOINT_INVALID");
+  return JSON.parse(await readFile(file,"utf8")) as Record<string,unknown>;
+ })();
+ if(grant.contract!=="mizizi.chart_zero_model_worker_grant.v1"||
+  grant.jobId!==receipt.jobId||grant.caseId!==CASE||grant.workerId!==workerId||
+  grant.modelProcessingAllowed!==false||grant.providerCallsApproved!==false||
+  grant.publicationApproved!==false||typeof grant.validUntil!=="string"||
+  Date.parse(grant.validUntil)<=Date.now()+30000)fail("CURRENT_OWNER_GRANT_REQUIRED");
  const key=env("MIZIZI_PREVIEW_SERVICE_ROLE_KEY");
  checkLegacyServiceKey(key);
  const client=createClient("https://"+PREVIEW+".supabase.co",key,clientOptions);
- const rpc=rpcFrom(client),workerId="mizizi-chart:"+randomUUID();
+ const rpc=rpcFrom(client);
  const preflight=async()=>{
   const r=await rpc("mizizi_charts_candidate_input_v1",{});
   if(r.error||!r.data||typeof r.data!=="object"||Array.isArray(r.data))return false;
