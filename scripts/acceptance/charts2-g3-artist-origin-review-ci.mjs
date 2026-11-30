@@ -514,3 +514,29 @@ test('distinct consulted hosts and country claims can match a provided per-credi
  assert.equal(match.sourceRightsVerifiedByThisFunction,false);
  assert.equal(match.sqlMutationPerformed,false);
 });
+
+test('signed SQL Note URL grammar rejects research-acceptable paths that the Note writer denies',()=>{
+ const writerInvalid=[
+  'https://musicbrainz.org/artist/abc+def',
+  'https://musicbrainz.org/artist/abc&def',
+  'https://musicbrainz.org/artist/abc%2fdef',
+  'https://musicbrainz.org/artist/abc%5cdef',
+  'https://musicbrainz.org/artist/abc%25def',
+  'https://musicbrainz.org/artist/abc%00def',
+ ];
+ for(const sourceLocator of writerInvalid){
+  const f=signedSqlReadbackFixture();
+  f.packet.credits[0].evidence[0].sourceLocator=sourceLocator;
+  f.privateReadback.notes[0].sourceLocator=sourceLocator;
+  f.packetText=JSON.stringify(f.packet);f.packetSha256=sha(f.packetText);
+  // The broader research packet intentionally accepts ordinary HTTPS
+  // locators. The signed SQL Note writer accepts a narrower URI grammar.
+  assert.equal(validateG3ArtistOriginPacketV1(f).credits[0].disposition,'supported',
+   'research provenance URL: '+sourceLocator);
+  assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
+   /SQL_SOURCE_LOCATOR_NOT_ADMISSIBLE/,
+   'SQL Note writer must reject: '+sourceLocator);
+ }
+ const f=signedSqlReadbackFixture();
+ assert.equal(matchG3ArtistOriginPrivateSqlReadbackV1(f).providedSqlReadbackMatched,true);
+});
