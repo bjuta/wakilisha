@@ -172,6 +172,8 @@ export async function runPreviewCalibrationCommandV1(args:readonly string[]){
   return {stage:"admitted",created:receipt.created,replayed:receipt.replayed,admissionSha256:sha,
    selectedCases:plan.selectedGroupIndices.map(i=>receipt.cases[i])};
  }
+ const workerId=env("MIZIZI_PREVIEW_CHART_WORKER_ID");
+ if(!/^mizizi-chart:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(workerId))fail("WORKER_ID_REQUIRED");
  const c=m.case!;
  const admission=await exactFile(admissionPath,c.admissionSha256) as ChartCalibrationAdmissionV1;
  if(admission.inputSha256!==plan.inputSha256||admission.cases?.length!==plan.groups.length)fail("ADMISSION_SCOPE");
@@ -244,9 +246,9 @@ export async function runPreviewCalibrationCommandV1(args:readonly string[]){
   const job=event?await admitReviewedDeskReopeningViaTrustedGatewayV1(executor,event):await dispatchChartCalibrationCaseV1(query,transition!);
   await checkpoint(outputPrefix+".dispatch.json",job);
   if(job.jobStatus==="running"||job.jobStatus==="succeeded")return {stage:job.jobStatus,jobId:job.jobId};
-  const result=await driveProductiveChartResearchV1({receipt:job,maxLeases:c.maxTotalPasses,
+  const result=await driveProductiveChartResearchV1({receipt:job,maxLeases:1,
    checkpoint:async(ordinal,cycle)=>{await checkpoint(outputPrefix+".worker."+String(ordinal).padStart(2,"0")+".json",cycle);},
-   cycle:async receipt=>runChartCalibrationJobV1({receipt,serviceRpc,storage:service.storage,
+   cycle:async receipt=>runChartCalibrationJobV1({receipt,workerId,serviceRpc,storage:service.storage,
    registryClient:service,preflight:async r=>live(m.validUntil)&&r.caseId===c.caseId&&r.workspaceId===m.workspaceId&&
     r.caseRevision===expectedRevision,
    runtime:{credentials:{anthropic:{apiKey,workspaceId},nativeAccountFingerprint:c.nativeAccountFingerprint,
