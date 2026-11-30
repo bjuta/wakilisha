@@ -18,7 +18,9 @@ const note=(id,code,locator,origin='artist_country_of_origin')=>{
   originalFactualNote,
   // Synthetic *tuple* digest, deliberately not a text-only hash.
   noteSha256:sha(JSON.stringify([id,code,locator,originalFactualNote])),
-  noteTextSha256:sha(originalFactualNote),observedAt:'2026-11-30T16:00:00.000Z',
+  noteTextSha256:sha(originalFactualNote),
+  noteAuthorId:id.startsWith('7')?'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee':C,
+  observedAt:'2026-11-30T16:00:00.000Z',
   consultationMethod:'manual_public_consultation',claimKind:origin,claimedOriginIso2:code,
   artistIdentitySha256:id.startsWith('7')?'4'.repeat(64):'3'.repeat(64)};
 };
@@ -228,6 +230,8 @@ test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple 
  const f=fixture(),lead=f.packet.credits[0].evidence[0];
  assert.equal(lead.noteTextSha256,sha(lead.originalFactualNote));
  assert.notEqual(lead.noteSha256,lead.noteTextSha256);
+ assert.notEqual(f.packet.credits[0].evidence[0].noteAuthorId,
+   f.packet.credits[1].evidence[0].noteAuthorId);
  assert.equal(validateG3ArtistOriginPacketV1(f).evidence.length,2);
  const withSQLNoteDigest=mutate(p=>{
   p.credits[0].evidence[0].noteSha256='a'.repeat(64);
@@ -242,6 +246,14 @@ test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple 
   p.credits[0].evidence[0].noteTextSha256='0'.repeat(64);
  });
  assert.throws(()=>validateG3ArtistOriginPacketV1(wrongTextDigest),/SOURCE_PROVENANCE/);
+ const forgedNoteAuthor=mutate(p=>{
+  p.credits[0].evidence[0].noteAuthorId=p.reviewerId;
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(forgedNoteAuthor),/SOURCE_PROVENANCE/);
+ const missingNoteAuthor=mutate(p=>{
+  delete p.credits[0].evidence[0].noteAuthorId;
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(missingNoteAuthor),/SOURCE_PROVENANCE/);
  const noSQLDigest=mutate(p=>{
   delete p.credits[0].evidence[0].noteSha256;
  });
@@ -258,7 +270,9 @@ test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple 
    custodyCalls++;
    assert.equal(binding.expectedRevision,f.caseSnapshot.expectedRevision);
    assert.equal(binding.membershipSha256,f.caseMembershipSha256);
-   assert.equal(binding.authorId,f.packet.authorId);
+   assert.equal(binding.noteAuthorId,
+    binding.evidenceId===ke.evidenceId?'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee':C);
+   assert.notEqual(binding.noteAuthorId,binding.reviewerId);
    assert.equal(binding.reviewerId,f.packet.reviewerId);
    assert.equal(binding.noteTextSha256,sha(binding.originalFactualNote));
    assert.notEqual(binding.noteSha256,binding.noteTextSha256);
