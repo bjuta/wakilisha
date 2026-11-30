@@ -37,6 +37,11 @@ begin
      or has_table_privilege(role_name,table_reviews,'SELECT,INSERT,UPDATE,DELETE') then
    raise exception 'WK_G3_ORIGIN_UNAUTHORIZED_TABLE_GRANT: %',role_name;end if;
  end loop;
+ if not exists(select 1 from pg_attribute a
+     join pg_class t on t.oid=a.attrelid join pg_namespace n on n.oid=t.relnamespace
+     where n.nspname='public' and t.relname='wk_chart_entries_v2'
+       and a.attname='canonical_track_id' and a.attnum>0 and not a.attisdropped and not a.attnotnull)
+ then raise exception 'WK_G3_ORIGIN_CHART_ONLY_NULL_CANONICAL_CONTRACT_LOST';end if;
  if not exists(select 1 from pg_trigger where tgrelid=table_notes and tgname='g3_artist_origin_note_immutable_v1' and tgenabled='O')
     or not exists(select 1 from pg_trigger where tgrelid=table_reviews and tgname='g3_artist_origin_review_immutable_v1' and tgenabled='O')
  then raise exception 'WK_G3_ORIGIN_IMMUTABILITY_TRIGGER_MISSING';end if;
