@@ -149,6 +149,10 @@ export async function verifyG3ChartOriginCurrentSourceAuthorityV1({
  let records;
  try{records=await verifySources(job,Object.freeze([binding.sourceId]));}
  catch{return false;}
+ let afterRead;
+ try{afterRead=now();}catch{return false;}
+ if(!Number.isFinite(afterRead)||afterRead<clock||
+  !validTime(binding.observedAt,afterRead))return false;
  if(!Array.isArray(records)||records.length!==1)return false;
  const source=records[0];
  if(!object(source)||source.sourceId!==binding.sourceId||
@@ -159,12 +163,12 @@ export async function verifyG3ChartOriginCurrentSourceAuthorityV1({
   source.lineageKey!==binding.sourceLineageKey||
   source.sourcePayloadFingerprint!==binding.sourcePayloadSha256||
   source.privateResearchAllowed!==true||source.revokedAt!==null||
-  !validTime(source.observedAt,clock)||
+  !validTime(source.observedAt,afterRead)||
   Date.parse(source.observedAt)!==Date.parse(binding.observedAt)||
   (source.validUntil!==null&&
    (typeof source.validUntil!=='string'||
     !Number.isFinite(Date.parse(source.validUntil))||
-    Date.parse(source.validUntil)<=clock)))return false;
+    Date.parse(source.validUntil)<=afterRead)))return false;
  return true;
 }
 
