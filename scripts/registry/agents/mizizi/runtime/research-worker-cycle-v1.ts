@@ -440,10 +440,10 @@ export async function runResearchWorkerCycleV1(input:Readonly<{
        const noteScope={jobId:job.jobId,caseId:job.caseId,workspaceId:job.workspaceId,
          expectedRevision:job.expectedRevision,workerId,leaseExpiresAt:job.leaseExpiresAt};
        const note=await readDeskOwnerAttestationV1(rpc,noteScope,{
-         membershipSha256:job.chartContext.membershipSha256,
-         observationSha256:job.chartContext.observationSha256},now);
+         membershipSha256:afterDiscovery.membershipSha256,
+         observationSha256:afterDiscovery.observationSha256},now);
        const afterNote=await readChartContext(rpc,job,workerId,now());
-       if(JSON.stringify(afterNote)!==JSON.stringify(job.chartContext))
+       if(JSON.stringify(afterNote)!==JSON.stringify(afterDiscovery))
          throw new Error("MIZIZI_CHART_WORKER_CONTEXT_CHANGED_AFTER_OWNER_NOTE");
        if(note)job=Object.freeze({...job,chartOwnerAttestation:note});
      }
