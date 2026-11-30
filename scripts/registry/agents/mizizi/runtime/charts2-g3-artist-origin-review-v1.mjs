@@ -95,6 +95,8 @@ export function validateG3ArtistOriginPacketV1({
      !SHA.test(s.creditKey)||!str(s.artistDisplay,1,256)||
      !['lead','featured','collaborator','unresolved'].includes(s.role)||
      !(s.artistIdentitySha256===null||SHA.test(s.artistIdentitySha256))||
+     // Migration 317 permits a NULL identity iff this is unresolved.
+     (s.role==='unresolved')!==(s.artistIdentitySha256===null)||
      !Number.isSafeInteger(s.creditRevision)||s.creditRevision!==packet.artistCreditRevision||
      subjects.has(s.creditKey))FAIL('CREDIT_SCOPE');
   subjects.set(s.creditKey,s);
@@ -253,6 +255,14 @@ export function matchG3ArtistOriginPrivateSqlReadbackV1({
   FAIL('SQL_CONSULTATION_METHOD_UNSUPPORTED');
  if(!SHA.test(creditKey)||!s||!c||evidence.length<1||evidence.length>8)
   FAIL('SQL_ORIGINAL_NOTE_SET_REQUIRED');
+ // Signed SQL 318 requires independent SOURCE HOSTS for a conflict, not
+ // merely different evidence IDs, lineages, or Artist country assertions.
+ if(c.disposition==='conflicted'){
+  const claimed=evidence.filter(e=>e.claimedOriginIso2!==null);
+  if(new Set(claimed.map(e=>e.claimedOriginIso2)).size<2||
+     new Set(claimed.map(e=>new URL(e.sourceLocator).hostname)).size<2)
+   FAIL('SQL_CONFLICT_SOURCE_HOSTS_REQUIRED');
+ }
  const receiptFields=['contract','caseId','creditKey','reviewRevision',
   'disposition','originIso2','reviewerId','registryWrites','chartEligibilityChanged'];
  if(!shape(reviewReceipt,receiptFields)||
