@@ -122,7 +122,7 @@ test('rejects mismatched or unjournaled source, a lead-only result and unavailab
  await assert.rejects(go(h),/SOURCE_EVIDENCE_NOT_ADMITTED/);
 });
 test('accepts bounded journal excerpts with line breaks and original source custody',async()=>{
- const f=fixture();f.researchPass.sourceReceipts[0].excerpt='Recorded biography\\nSource paragraph\\tIndependent context about an Artist.\\nAnother line with useful citations.';
+ const f=fixture();f.researchPass.sourceReceipts[0].excerpt='Recorded biography\nSource paragraph\tIndependent context about an Artist.\nAnother line with useful citations.';
  const r=await go(f);
  assert.equal(r.originStatus,'unverified_source_claim');
  assert.equal(r.readyForAutomaticSubmission,false);
