@@ -1,5 +1,6 @@
 import {discoverMusicBrainzCoreCohortV1,discoverQualifiedMusicBrainzCoreCohortV1} from "../../scripts/registry/agents/mizizi/runtime/musicbrainz-core-cohort-v1.mjs";
 import {runDeskDiscoveryOnlyPassV1} from "../../scripts/registry/agents/mizizi/runtime/desk-discovery-only-pass-v1";
+import {readDeskOwnerAttestationV1} from "../../scripts/registry/agents/mizizi/runtime/desk-owner-attestation-readback-v1";
 import {guardDeskResearchPassStoreV1} from "../../scripts/registry/agents/mizizi/runtime/leased-research-pass-store-v1";
 import {createDeskResearchDispatcherV1,readDeskFactualNotesV1} from "../../scripts/registry/agents/mizizi/runtime/desk-research-dispatcher-v1";
 import {deskReviewDigestV1,qualifyDeskOperationSourceReviewV1,type DeskOperationReviewsV1} from "../../scripts/registry/agents/mizizi/runtime/desk-operation-source-review-v1";
@@ -126,7 +127,7 @@ describe("MIZIZI original factual-note readback",()=>{
  it("rejects tampering, stale/foreign bindings, self-review, false verification and private or expired notes",async()=>{
   const variants=[{...body,scope:{...scope,caseId:EVENT}},{...body,observationSha256:"d".repeat(64)},
    ...[{noteText:"Tampered note"},{sourceLocator:"https://example.org/fixture?token=secret"},{authorId:EVENT},
-    {verified:true},{modelUseEligible:false},{validUntil:new Date(NOW-1).toISOString()},
+    {verified:true},{modelUseEligible:false},{reviewerId:JOB},{validUntil:new Date(NOW-1).toISOString()},
     {caseId:EVENT},{expectedRevision:1},{representation:"native_response_bytes"}].map(p=>({...body,notes:[{...note,...p}]})),
    {...body,notes:[note,note]}];
   for(const v of variants){
@@ -137,6 +138,42 @@ describe("MIZIZI original factual-note readback",()=>{
   await expect(readDeskFactualNotesV1(bad,scope,subject,()=>NOW)).rejects.toThrow("FACTUAL_NOTE_READBACK_DENIED");
   const withdrawn:WorkerRpc=async()=>({data:packet({...body,notes:[]}),error:null});
   expect((await readDeskFactualNotesV1(withdrawn,scope,subject,()=>NOW)).notes).toEqual([]);
+ });
+});
+
+describe("G2 solo-owner Note pointer is strictly non-model and non-independent",()=>{
+ const scope={jobId:JOB,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+  workerId:"mizizi-chart:"+EVENT,leaseExpiresAt:new Date(NOW+300000).toISOString()};
+ const subject={membershipSha256:"a".repeat(64),observationSha256:"b".repeat(64)};
+ const note={contract:"mizizi.desk.owner_attestation_readback.v1",scope,
+  caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,...subject,noteId:RECEIPT,
+  noteSha256:"c".repeat(64),reviewRevision:1,authorId:JOB,reviewerId:JOB,
+  reviewMode:"owner_attested",independent:false,verified:false,modelUseEligible:false,
+  modelProcessingAllowed:false,canPublish:false,validUntil:new Date(NOW+60000).toISOString()};
+ const reader=(packet:unknown)=>readDeskOwnerAttestationV1(
+  async()=>({data:packet,error:null}),scope,subject,()=>NOW);
+ it("accepts only the exact leased metadata, never Note content or source URLs",async()=>{
+  const rpc:WorkerRpc=vi.fn(async()=>({data:note,error:null}));
+  const r=await readDeskOwnerAttestationV1(rpc,scope,subject,()=>NOW);
+  expect(r).toEqual(note);expect(Object.isFrozen(r)).toBe(true);
+  expect(r).not.toHaveProperty("noteText");expect(r).not.toHaveProperty("sourceLocator");
+  expect(r?.modelUseEligible).toBe(false);expect(r?.independent).toBe(false);
+  expect(rpc).toHaveBeenCalledWith("mizizi_read_desk_owner_attestation_v1",{p_scope:scope});
+  expect(await reader(null)).toBeNull();
+ });
+ it("rejects self-review mislabeled independent or model-eligible, invalid hash and foreign lease",async()=>{
+  for(const damaged of [
+   {independent:true},{verified:true},{modelUseEligible:true},{modelProcessingAllowed:true},
+   {canPublish:true},{reviewerId:EVENT},{reviewMode:"independent"},
+   {noteSha256:"bad"},{membershipSha256:"d".repeat(64)},
+   {validUntil:new Date(NOW-1).toISOString()},{validUntil:new Date(NOW+400000).toISOString()},
+   {noteText:"private text"},{sourceLocator:"https://private.example/source"},
+   {scope:{...scope,caseId:EVENT}},{reviewRevision:0}
+  ]){
+   await expect(reader({...note,...damaged})).rejects.toThrow("OWNER_ATTESTATION_READBACK_DENIED");
+  }
+  await expect(readDeskOwnerAttestationV1(async()=>({data:null,error:{message:"blocked"}}),
+   scope,subject,()=>NOW)).rejects.toThrow("OWNER_ATTESTATION_READBACK_DENIED");
  });
 });
 
@@ -412,7 +449,7 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
   membershipSha256:sha,observationSha256:"b".repeat(64),
   positions:[position],publicSourceSearchApproved:false,externalModelProcessingAllowed:false};
  function scoped(overrides:{claim?:unknown;contexts?:unknown[];recovery?:unknown;
-  continuation?:unknown;continuationError?:boolean}={}){
+  continuation?:unknown;continuationError?:boolean;ownerAttestation?:unknown}={}){
   const calls:Array<{fn:string;args:Record<string,unknown>}>=[];
   let reads=0;
   const rpc:WorkerRpc=vi.fn(async(fn,args)=>{
@@ -423,6 +460,7 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
     return {data:overrides.claim??[exactRow],error:null};
    if(fn==="mizizi_read_leased_chart_research_context_v2")
     return {data:overrides.contexts?overrides.contexts[reads++]:context,error:null};
+   if(fn==="mizizi_read_desk_owner_attestation_v1")return {data:overrides.ownerAttestation??null,error:null};
    if(fn==="mizizi_continue_desk_research_job_v1")return overrides.continuationError?
     {data:null,error:{message:"indeterminate continuation"}}:{data:overrides.continuation??{
      job_id:JOB,case_id:CASE,command_receipt_id:RECEIPT,job_status:"retry_wait",
@@ -433,7 +471,8 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
    throw new Error("UNEXPECTED_CHART_RPC");
   });
   const run=(research:Parameters<typeof runResearchWorkerCycleV1>[0]["research"],
-    chartScope=scope,allowDeskContinuation=false)=>runResearchWorkerCycleV1({rpc,research,workerId,chartScope,now:()=>NOW,allowDeskContinuation});
+    chartScope:NonNullable<Parameters<typeof runResearchWorkerCycleV1>[0]["chartScope"]>=scope,
+    allowDeskContinuation=false)=>runResearchWorkerCycleV1({rpc,research,workerId,chartScope,now:()=>NOW,allowDeskContinuation});
   return {calls,run};
  }
  it("preflights before exact recovery/claim, checks original bytes and reads current context before research and completion, and uses the existing completion receipt",async()=>{
@@ -457,6 +496,32 @@ describe("Exact Charts research lease transport (existing worker lifecycle)",()=
   expect(h.calls[1].args).toMatchObject({p_job_id:JOB,p_case_id:CASE,p_workspace_id:WORKSPACE,
    p_expected_revision:2,p_worker_id:workerId});
   expect(h.calls[6].args.p_result).toEqual(finding);
+ });
+ it("reads G2 owner-attested metadata only after Registry discovery, without model permission",async()=>{
+  const ownerScope={jobId:JOB,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+   workerId,leaseExpiresAt:exactLease};
+  const owner={contract:"mizizi.desk.owner_attestation_readback.v1",scope:ownerScope,
+   caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+   membershipSha256:sha,observationSha256:"b".repeat(64),noteId:RECEIPT,
+   noteSha256:"c".repeat(64),reviewRevision:1,authorId:JOB,reviewerId:JOB,
+   reviewMode:"owner_attested",independent:false,verified:false,modelUseEligible:false,
+   modelProcessingAllowed:false,canPublish:false,validUntil:new Date(NOW+60000).toISOString()};
+  const h=scoped({ownerAttestation:owner});
+  const result=await h.run(async job=>{
+   expect(job.chartOwnerAttestation).toEqual(owner);
+   expect(job.chartOwnerAttestation).not.toHaveProperty("noteText");
+   expect(job.chartOwnerAttestation?.modelProcessingAllowed).toBe(false);
+   return finding;
+  },{...scope,ownerAttestationReadback:true});
+  expect(result).toMatchObject({claimed:1,succeeded:1,failed:0});
+  const order=h.calls.map(c=>c.fn);
+  expect(order.indexOf("mizizi_read_desk_owner_attestation_v1")).toBeGreaterThan(
+   order.indexOf("mizizi_read_leased_chart_research_context_v2"));
+  expect(order.at(-1)).toBe("mizizi_complete_case_research_job_v1");
+  const blocked=scoped({ownerAttestation:{...owner,modelUseEligible:true}});
+  await expect(blocked.run(async()=>finding,{...scope,ownerAttestationReadback:true}))
+   .rejects.toThrow("OWNER_ATTESTATION_READBACK_DENIED");
+  expect(blocked.calls.map(c=>c.fn)).not.toContain("mizizi_complete_case_research_job_v1");
  });
  it("yields the exact productive lease without completing or failing its command",async()=>{
   const pointer={...finding,investigation:{disposition:"continue" as const,totalPasses:1,
