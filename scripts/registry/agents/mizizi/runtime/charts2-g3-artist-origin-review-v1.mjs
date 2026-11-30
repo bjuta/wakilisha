@@ -19,7 +19,8 @@ const sha = text=>createHash('sha256').update(text,'utf8').digest('hex');
 const isObject = x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const shape=(x,fields)=>isObject(x)&&Object.keys(x).sort().join('|')===[...fields].sort().join('|');
 const str=(x,min=1,max=512)=>typeof x==='string'&&x.length>=min&&x.length<=max&&x===x.trim()&&!/[\p{Cc}\p{Cf}]/u.test(x);
-const validIso2=x=>typeof x==='string'&&ISO2.has(x);
+export const validG3ArtistOriginIso2V1=x=>typeof x==='string'&&ISO2.has(x);
+const validIso2=validG3ArtistOriginIso2V1;
 const validDate=(x,now)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&
   Date.parse(x)<=now&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(x);
 const validHttps=x=>{

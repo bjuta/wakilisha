@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1}
+ from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const sid='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const receipts=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222',
+ '33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444',
+ '55555555-5555-4555-8555-555555555555'];
+const keys=['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke'];
+const sources=keys.map((k,i)=>({source_key:k,receipt_id:receipts[i],original_sha256:String(i).repeat(64),observed_depth:i===3?200:100}));
+const pos=(i,rank)=>({source_key:keys[i],receipt_id:receipts[i],original_sha256:String(i).repeat(64),rank});
+const lead='1'.repeat(64),feature='2'.repeat(64),unknown='6'.repeat(64);
+const makeManifest=()=>({contract:'charts2-research-shortlist/v1',algorithm_version:'weighted-case-groups-chart-size-v2',
+ chart_program_id:'top100',chart_length:100,reserve_allowance:25,reserve_rule:'ceil(chart_length/4)',
+ input_sha256:'f'.repeat(64),sources,
+ primaries:Array.from({length:100},(_,i)=>({slot:i+1,identity_type:'hypothesis',
+ identity_key:'observation-'+i,score_units:1000-i,source_count:1,positions:[pos(0,i+1)],
+ research_required:true,qualified_existing:false})),
+ reserves:Array.from({length:25},(_,i)=>({slot:i+101,identity_type:'hypothesis',
+ identity_key:'reserve-'+i,score_units:100-i,source_count:1,positions:[pos(1,i+1)],
+ research_required:true,qualified_existing:false})),
+});
+function fixture(){
+ const manifestJsonText=JSON.stringify(makeManifest()),membershipSha256=sha(manifestJsonText);
+ const currentCase={caseId:cid,workspaceId:wid,expectedRevision:2,admissionInputSha256:'f'.repeat(64),
+ membershipSha256,observationSha256:'a'.repeat(64),caseState:'in_progress',currentStage:'research',
+ initialDisposition:'research',positions:[pos(0,2)],creditSubjects:[
+ {creditKey:lead,role:'lead',artistDisplay:'Chart lead with documented international context',artistIdentitySha256:'3'.repeat(64),creditRevision:2},
+ {creditKey:feature,role:'featured',artistDisplay:'Artist credited as Kenyan collaborator',artistIdentitySha256:'4'.repeat(64),creditRevision:2},
+ {creditKey:unknown,role:'unresolved',artistDisplay:'Unresolved combined credited artist text',artistIdentitySha256:null,creditRevision:2}]};
+ const researchPass={contract:'mizizi.adaptive_investigation.v1',caseId:cid,workspaceId:wid,
+ fingerprint:'9'.repeat(64),ordinal:1,sourceReceipts:[{sourceId:sid,originKey:'public:biographical',
+ lineageKey:'archive:biography-original',payloadFingerprint:'e'.repeat(64),useBasis:'open_license',
+ authorityRef:'source-use-v1-review-ref',observedAt:'2026-11-30T13:00:00.000Z',
+ citation:'https://archive.org/details/recorded-artist-biography',
+ excerpt:'The verified biography provides source information about the artist, which a reviewer needs to investigate independently.',modelDisclosed:true}]};
+ const originalNote='The admitted biographical record reports the individual lead Artist as having an origin in the United States; the artist credit and actual source need independent review.';
+ const calls=[];
+ const deps={readCurrentCase:async()=>{calls.push('case');return structuredClone(currentCase);},
+ verifyResearchJournal:async()=>{calls.push('journal');return true;},
+ verifyArtistCredit:async()=>{calls.push('credit');return true;},
+ verifySourceCustody:async()=>{calls.push('rights');return true;},
+ now:()=>Date.parse('2026-11-30T14:00:00.000Z')};
+ return {manifestJsonText,membershipSha256,slot:2,currentCase,creditKey:lead,researchPass,
+ sourceId:sid,proposedOriginIso2:'US',originalNote,...deps,calls};
+}
+const go=async(f)=>prepareG3ChartArtistOriginSourceHandoffV1(f);
+test('plans distinct lead and featured origin research; unresolved combined label remains unknown',()=>{
+ const f=fixture(),p=planG3ChartArtistOriginResearchV1(f);
+ assert.equal(p.tasks.length,3);assert.equal(p.tasks[0].role,'lead');
+ assert.equal(p.tasks[1].role,'featured');assert.equal(p.tasks[2].status,'identity_unresolved');
+ assert.match(p.tasks[0].privateQuestion,/country OF ORIGIN/);
+ assert.match(p.tasks[0].privateQuestion,/Kenya chart market/);
+ assert.equal(p.externalSearchAuthorized,false);assert.equal(p.registryWrites,0);
+});
+test('source-journal handoff requires independently confirmed case, pass, credit and rights',async()=>{
+ const f=fixture(),r=await go(f);
+ assert.equal(r.proposedOriginIso2,'US');assert.equal(r.originStatus,'unverified_source_claim');
+ assert.equal(r.sourcePayloadSha256,'e'.repeat(64));assert.equal(r.originalNoteSha256,sha(f.originalNote));
+ assert.deepEqual(f.calls,['case','journal','credit','rights']);
+ assert.equal(r.humanOriginalConsultationRequired,true);
+ assert.equal(r.independentReviewRequired,true);assert.equal(r.readyForAutomaticSubmission,false);
+ assert.equal(r.registryWrites,0);assert.equal(r.chartEligibilityChanged,false);
+ assert.equal(r.externalSourceCalls,0);assert.equal(r.canPublish,false);
+ assert.equal('p_acknowledgement' in r,false);assert.equal('canonicalTrackId' in r,false);
+});
+test('foreign Artist and Kenyan featured collaborator remain independent, with no Registry import',async()=>{
+ const f=fixture();const a=await go(f);
+ const b=await go({...fixture(),creditKey:feature,proposedOriginIso2:'KE',
+  originalNote:'The admitted source records a Kenyan country of origin claim for the separately credited featured Artist; human corroboration is still required.'});
+ assert.deepEqual([a.role,a.proposedOriginIso2,b.role,b.proposedOriginIso2],['lead','US','featured','KE']);
+ assert.notEqual(a.artistIdentitySha256,b.artistIdentitySha256);
+ assert.equal(a.registryWrites+b.registryWrites,0);
+});
+test('never investigates a reserve or auto-resolves an unidentified artist',async()=>{
+ const f=fixture();assert.throws(()=>planG3ChartArtistOriginResearchV1({...f,slot:101}),/SELECTED_CASE_NOT_CURRENT/);
+ await assert.rejects(go({...f,creditKey:unknown}),/SOURCE_HANDOFF_SCOPE_DENIED/);
+ await assert.rejects(go({...f,slot:101}),/SELECTED_CASE_NOT_CURRENT/);
+});
+test('rejects invented, lowercase and pseudo-country ISO2 codes',async()=>{
+ for(const iso of ['ZZ','XK','us','K3',''])await assert.rejects(go({...fixture(),proposedOriginIso2:iso}),/SOURCE_HANDOFF_SCOPE_DENIED/);
+});
+test('accepts independent SQL case readback with different JSON field ordering',async()=>{
+ const f=fixture();f.readCurrentCase=async()=>Object.fromEntries(
+  Object.entries(structuredClone(f.currentCase)).reverse());
+ const result=await go(f);
+ assert.equal(result.originStatus,'unverified_source_claim');
+ assert.equal(result.readyForAutomaticSubmission,false);
+});
+test('rejects stale case, changed source position, mismatched input and withdrawn stage',async()=>{
+ for(const patch of [{caseState:'closed'},{currentStage:'triage'},{expectedRevision:1},
+  {admissionInputSha256:'0'.repeat(64)},{positions:[pos(0,99)]}]){
+  const f=fixture();Object.assign(f.currentCase,patch);
+  await assert.rejects(go(f),/SELECTED_CASE_NOT_CURRENT/);
+ }
+});
+test('rejects stale G1 manifest digest and changed G1 source history',async()=>{
+ const f=fixture();await assert.rejects(go({...f,membershipSha256:'0'.repeat(64)}),/MANIFEST_DIGEST_DENIED/);
+ f.currentCase.membershipSha256='0'.repeat(64);
+ await assert.rejects(go(f),/SELECTED_CASE_NOT_CURRENT/);
+});
+test('rejects mismatched or unjournaled source, a lead-only result and unavailable original',async()=>{
+ for(const patch of [{sourceId:'99999999-9999-4999-8999-999999999999'},
+  {researchPass:{...fixture().researchPass,sourceReceipts:[]}},
+  {researchPass:{...fixture().researchPass,caseId:wid}}]){
+  await assert.rejects(go({...fixture(),...patch}),/SOURCE_NOT_IN_JOURNAL|JOURNAL_SCOPE_DENIED/);
+ }
+ const g=fixture();g.researchPass.sourceReceipts[0].modelDisclosed=false;
+ await assert.rejects(go(g),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+ const h=fixture();h.researchPass.sourceReceipts[0].excerpt='[Source content withheld: custodian-controlled human-only evidence]';
+ await assert.rejects(go(h),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+});
+test('rejects insecure, private, query-bearing or unverified cited source',async()=>{
+ for(const citation of ['http://archive.org/details/artist',
+  'https://archive.org/details/artist?session=secret',
+  'https://token@archive.org/details/artist',
+  'https://127.0.0.1/details/artist',
+  'https://example.com/details/artist']){
+  const f=fixture();f.researchPass.sourceReceipts[0].citation=citation;
+  await assert.rejects(go(f),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+ }
+});
+test('rejects expired, revoked or unadmitted source evidence',async()=>{
+ for(const patch of [{useBasis:'unreviewed_claim'},{observedAt:'2031-01-01T00:00:00.000Z'},
+  {payloadFingerprint:'invalid'},{lineageKey:'custodian:restricted'}]){
+  const f=fixture();Object.assign(f.researchPass.sourceReceipts[0],patch);
+  await assert.rejects(go(f),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+ }
+});
+test('independent custody, live case, journal and exact credited person denials stop handoff',async()=>{
+ const replacements=[['verifySourceCustody',async()=>false,'SOURCE_RIGHTS_UNCONFIRMED'],
+  ['verifyResearchJournal',async()=>false,'JOURNAL_UNCONFIRMED'],
+  ['verifyArtistCredit',async()=>false,'ARTIST_IDENTITY_UNCONFIRMED'],
+  ['readCurrentCase',async()=>({...fixture().currentCase,expectedRevision:3}),'CURRENT_CASE_CHANGED']];
+ for(const [k,callback,error] of replacements){const f=fixture();
+  await assert.rejects(go({...f,[k]:callback}),new RegExp(error));}
+});
+test('rejects verbatim source duplication and missing note/authority adapter',async()=>{
+ const f=fixture();f.originalNote=f.researchPass.sourceReceipts[0].excerpt;
+ await assert.rejects(go(f),/SOURCE_VERBATIM_NOT_ORIGINAL/);
+ for(const k of ['readCurrentCase','verifyResearchJournal','verifyArtistCredit','verifySourceCustody']){
+  const f=fixture();delete f[k];await assert.rejects(go(f),/SOURCE_HANDOFF_SCOPE_DENIED/);
+ }
+});
+test('does not treat Kenya chart market, artist nationality or ISRC registration as origin evidence',async()=>{
+ const f=fixture();f.researchPass.sourceReceipts[0].modelDisclosed=false;
+ // A private chart observation or unexamined search result is never source custody.
+ await assert.rejects(go(f),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+ const p=planG3ChartArtistOriginResearchV1(fixture());
+ assert.match(p.tasks[1].privateQuestion,/ISRC issuer/);
+ assert.equal(p.chartEligibilityChanged,false);
+});

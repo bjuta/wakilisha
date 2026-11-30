@@ -288,3 +288,9 @@ export async function runChartG3SelectedPrimaryTickV1(input:Readonly<{
    runChartCalibrationJobV1({...input.worker,receipt}),
  });
 }
+
+/** G3 post-research source review handoff: no SQL note submission, source request,
+ * provider grant, Registry admission or publication. The independent, current
+ * custody/credit/journal verifiers are mandatory at the calling host. */
+export {planG3ChartArtistOriginResearchV1,
+ prepareG3ChartArtistOriginSourceHandoffV1} from "./charts2-g3-artist-origin-source-handoff-v1.mjs";

@@ -1,0 +1,182 @@
+/**
+ * G3 chart-only Artist-origin source-to-review handoff.
+ * A G1 chart hypothesis is NOT a Registry admission; chart observation labels,
+ * search leads and an analyst's ISO2 suggestion are NOT verified Artist origin.
+ * This read-only handoff neither acquires a source, calls a model/provider,
+ * writes a Note, impersonates a human steward nor changes chart eligibility.
+ * It requires current independently verified case, immutable research journal,
+ * rights/custody and Artist credit before emitting an unreviewed proposal.
+ */
+import {createHash} from 'node:crypto';
+import {readG3SelectedPrimariesV1} from './charts2-g3-selected-tick-v1.mjs';
+import {validG3ArtistOriginIso2V1} from './charts2-g3-artist-origin-review-v1.mjs';
+
+export const G3_ORIGIN_SOURCE_HANDOFF_CONTRACT='charts2.g3.artist_origin_source_handoff.v1';
+const SHA=/^[a-f0-9]{64}$/;
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const roles=new Set(['lead','featured','collaborator','unresolved']);
+const bases=new Set(['first_party','documented_consent','documented_contract','open_license']);
+const fail=code=>{throw Error('CHARTS2_G3_ORIGIN_HANDOFF_'+code);};
+const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const sha=x=>createHash('sha256').update(x,'utf8').digest('hex');
+const text=(x,min,max)=>typeof x==='string'&&x===x.trim()&&x.length>=min&&x.length<=max&&!/[\p{Cc}\p{Cf}]/u.test(x);
+const validTime=(x,now)=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&Date.parse(x)<=now;
+const positionKey=p=>[p.source_key,p.receipt_id,p.rank,p.original_sha256].join(':');
+const url=x=>{
+ if(!text(x,13,1000)||/[?#\\]/.test(x)||/%(?:2e|2f|5c|25|00)/i.test(x))return false;
+ try {const u=new URL(x);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&
+  u.hostname.includes('.')&&!u.hostname.endsWith('.')&&!/^(?:localhost|\d+\.\d+\.\d+\.\d+)$/i.test(u.hostname)&&
+  !/(?:^|\.)(?:example\.(?:com|org|net)|local|internal|test|invalid|example|onion|lan|arpa)$/.test(u.hostname)&&u.href===x;
+ }catch{return false;}
+};
+function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
+ const manifest=readG3SelectedPrimariesV1(manifestJsonText,membershipSha256);
+ const member=manifest.primaries.find(x=>x.slot===slot);
+ if(!member||!object(current)||!UUID.test(current.caseId)||!UUID.test(current.workspaceId)||
+  !Number.isSafeInteger(current.expectedRevision)||current.expectedRevision<2||
+  current.admissionInputSha256!==manifest.inputSha256||
+  current.membershipSha256!==membershipSha256||!SHA.test(current.observationSha256)||
+  current.caseState!=='in_progress'||current.currentStage!=='research'||
+  current.initialDisposition!=='research'||!Array.isArray(current.positions)||
+  current.positions.length!==member.positions.length||
+  current.positions.some((p,i)=>!object(p)||positionKey(p)!==positionKey(member.positions[i])))
+  fail('SELECTED_CASE_NOT_CURRENT');
+ if(!Array.isArray(current.creditSubjects)||current.creditSubjects.length<1||current.creditSubjects.length>12)
+  fail('CREDIT_SUBJECTS_NOT_QUALIFIED');
+ const seen=new Set();
+ const credits=current.creditSubjects.map(s=>{
+  if(!object(s)||!SHA.test(s.creditKey)||seen.has(s.creditKey)||
+   !roles.has(s.role)||!text(s.artistDisplay,1,256)||
+   !Number.isSafeInteger(s.creditRevision)||s.creditRevision<1||
+   (s.role==='unresolved'?(s.artistIdentitySha256!==null):!SHA.test(s.artistIdentitySha256)))
+   fail('CREDIT_SUBJECTS_NOT_QUALIFIED');
+  seen.add(s.creditKey);
+  return Object.freeze({creditKey:s.creditKey,role:s.role,
+   artistDisplay:s.artistDisplay,artistIdentitySha256:s.artistIdentitySha256,
+   creditRevision:s.creditRevision});
+ });
+ return {manifest,member,credits};
+}
+/**
+ * Build only private investigation questions. NO query, provider permission,
+ * worker grant or evidence is produced here. A combined/unresolved Artist
+ * label never becomes a purported identified person or a single country.
+ */
+export function planG3ChartArtistOriginResearchV1({
+ manifestJsonText,membershipSha256,slot,currentCase
+}={}){
+ const {credits}=qualifyPrimary(manifestJsonText,membershipSha256,slot,currentCase);
+ return Object.freeze({contract:'charts2.g3.artist_origin_research_questions.v1',
+  caseId:currentCase.caseId,workspaceId:currentCase.workspaceId,
+  expectedRevision:currentCase.expectedRevision,membershipSha256,
+  observationSha256:currentCase.observationSha256,slot,
+  externalSearchAuthorized:false,registryWrites:0,chartEligibilityChanged:false,
+  tasks:Object.freeze(credits.map(c=>Object.freeze({creditKey:c.creditKey,
+   creditRevision:c.creditRevision,role:c.role,artistDisplay:c.artistDisplay,
+   artistIdentitySha256:c.artistIdentitySha256,
+   status:c.artistIdentitySha256===null?'identity_unresolved':'origin_evidence_required',
+   privateQuestion:c.artistIdentitySha256===null?
+    'Resolve the individually credited Artist identity; do not infer a country from a combined credit or chart market.':
+    `Investigate the country OF ORIGIN of the separately credited ${c.role} Artist ${c.artistDisplay}; distinguish origin from present residence, passport, ISRC issuer, recording location, language and Kenya chart market. Consult authorized biographical sources, preserve contradictory claims and leave unknown if evidence is insufficient. Do not create a Registry Artist.`
+  }))) });
+}
+/**
+ * Present one actual *journaled* source as an unreviewed proposal, conditional
+ * on independent current-custody, source-rights and credit-identity checks.
+ * The steward must consult it personally before using the existing signed
+ * manual original-Note SQL RPC. We deliberately do NOT return its personal
+ * acknowledgement or a ready-to-send RPC packet.
+ */
+export async function prepareG3ChartArtistOriginSourceHandoffV1({
+ manifestJsonText,membershipSha256,slot,currentCase,creditKey,
+ researchPass,sourceId,proposedOriginIso2,originalNote,
+ readCurrentCase,verifyResearchJournal,verifySourceCustody,verifyArtistCredit,
+ now=Date.now
+}={}){
+ const {credits}=qualifyPrimary(manifestJsonText,membershipSha256,slot,currentCase);
+ const credit=credits.find(c=>c.creditKey===creditKey);
+ if(!credit||credit.role==='unresolved'||!credit.artistIdentitySha256||
+  !UUID.test(sourceId)||!validG3ArtistOriginIso2V1(proposedOriginIso2)||
+  !text(originalNote,24,1200)||typeof now!=='function'||
+  !['readCurrentCase','verifyResearchJournal','verifySourceCustody','verifyArtistCredit'].every(k=>
+    typeof ({readCurrentCase,verifyResearchJournal,verifySourceCustody,verifyArtistCredit})[k]==='function'))
+  fail('SOURCE_HANDOFF_SCOPE_DENIED');
+ const clock=now();
+ if(!Number.isFinite(clock))fail('CLOCK_DENIED');
+ if(!object(researchPass)||researchPass.contract!=='mizizi.adaptive_investigation.v1'||
+  researchPass.caseId!==currentCase.caseId||researchPass.workspaceId!==currentCase.workspaceId||
+  !SHA.test(researchPass.fingerprint)||!Number.isSafeInteger(researchPass.ordinal)||
+  researchPass.ordinal<1||!Array.isArray(researchPass.sourceReceipts)||
+  researchPass.sourceReceipts.length<1||researchPass.sourceReceipts.length>20)
+  fail('JOURNAL_SCOPE_DENIED');
+ const sources=researchPass.sourceReceipts.filter(x=>x.sourceId===sourceId);
+ if(sources.length!==1)fail('SOURCE_NOT_IN_JOURNAL');
+ const s=sources[0];
+ if(!object(s)||!SHA.test(s.payloadFingerprint)||!text(s.originKey,8,500)||
+  !text(s.lineageKey,8,500)||!text(s.authorityRef,8,500)||
+  s.originKey==='custodian:restricted'||s.lineageKey==='custodian:restricted'||
+  !bases.has(s.useBasis)||s.modelDisclosed!==true||
+  !validTime(s.observedAt,clock)||!url(s.citation)||
+  !text(s.excerpt,24,4000)||/\[Source content withheld:/i.test(s.excerpt))
+  fail('SOURCE_EVIDENCE_NOT_ADMITTED');
+ const norm=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
+ const words=norm(originalNote),source=norm(s.excerpt);
+ // Paraphrase guard, not a copyright or factual-verification claim.
+ if(words.length>=64&&source.length>=64){
+  for(let i=0;i+64<=source.length;i++)if(words.includes(source.slice(i,i+64)))
+   fail('SOURCE_VERBATIM_NOT_ORIGINAL');
+ }
+ const binding=Object.freeze({contract:G3_ORIGIN_SOURCE_HANDOFF_CONTRACT,
+  caseId:currentCase.caseId,workspaceId:currentCase.workspaceId,
+  expectedRevision:currentCase.expectedRevision,membershipSha256,
+  observationSha256:currentCase.observationSha256,slot,
+  creditKey:credit.creditKey,creditRevision:credit.creditRevision,
+  artistIdentitySha256:credit.artistIdentitySha256,role:credit.role,
+  researchPassFingerprint:researchPass.fingerprint,
+  researchPassOrdinal:researchPass.ordinal,sourceId,
+  sourcePayloadSha256:s.payloadFingerprint,sourceLocator:s.citation,
+  sourceLineageKey:s.lineageKey,sourceOriginKey:s.originKey,
+  sourceAuthorityRef:s.authorityRef,sourceUseBasis:s.useBasis,
+  observedAt:s.observedAt});
+ // A signed-in or shared model callback is not trusted merely because it
+ // returns true; the runtime must implement these checks using independent
+ // current SQL/custodian/journal authority, not model-supplied confirmations.
+ const fresh=await readCurrentCase(currentCase.caseId,currentCase.workspaceId);
+ // Independent SQL readback need not preserve JSON object key insertion order.
+ // Requalify the exact G1 membership and compare every authoritative credit,
+ // position and current-case revision without relying on object serialization.
+ if(!object(fresh))fail('CURRENT_CASE_CHANGED');
+ let freshCredits;
+ try {freshCredits=qualifyPrimary(manifestJsonText,membershipSha256,slot,fresh).credits;}
+ catch {fail('CURRENT_CASE_CHANGED');}
+ const currentCreditKeys=credits.map(c=>[c.creditKey,c.role,c.artistDisplay,c.artistIdentitySha256,c.creditRevision].join(':'));
+ const freshCreditKeys=freshCredits.map(c=>[c.creditKey,c.role,c.artistDisplay,c.artistIdentitySha256,c.creditRevision].join(':'));
+ if(fresh.caseId!==currentCase.caseId||fresh.workspaceId!==currentCase.workspaceId||
+    fresh.expectedRevision!==currentCase.expectedRevision||
+    fresh.observationSha256!==currentCase.observationSha256||
+    freshCreditKeys.length!==currentCreditKeys.length||
+    freshCreditKeys.some((key,i)=>key!==currentCreditKeys[i]))
+  fail('CURRENT_CASE_CHANGED');
+ if(await verifyResearchJournal(binding)!==true)fail('JOURNAL_UNCONFIRMED');
+ if(await verifyArtistCredit(binding)!==true)fail('ARTIST_IDENTITY_UNCONFIRMED');
+ if(await verifySourceCustody(binding)!==true)fail('SOURCE_RIGHTS_UNCONFIRMED');
+ const after=now();
+ if(!Number.isFinite(after)||after<clock)fail('CLOCK_DENIED');
+ // No source authority or case revision may be assumed persistent across an
+ // asynchronous validation boundary. Caller must recheck on real submission.
+ return Object.freeze({contract:G3_ORIGIN_SOURCE_HANDOFF_CONTRACT,
+  caseId:binding.caseId,workspaceId:binding.workspaceId,
+  expectedRevision:binding.expectedRevision,creditKey:binding.creditKey,
+  creditRevision:binding.creditRevision,role:credit.role,
+  artistDisplay:credit.artistDisplay,
+  artistIdentitySha256:credit.artistIdentitySha256,
+  proposedOriginIso2,originStatus:'unverified_source_claim',
+  originalNote,originalNoteSha256:sha(originalNote),
+  sourceLocator:s.citation,sourcePayloadSha256:s.payloadFingerprint,
+  journalPassFingerprint:researchPass.fingerprint,sourceId,
+  sourceLineageKey:s.lineageKey,sourceAuthorityRef:s.authorityRef,
+  consultedSourceRecordedAt:s.observedAt,
+  humanOriginalConsultationRequired:true,independentReviewRequired:true,
+  readyForAutomaticSubmission:false,externalSourceCalls:0,
+  registryWrites:0,chartEligibilityChanged:false,canPublish:false});
+}
