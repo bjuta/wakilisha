@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1}
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -166,4 +166,47 @@ test('does not treat Kenya chart market, artist nationality or ISRC registration
  const p=planG3ChartArtistOriginResearchV1(fixture());
  assert.match(p.tasks[1].privateQuestion,/ISRC issuer/);
  assert.equal(p.chartEligibilityChanged,false);
+});
+
+test('verifies the actual lease-scoped journal readback before returning an origin proposal',async()=>{
+ const f=fixture();
+ const body={...f.researchPass,predecessorFingerprint:null,question:'Investigate Artist origin.',
+  findings:[],proposedLeads:[],decision:{disposition:'continue'}};
+ delete body.fingerprint;
+ const bodyText=JSON.stringify(body),passFingerprint=sha(bodyText);
+ f.researchPass.fingerprint=passFingerprint;
+ const row={ordinal:1,body_text:bodyText,fingerprint:passFingerprint};
+ const jobId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',workerId='mizizi-chart:exact-test';
+ const calls=[];
+ const serviceRpc=async(fn,args)=>{
+  calls.push([fn,args]);return {data:[row],error:null};
+ };
+ const trustedJournal=binding=>verifyG3ChartOriginLeasedJournalV1({
+  serviceRpc,jobId,workerId,binding});
+ const proposal=await go({...f,verifyResearchJournal:trustedJournal});
+ assert.equal(proposal.journalPassFingerprint,passFingerprint);
+ assert.equal(proposal.sourceExcerptSha256,sha(f.researchPass.sourceReceipts[0].excerpt));
+ assert.deepEqual(calls,[[ 'mizizi_read_research_passes_v1',
+   {p_job_id:jobId,p_worker_id:workerId}]]);
+ assert.equal(proposal.humanOriginalConsultationRequired,true);
+ assert.equal(proposal.readyForAutomaticSubmission,false);
+ assert.equal(proposal.registryWrites,0);
+ for(const response of [
+  {data:[],error:null},
+  {data:[{...row,body_text:bodyText+' '}],error:null},
+  {data:[{...row,ordinal:2}],error:null},
+  {data:[row],error:{message:'lease revoked'}},
+ ]){
+  const read=async()=>response;
+  await assert.rejects(go({...f,verifyResearchJournal:b=>
+   verifyG3ChartOriginLeasedJournalV1({serviceRpc:read,jobId,workerId,binding:b})}),/JOURNAL_UNCONFIRMED/);
+ }
+ const changed={...f.researchPass,sourceReceipts:[{...f.researchPass.sourceReceipts[0],
+  excerpt:f.researchPass.sourceReceipts[0].excerpt+' A forged addition.'}]};
+ await assert.rejects(go({...f,researchPass:changed,verifyResearchJournal:trustedJournal}),
+  /JOURNAL_UNCONFIRMED/);
+ await assert.rejects(go({...f,verifyResearchJournal:trustedJournal,verifySourceCustody:async()=>false}),
+  /SOURCE_RIGHTS_UNCONFIRMED/);
+ assert.equal(await verifyG3ChartOriginLeasedJournalV1({serviceRpc,jobId,workerId:'bad worker',
+  binding:{contract:'charts2.g3.artist_origin_source_handoff.v1'}}),false);
 });
