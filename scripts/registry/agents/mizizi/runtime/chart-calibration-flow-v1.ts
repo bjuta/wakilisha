@@ -3,7 +3,6 @@
  * canonical write or alternate provider transport. Callers must supply real
  * independently authorized sessions and reviewed runtime configuration.
  */
-import {randomUUID} from "node:crypto";
 import {
  bindRecordingInvestigationGroups,
  type ChartInvestigationInput,
@@ -150,13 +149,14 @@ type Storage=Parameters<typeof createChartOriginalStorageReaderV1>[0];
  * worker rechecks live standing policies and original bytes before research.
  * The preflight is independently supplied by the runtime authority. */
 export async function runChartCalibrationJobV1(input:Readonly<{
- receipt:TrustedResearchJobReceiptV1;serviceRpc:WorkerRpc;storage:Storage;
+ receipt:TrustedResearchJobReceiptV1;workerId:string;serviceRpc:WorkerRpc;storage:Storage;
  registryClient:ChartResearchScopeV1["registryClient"];
  preflight:(receipt:TrustedResearchJobReceiptV1)=>Promise<boolean>;
  runtime:Pick<WorkerOptions,"credentials"|"readModelInventory"|"assessRequirement"|"localBrowser"|
   "interpretationReviews"|"openingQuestion"|"verifyFinding"|"maxTotalPasses"|"costBudgetUnits"|"leaseSeconds">;
 }>){
  const r=input.receipt;
+ if(typeof input.workerId!=="string"||!/^mizizi-chart:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.workerId))fail("WORKER_ID_REQUIRED");
  if(!r||r.caseId!==r.resourceId||![r.caseId,r.workspaceId,r.jobId,r.commandReceiptId].every(x=>UUID.test(x))||
   !Number.isSafeInteger(r.caseRevision)||r.caseRevision<2||
   !["queued","retry_wait"].includes(r.jobStatus)||typeof input.preflight!=="function")fail("WORKER_SCOPE");
@@ -164,7 +164,7 @@ export async function runChartCalibrationJobV1(input:Readonly<{
  // Never pass an open-ended object spread to the worker. Only explicit
  // production composition fields are forwarded.
  return runOperationalDeskResearchWorkerCycleV1({
-  rpc:input.serviceRpc,workerId:"mizizi-chart:"+randomUUID(),
+  rpc:input.serviceRpc,workerId:input.workerId,
   chartScope:{jobId:r.jobId,caseId:r.caseId,workspaceId:r.workspaceId,expectedRevision:r.caseRevision,
    preflight:()=>input.preflight(r),readOriginal:createChartOriginalStorageReaderV1(input.storage),
    registryClient:input.registryClient},
