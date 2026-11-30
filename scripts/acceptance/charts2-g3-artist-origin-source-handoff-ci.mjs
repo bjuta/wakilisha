@@ -295,6 +295,14 @@ test('current-use source authority is checked through existing G2 verifier, not 
  assert.equal(calls[0][0],job);
  assert.deepEqual(calls[0][1],[r.sourceId]);
  assert.equal(result.independentReviewRequired,true);
+ // An authorization that expires during awaited custody lookup must fail.
+ let ticks=0;
+ const expiryClock=()=>ticks++===0?Date.parse('2026-11-30T14:00:00Z'):
+  Date.parse('2026-12-01T00:00:00Z');
+ await assert.rejects(go({...f,verifySourceCustody:b=>
+  verifyG3ChartOriginCurrentSourceAuthorityV1({
+   verifySources:async()=>[authority],job,binding:b,now:expiryClock})}),
+  /SOURCE_RIGHTS_UNCONFIRMED/);
  for(const wrong of [
   {privateResearchAllowed:false},{revokedAt:'2026-11-30T13:01:00.000Z'},
   {validUntil:'2026-11-30T13:00:00.000Z'},
