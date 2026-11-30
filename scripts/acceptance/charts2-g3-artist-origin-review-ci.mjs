@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,validateG3ArtistOriginPacketV1,recordG3ArtistOriginReviewV1}
+import {CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,validateG3ArtistOriginPacketV1,recordG3ArtistOriginReviewV1,matchG3ArtistOriginPrivateSqlReadbackV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-review-v1.mjs';
 const sha=text=>createHash('sha256').update(text).digest('hex');
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',B='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -283,4 +283,95 @@ test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple 
  });
  assert.equal(custodyCalls,2);
  assert.equal(result.signedSqlReviewVerified,false);
+});
+
+function signedSqlReadbackFixture(which=0){
+ const f=fixture(),c=f.packet.credits[which];
+ const s=f.caseSnapshot.creditSubjects[which],e=c.evidence[0];
+ const noteRow={noteId:e.evidenceId,caseId:f.caseSnapshot.caseId,creditKey:c.creditKey,
+  creditRole:s.role,artistDisplay:s.artistDisplay,artistIdentitySha256:s.artistIdentitySha256,
+  claimedOriginIso2:e.claimedOriginIso2,consultationMethod:e.consultationMethod,
+  sourceLocator:e.sourceLocator,sourcePayloadSha256:e.sourcePayloadSha256,
+  originalNote:e.originalFactualNote,noteSha256:e.noteSha256,
+  observedAt:'2026-11-30T16:00:00.000+00:00',authorId:e.noteAuthorId};
+ const receipt={contract:CHARTS2_G3_ARTIST_ORIGIN_CONTRACT,
+  caseId:f.caseSnapshot.caseId,creditKey:c.creditKey,reviewRevision:1,
+  disposition:c.disposition,originIso2:c.originIso2,reviewerId:f.packet.reviewerId,
+  registryWrites:0,chartEligibilityChanged:false};
+ const reviewRow={creditKey:c.creditKey,reviewRevision:1,artistDisplay:s.artistDisplay,
+  creditRole:s.role,artistIdentitySha256:s.artistIdentitySha256,
+  disposition:c.disposition,originIso2:c.originIso2,noteIds:[e.evidenceId],
+  reviewerId:f.packet.reviewerId,reviewRef:f.packet.reviewRef,
+  reviewNote:'I independently examined the credited Artist and every source note.',
+  recordedAt:'2026-11-30T18:10:00.000+00:00'};
+ const privateReadback={contract:'charts2.g3.artist_origin_private_readback.v1',
+  caseId:f.caseSnapshot.caseId,workspaceId:f.caseSnapshot.workspaceId,
+  expectedRevision:f.caseSnapshot.expectedRevision,
+  membershipSha256:f.caseMembershipSha256,
+  observationSha256:f.caseSnapshot.observationSha256,
+  originPolicy:'informational_non_blocking',
+  notes:[noteRow],reviews:[reviewRow],registryWrites:0,publicExposure:false};
+ return {...f,creditKey:c.creditKey,reviewReceipt:receipt,privateReadback};
+}
+test('private SQL readback matches exactly one credit and its original Note IDs without claiming signed authority',()=>{
+ for(const which of [0,1]){
+  const f=signedSqlReadbackFixture(which);
+  const r=matchG3ArtistOriginPrivateSqlReadbackV1(f);
+  assert.equal(r.contract,'charts2.g3.artist_origin_private_sql_readback_match.v1');
+  assert.equal(r.caseId,f.caseSnapshot.caseId);
+  assert.equal(r.creditKey,f.creditKey);
+  assert.equal(r.reviewRevision,1);
+  assert.deepEqual(r.noteIds,[f.privateReadback.notes[0].noteId]);
+  assert.equal(r.providedSqlReadbackMatched,true);
+  assert.equal(r.stewardJwtAuthenticatedByThisFunction,false);
+  assert.equal(r.sourceRightsVerifiedByThisFunction,false);
+  assert.equal(r.sqlMutationPerformed,false);
+ }
+});
+test('private SQL readback denies tampered reviewer, source-note identity, digest, scope and review revision',()=>{
+ const mutations=[
+  x=>{x.reviewReceipt.reviewRevision=3;},
+  x=>{x.reviewReceipt.reviewerId=C;},
+  x=>{x.reviewReceipt.registryWrites=1;},
+  x=>{x.reviewReceipt.chartEligibilityChanged=true;},
+  x=>{x.privateReadback.membershipSha256=x.membershipSha256;},
+  x=>{x.privateReadback.expectedRevision=17;},
+  x=>{x.privateReadback.publicExposure=true;},
+  x=>{x.privateReadback.registryWrites=1;},
+  x=>{x.privateReadback.reviews[0].creditRole='featured';},
+  x=>{x.privateReadback.reviews[0].artistIdentitySha256='a'.repeat(64);},
+  x=>{x.privateReadback.reviews[0].reviewerId=C;},
+  x=>{x.privateReadback.reviews[0].reviewRevision=3;},
+  x=>{x.privateReadback.reviews[0].reviewRef='another-review-reference';},
+  x=>{x.privateReadback.reviews[0].noteIds=[D];},
+  x=>{x.privateReadback.reviews[0].noteIds=[x.privateReadback.notes[0].noteId,D];},
+  x=>{x.privateReadback.notes[0].creditKey='f'.repeat(64);},
+  x=>{x.privateReadback.notes[0].artistIdentitySha256='f'.repeat(64);},
+  x=>{x.privateReadback.notes[0].claimedOriginIso2='KE';},
+  x=>{x.privateReadback.notes[0].sourcePayloadSha256='a'.repeat(64);},
+  x=>{x.privateReadback.notes[0].noteSha256='f'.repeat(64);},
+  x=>{x.privateReadback.notes[0].originalNote+=' an unreviewed sentence';},
+  x=>{x.privateReadback.notes[0].authorId=D;},
+  x=>{x.privateReadback.notes[0].observedAt='2026-11-29T16:00:00+00:00';},
+  x=>{x.privateReadback.notes=[];},
+  x=>{x.privateReadback.reviews=[];},
+ ];
+ for(let i=0;i<mutations.length;i++){
+  const f=signedSqlReadbackFixture();
+  mutations[i](f);
+  assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
+   /CHARTS2_G3_ARTIST_ORIGIN_SQL_/,'readback mutation '+i);
+ }
+});
+test('unknown packet with no consulted original Note cannot falsely match SQL per-credit review',()=>{
+ const f=signedSqlReadbackFixture();
+ const p=structuredClone(f.packet);
+ p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];
+ f.packetText=JSON.stringify(p);f.packetSha256=sha(f.packetText);
+ f.reviewReceipt.disposition='unknown';f.reviewReceipt.originIso2=null;
+ f.privateReadback.reviews[0].disposition='unknown';
+ f.privateReadback.reviews[0].originIso2=null;
+ assert.equal(validateG3ArtistOriginPacketV1(f).credits[0].disposition,'unknown');
+ assert.throws(()=>matchG3ArtistOriginPrivateSqlReadbackV1(f),
+  /SQL_ORIGINAL_NOTE_SET_REQUIRED/);
 });
