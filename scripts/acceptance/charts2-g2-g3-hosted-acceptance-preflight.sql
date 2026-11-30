@@ -4,6 +4,7 @@
 -- This is a diagnosis, not approval to migrate, deploy, research, spend, or publish.
 -- Never call this proof of clean hosted migration replay or source permissions.
 -- The report exports no Note text, source contents, private URLs, or actor IDs.
+-- Exact pass references remain diagnostics, not source-use or human authority.
 
 with
 migration_history as (
@@ -78,6 +79,52 @@ latest_note_review as (
   from mizizi_private.desk_factual_note_reviews_v1
   order by note_id, revision desc
 ),
+-- A populated origin_pass_fingerprint and author_job_id are only
+-- structural claims. Exact pass custody requires a real immutable pass row
+-- in the SAME job, case and workspace, and current case/subject digests.
+-- A sourced pass further requires a nonempty journaled sourceReceipts array.
+-- Neither test independently proves legal source rights or signed authorship.
+note_pass_reference as (
+  select n.note_id,
+    exists(
+      select 1
+      from mizizi_private.research_passes p
+      join mizizi_private.cases c
+        on c.id=p.case_id and c.workspace_id=p.workspace_id
+      join mizizi_private.chart_candidate_subjects_v1 s
+        on s.case_id=p.case_id and s.workspace_id=p.workspace_id
+      where p.case_id=n.case_id and p.workspace_id=n.workspace_id
+        and p.job_id=n.author_job_id
+        and p.fingerprint=n.origin_pass_fingerprint
+        and p.recorded_at<=n.recorded_at
+        and n.expected_revision=c.revision
+        and n.membership_sha256=s.membership_sha256
+        and n.observation_sha256=s.observation_sha256
+        and p.body_text::jsonb->>'caseId'=n.case_id::text
+        and p.body_text::jsonb->>'workspaceId'=n.workspace_id::text
+    ) as exact_immutable_pass_reference,
+    exists(
+      select 1
+      from mizizi_private.research_passes p
+      join mizizi_private.cases c
+        on c.id=p.case_id and c.workspace_id=p.workspace_id
+      join mizizi_private.chart_candidate_subjects_v1 s
+        on s.case_id=p.case_id and s.workspace_id=p.workspace_id
+      where p.case_id=n.case_id and p.workspace_id=n.workspace_id
+        and p.job_id=n.author_job_id
+        and p.fingerprint=n.origin_pass_fingerprint
+        and p.recorded_at<=n.recorded_at
+        and n.expected_revision=c.revision
+        and n.membership_sha256=s.membership_sha256
+        and n.observation_sha256=s.observation_sha256
+        and p.body_text::jsonb->>'caseId'=n.case_id::text
+        and p.body_text::jsonb->>'workspaceId'=n.workspace_id::text
+        and case when jsonb_typeof(p.body_text::jsonb->'sourceReceipts')='array'
+          then jsonb_array_length(p.body_text::jsonb->'sourceReceipts')>0
+          else false end
+    ) as exact_sourced_pass_reference
+  from mizizi_private.desk_factual_notes_v1 n
+),
 note_review_summary as (
   select
     (select count(*)::integer from mizizi_private.desk_factual_notes_v1) as note_count,
@@ -91,9 +138,20 @@ note_review_summary as (
       and r.reviewer_id<>n.author_id
       and r.note_sha256=n.note_sha256
       and n.origin_pass_fingerprint is not null
-      and n.author_job_id is not null))::integer as independent_job_bound_admissions
+      and n.author_job_id is not null))::integer as independent_job_bound_admissions,
+    (count(*) filter (where r.decision='admitted'
+      and r.valid_until>clock_timestamp()
+      and r.reviewer_id<>n.author_id
+      and r.note_sha256=n.note_sha256
+      and b.exact_immutable_pass_reference))::integer as independent_exact_pass_reference_admissions,
+    (count(*) filter (where r.decision='admitted'
+      and r.valid_until>clock_timestamp()
+      and r.reviewer_id<>n.author_id
+      and r.note_sha256=n.note_sha256
+      and b.exact_sourced_pass_reference))::integer as independent_exact_sourced_pass_reference_admissions
   from mizizi_private.desk_factual_notes_v1 n
   left join latest_note_review r on r.note_id=n.note_id
+  left join note_pass_reference b on b.note_id=n.note_id
 ),
 shortlist as (
   select chart_program_id, primary_count, reserve_count,
@@ -105,7 +163,7 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v3',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v4',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
