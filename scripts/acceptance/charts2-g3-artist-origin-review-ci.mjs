@@ -286,7 +286,11 @@ test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple 
 });
 
 function signedSqlReadbackFixture(which=0){
- const f=fixture(),c=f.packet.credits[which];
+ const f=fixture();
+ // fixture() uses shared top-level synthetic Notes. Clone all evidence before
+ // any per-test alteration; cross-test mutation must never resemble source proof.
+ f.packet.credits=f.packet.credits.map(c=>({...c,evidence:c.evidence.map(e=>({...e}))}));
+ const c=f.packet.credits[which];
  const s=f.caseSnapshot.creditSubjects[which],e=c.evidence[0];
  const noteRow={noteId:e.evidenceId,caseId:f.caseSnapshot.caseId,creditKey:c.creditKey,
   creditRole:s.role,artistDisplay:s.artistDisplay,artistIdentitySha256:s.artistIdentitySha256,
