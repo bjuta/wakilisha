@@ -15,7 +15,10 @@ const credit=(creditKey,role,name,identity)=>({creditKey,role,artistDisplay:name
 const note=(id,code,locator,origin='artist_country_of_origin')=>{
  const originalFactualNote='A distinct, independently consulted Artist biography states the Artist country of origin is '+code+'; recording credits are separately identified.';
  return {evidenceId:id,sourceLocator:locator,sourcePayloadSha256:'e'.repeat(64),lineageKey:'independent-lineage-'+id,
-  originalFactualNote,noteSha256:sha(originalFactualNote),observedAt:'2026-11-30T16:00:00.000Z',
+  originalFactualNote,
+  // Synthetic *tuple* digest, deliberately not a text-only hash.
+  noteSha256:sha(JSON.stringify([id,code,locator,originalFactualNote])),
+  noteTextSha256:sha(originalFactualNote),observedAt:'2026-11-30T16:00:00.000Z',
   consultationMethod:'manual_public_consultation',claimKind:origin,claimedOriginIso2:code,
   artistIdentitySha256:id.startsWith('7')?'4'.repeat(64):'3'.repeat(64)};
 };
@@ -140,7 +143,8 @@ test('one append and exact independent readback, not a Registry write',async()=>
   appendImmutable:async c=>{calls.push('append');seen.push(c);return true;},
   readbackExact:async()=>{calls.push('readback');return {packetText:f.packetText,packetSha256:f.packetSha256};}});
  assert.deepEqual(calls,['reviewer','credit:'+'1'.repeat(64),'credit:'+'2'.repeat(64),'source:'+'1'.repeat(64),'source:'+'2'.repeat(64),'attempt:'+'1'.repeat(64),'attempt:'+'2'.repeat(64),'append','readback']);
- assert.equal(result.durableReadbackVerified,true);assert.equal(seen.length,1);
+ assert.equal(result.durableReadbackVerified,true);assert.equal(result.signedSqlReviewVerified,false);
+ assert.equal(seen.length,1);
  assert.equal(seen[0].membershipSha256,f.caseMembershipSha256);
  assert.notEqual(seen[0].membershipSha256,f.membershipSha256);
  assert.equal('registryArtistId' in result,false);
@@ -218,4 +222,51 @@ test('internally consistent forged Artist identity cannot bypass independent cre
   readbackExact:async()=>null}),/ARTIST_CREDIT_NOT_VERIFIED/);
  assert.equal(sourceCalls,0);
  assert.equal(appendCalls,0);
+});
+
+test('distinguishes original Note text SHA from signed G3 SQL stewardship tuple SHA',async()=>{
+ const f=fixture(),lead=f.packet.credits[0].evidence[0];
+ assert.equal(lead.noteTextSha256,sha(lead.originalFactualNote));
+ assert.notEqual(lead.noteSha256,lead.noteTextSha256);
+ assert.equal(validateG3ArtistOriginPacketV1(f).evidence.length,2);
+ const withSQLNoteDigest=mutate(p=>{
+  p.credits[0].evidence[0].noteSha256='a'.repeat(64);
+ });
+ // A well-shaped SQL tuple hash is NOT a proof of human source consultation.
+ assert.equal(validateG3ArtistOriginPacketV1(withSQLNoteDigest).evidence.length,2);
+ const wrongText=mutate(p=>{
+  p.credits[0].evidence[0].originalFactualNote+=' A forged assertion.';
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(wrongText),/SOURCE_PROVENANCE/);
+ const wrongTextDigest=mutate(p=>{
+  p.credits[0].evidence[0].noteTextSha256='0'.repeat(64);
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(wrongTextDigest),/SOURCE_PROVENANCE/);
+ const noSQLDigest=mutate(p=>{
+  delete p.credits[0].evidence[0].noteSha256;
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(noSQLDigest),/SOURCE_PROVENANCE/);
+ const noTextDigest=mutate(p=>{
+  delete p.credits[0].evidence[0].noteTextSha256;
+ });
+ assert.throws(()=>validateG3ArtistOriginPacketV1(noTextDigest),/SOURCE_PROVENANCE/);
+ let custodyCalls=0;
+ const result=await recordG3ArtistOriginReviewV1({...f,
+  verifyReviewerAuthority:async()=>true,
+  verifyArtistCredit:async()=>true,
+  verifySourceCustody:async binding=>{
+   custodyCalls++;
+   assert.equal(binding.expectedRevision,f.caseSnapshot.expectedRevision);
+   assert.equal(binding.membershipSha256,f.caseMembershipSha256);
+   assert.equal(binding.authorId,f.packet.authorId);
+   assert.equal(binding.reviewerId,f.packet.reviewerId);
+   assert.equal(binding.noteTextSha256,sha(binding.originalFactualNote));
+   assert.notEqual(binding.noteSha256,binding.noteTextSha256);
+   return true;
+  },
+  verifyResearchAttempt:async()=>true,appendImmutable:async()=>true,
+  readbackExact:async()=>({packetText:f.packetText,packetSha256:f.packetSha256})
+ });
+ assert.equal(custodyCalls,2);
+ assert.equal(result.signedSqlReviewVerified,false);
 });
