@@ -96,6 +96,12 @@ export type DeskAvailabilityFailureV1=`MIZIZI_DESK_NATIVE_SOURCE_UNAVAILABLE_HTT
 export function isDeskAvailabilityFailureV1(value:unknown):value is DeskAvailabilityFailureV1{
  return typeof value==="string"&&/^MIZIZI_DESK_NATIVE_SOURCE_UNAVAILABLE_HTTP_(404|408|410|429|500|502|503|504)$/.test(value);
 }
+export type OwnerAttestedZeroModelNoteV1=Readonly<{
+ noteId:string;noteSha256:string;reviewRevision:1;
+ authorId:string;reviewerId:string;
+ independent:false;verified:false;modelProcessingAllowed:false;canPublish:false;
+ admissionInputSha256:string;membershipSha256:string;observationSha256:string;
+}>;
 export type InvestigationPassV1=Readonly<{
  contract:typeof ADAPTIVE_INVESTIGATION_CONTRACT;
  caseId:string;workspaceId:string;ordinal:number;question:string;
@@ -111,6 +117,8 @@ export type InvestigationPassV1=Readonly<{
  }>[];
  deskToolReceipts?:readonly Readonly<{receiptId:string;callSha256:string;resultSha256:string}>[];
  deskConsultationReceipts?:readonly DeskConsultationRefV1[];
+ /** Non-model metadata only. Explicitly never a source or independent finding. */
+ ownerAttestedNote?:OwnerAttestedZeroModelNoteV1;
  /** Original human-note context, never a source excerpt or verified finding. */
  factualNoteReferences?:readonly DeskFactualNoteReferenceV1[];
  deskBatchReceipt?:DeskBatchReceiptV1;
@@ -183,6 +191,33 @@ export function verifyInvestigationHistoryV1(id:InvestigationIdentityV1,history:
      pass.predecessorFingerprint!==prior||!SHA.test(pass.fingerprint)||
      digest({...pass,fingerprint:undefined})!==pass.fingerprint)
    throw new Error("MIZIZI_RESEARCH_HISTORY_CORRUPT_OR_CONFLICTED");
+  // Exact G2-only zero-model custody pointer: reject forged verified/source or
+  // paid-model claims on persisted history, not just when a worker writes it.
+  const owner=pass.ownerAttestedNote;
+  if(owner!==undefined||pass.modelVersion==="mizizi.owner_attested_zero_model.v1"){
+   if(!owner||Object.keys(owner).sort().join(",")!==
+     "admissionInputSha256,authorId,canPublish,independent,membershipSha256,modelProcessingAllowed,noteId,noteSha256,observationSha256,reviewRevision,reviewerId,verified"||
+    pass.caseId!=="69e18345-e69b-43f8-a195-6121c013b1c4"||
+    pass.workspaceId!=="70555b3d-07b6-41a2-b1b9-7d88f9a5a3ea"||
+    owner.noteId!=="24185703-1edc-401a-b076-a109b0730bc5"||
+    owner.noteSha256!=="68ce75e8ff235e256063db9c6e220fa7004b9804d8d09e0065d2a02a65846710"||
+    owner.admissionInputSha256!=="176c64929132e6335890a3b3a1b839a00a952440693c73eadc80fd934976489d"||
+    owner.membershipSha256!=="b0bbe8e65f429a14457885c8b0c4fab66fefea0504037181c17759093b97e5a4"||
+    owner.observationSha256!=="96bdf6e4482c3fa0e4d14108a6c134837400c9edc6a69f6e4051612a9cc22d66"||
+    owner.authorId!=="4c7e2321-567b-4e0d-987c-38dd5917828f"||
+    owner.reviewerId!==owner.authorId||
+    owner.reviewRevision!==1||owner.independent!==false||owner.verified!==false||
+    owner.modelProcessingAllowed!==false||owner.canPublish!==false||
+    pass.modelVersion!=="mizizi.owner_attested_zero_model.v1"||
+    pass.promptFingerprint!==digest(["mizizi.owner_attested_zero_model.v1",pass.caseId,
+      owner.noteId,owner.noteSha256,owner.membershipSha256,owner.observationSha256])||
+    pass.costUnits!==0||pass.ordinal!==1||pass.predecessorFingerprint!==null||
+    pass.decision?.action!=="pause"||pass.decision.nextQuestion!==null||
+    pass.sourceReceipts.length!==0||pass.findings.length!==0||pass.proposedLeads.length!==0||
+    pass.factualNoteReferences!==undefined||pass.deskToolReceipts!==undefined||
+    pass.deskConsultationReceipts!==undefined||pass.deskBatchReceipt!==undefined)
+    throw Error("MIZIZI_RESEARCH_OWNER_ZERO_MODEL_HISTORY_INVALID");
+  }
   if(pass.factualNoteReferences!==undefined&&!validFactualNoteReferencesV1(pass.factualNoteReferences))
    throw Error("MIZIZI_RESEARCH_NOTE_HISTORY_INVALID");
   if(pass.deskConsultationReceipts!==undefined&&!consultationRefsCurrentV1(pass.deskConsultationReceipts,pass.deskToolReceipts))
