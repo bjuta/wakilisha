@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1}
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -26,7 +26,7 @@ const makeManifest=()=>({contract:'charts2-research-shortlist/v1',algorithm_vers
 function fixture(){
  const manifestJsonText=JSON.stringify(makeManifest()),membershipSha256=sha(manifestJsonText);
  const currentCase={caseId:cid,workspaceId:wid,expectedRevision:2,admissionInputSha256:'f'.repeat(64),
- membershipSha256,observationSha256:'a'.repeat(64),caseState:'in_progress',currentStage:'research',
+ membershipSha256:'c'.repeat(64),observationSha256:'a'.repeat(64),caseState:'in_progress',currentStage:'research',
  initialDisposition:'research',positions:[pos(0,2)],creditSubjects:[
  {creditKey:lead,role:'lead',artistDisplay:'Chart lead with documented international context',artistIdentitySha256:'3'.repeat(64),creditRevision:2},
  {creditKey:feature,role:'featured',artistDisplay:'Artist credited as Kenyan collaborator',artistIdentitySha256:'4'.repeat(64),creditRevision:2},
@@ -40,6 +40,7 @@ function fixture(){
  const originalNote='The admitted biographical record reports the individual lead Artist as having an origin in the United States; the artist credit and actual source need independent review.';
  const calls=[];
  const deps={readCurrentCase:async()=>{calls.push('case');return structuredClone(currentCase);},
+ verifyLeasedCaseContext:async()=>{calls.push('lease');return true;},
  verifyResearchJournal:async()=>{calls.push('journal');return true;},
  verifyArtistCredit:async()=>{calls.push('credit');return true;},
  verifySourceCustody:async()=>{calls.push('rights');return true;},
@@ -60,7 +61,7 @@ test('source-journal handoff requires independently confirmed case, pass, credit
  const f=fixture(),r=await go(f);
  assert.equal(r.proposedOriginIso2,'US');assert.equal(r.originStatus,'unverified_source_claim');
  assert.equal(r.sourcePayloadSha256,'e'.repeat(64));assert.equal(r.originalNoteSha256,sha(f.originalNote));
- assert.deepEqual(f.calls,['case','journal','credit','rights']);
+ assert.deepEqual(f.calls,['case','lease','journal','credit','rights']);
  assert.equal(r.humanOriginalConsultationRequired,true);
  assert.equal(r.independentReviewRequired,true);assert.equal(r.readyForAutomaticSubmission,false);
  assert.equal(r.registryWrites,0);assert.equal(r.chartEligibilityChanged,false);
@@ -107,7 +108,8 @@ test('rejects stale case, changed source position, mismatched input and withdraw
 });
 test('rejects stale G1 manifest digest and changed G1 source history',async()=>{
  const f=fixture();await assert.rejects(go({...f,membershipSha256:'0'.repeat(64)}),/MANIFEST_DIGEST_DENIED/);
- f.currentCase.membershipSha256='0'.repeat(64);
+ // A case-membership digest cannot be substituted with the G1 manifest digest.
+ f.currentCase.membershipSha256=f.membershipSha256;
  await assert.rejects(go(f),/SELECTED_CASE_NOT_CURRENT/);
 });
 test('rejects mismatched or unjournaled source, a lead-only result and unavailable original',async()=>{
@@ -145,7 +147,8 @@ test('rejects expired, revoked or unadmitted source evidence',async()=>{
  }
 });
 test('independent custody, live case, journal and exact credited person denials stop handoff',async()=>{
- const replacements=[['verifySourceCustody',async()=>false,'SOURCE_RIGHTS_UNCONFIRMED'],
+ const replacements=[['verifyLeasedCaseContext',async()=>false,'LEASED_CASE_UNCONFIRMED'],
+  ['verifySourceCustody',async()=>false,'SOURCE_RIGHTS_UNCONFIRMED'],
   ['verifyResearchJournal',async()=>false,'JOURNAL_UNCONFIRMED'],
   ['verifyArtistCredit',async()=>false,'ARTIST_IDENTITY_UNCONFIRMED'],
   ['readCurrentCase',async()=>({...fixture().currentCase,expectedRevision:3}),'CURRENT_CASE_CHANGED']];
@@ -155,7 +158,7 @@ test('independent custody, live case, journal and exact credited person denials 
 test('rejects verbatim source duplication and missing note/authority adapter',async()=>{
  const f=fixture();f.originalNote=f.researchPass.sourceReceipts[0].excerpt;
  await assert.rejects(go(f),/SOURCE_VERBATIM_NOT_ORIGINAL/);
- for(const k of ['readCurrentCase','verifyResearchJournal','verifyArtistCredit','verifySourceCustody']){
+ for(const k of ['readCurrentCase','verifyLeasedCaseContext','verifyResearchJournal','verifyArtistCredit','verifySourceCustody']){
   const f=fixture();delete f[k];await assert.rejects(go(f),/SOURCE_HANDOFF_SCOPE_DENIED/);
  }
 });
@@ -209,4 +212,56 @@ test('verifies the actual lease-scoped journal readback before returning an orig
   /SOURCE_RIGHTS_UNCONFIRMED/);
  assert.equal(await verifyG3ChartOriginLeasedJournalV1({serviceRpc,jobId,workerId:'bad worker',
   binding:{contract:'charts2.g3.artist_origin_source_handoff.v1'}}),false);
+});
+
+test('live case membership SHA is distinct from G1 manifest SHA, and checked again after readback',async()=>{
+ const f=fixture();
+ assert.notEqual(f.currentCase.membershipSha256,f.membershipSha256);
+ const handoff=await go(f);
+ assert.equal(handoff.caseMembershipSha256,f.currentCase.membershipSha256);
+ const g=fixture();
+ g.readCurrentCase=async()=>({...structuredClone(g.currentCase),membershipSha256:'1'.repeat(64)});
+ await assert.rejects(go(g),/CURRENT_CASE_CHANGED/);
+});
+test('requires current leased SQL v2 case membership, positions and policy before source handoff',async()=>{
+ const f=fixture();
+ const jobId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const workerId='mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+ const calls=[];
+ const rpc=async(fn,args)=>{
+  calls.push([fn,args]);
+  return {data:{contract:'mizizi.charts.research_context.v1',
+   jobId,caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+   expectedRevision:f.currentCase.expectedRevision,
+   membershipSha256:f.currentCase.membershipSha256,
+   observationSha256:f.currentCase.observationSha256,
+   positions:[...f.currentCase.positions].reverse(),
+   publicSourceSearchApproved:false,externalModelProcessingAllowed:false},error:null};
+ };
+ const verifier=b=>verifyG3ChartOriginLeasedCaseContextV1({serviceRpc:rpc,jobId,workerId,binding:b});
+ const result=await go({...f,verifyLeasedCaseContext:verifier});
+ assert.equal(result.caseMembershipSha256,'c'.repeat(64));
+ assert.deepEqual(calls,[[ 'mizizi_read_leased_chart_research_context_v2',{p_job_id:jobId,p_worker_id:workerId}]]);
+ assert.equal(result.readyForAutomaticSubmission,false);
+ const denied=[
+  {membershipSha256:'0'.repeat(64)},
+  {expectedRevision:9},
+  {caseId:'ffffffff-ffff-4fff-8fff-ffffffffffff'},
+  {positions:[{...f.currentCase.positions[0],rank:50}]},
+  {publicSourceSearchApproved:true},
+ ];
+ for(const change of denied){
+  const blocked=async()=>({data:{...(await rpc('test',{})).data,...change},error:null});
+  await assert.rejects(go({...f,verifyLeasedCaseContext:b=>
+   verifyG3ChartOriginLeasedCaseContextV1({serviceRpc:blocked,jobId,workerId,binding:b})}),
+   /LEASED_CASE_UNCONFIRMED/);
+ }
+ for(const response of [{data:null,error:null},{data:null,error:{message:'revoked'}}]){
+  await assert.rejects(go({...f,verifyLeasedCaseContext:b=>
+   verifyG3ChartOriginLeasedCaseContextV1({serviceRpc:async()=>response,jobId,workerId,binding:b})}),
+   /LEASED_CASE_UNCONFIRMED/);
+ }
+ await assert.rejects(go({...f,verifyLeasedCaseContext:b=>
+  verifyG3ChartOriginLeasedCaseContextV1({serviceRpc:rpc,jobId,workerId:'unscoped-worker',binding:b})}),
+  /LEASED_CASE_UNCONFIRMED/);
 });
