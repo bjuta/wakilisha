@@ -47,6 +47,7 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
   expect(panel).toContain('<FactualNoteInspector key={item.caseId} caseId={item.caseId}/>');
   expect(panel).toContain('Inspect Artist Origins');
   expect(panel).toContain('ChartArtistOriginInspector');
+  expect(panel).toContain('!reviewedNoteIds.has(note.noteId)');
  });
  it("reads actual DB02 cases rather than projecting Registry review counts as cases",async()=>{
   const rpc=rpcFixture([recorded]);
