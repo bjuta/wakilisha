@@ -2506,27 +2506,36 @@ end $g2_existing_policy$;
   completeName="mizizi_complete_case_research_job_v1";
  const result={contract:"mizizi.read_only_research_result.v1",caseId:pairedId,
   status:"insufficient_evidence",sourceReferences:[]};
+ console.log("WK_G2_RECOVERY_DIAG_A_BEFORE_COMPETING_APPEND");
  await deny(appendName,{...passArgs,p_worker_id:losingWorker},"55000");
+ console.log("WK_G2_RECOVERY_DIAG_B_COMPETING_APPEND_DENIED");
  const appended=await call(appendName,passArgs);
+ console.log("WK_G2_RECOVERY_DIAG_C_PASS_APPENDED");
  fail(appended.length===1&&appended[0].case_id===pairedId&&appended[0].fingerprint===fingerprint&&
   appended[0].outcome==="created","STOP_CHART_SCOPED_APPEND_RECEIPT");
  const stored=await call(readName,activeContext);
+ console.log("WK_G2_RECOVERY_DIAG_D_PASS_READ");
  fail(stored.length===1&&stored[0].body_text===passBody&&stored[0].fingerprint===fingerprint,"STOP_CHART_SCOPED_PASS_BYTES");
  // Expire only the disposable fixture. Legacy recovery must leave it alone.
  sql("update platform_private.jobs set locked_at=now()-interval '2 minutes',lease_expires_at=now()-interval '1 minute' where id='"+job.job_id+"';");
+ console.log("WK_G2_RECOVERY_DIAG_E_LEASE_EXPIRED");
  await deny(contextName,activeContext,"55000");
  await deny(completeName,{...activeContext,p_result:result},"55000");
+ console.log("WK_G2_RECOVERY_DIAG_F_PRE_LEGACY_DENY");
  await call("mizizi_recover_expired_case_research_jobs_v1",{p_limit:100,p_retry_delay_seconds:1});
+ console.log("WK_G2_RECOVERY_DIAG_G_LEGACY_DENIED");
  fail(sql("select status from platform_private.jobs where id='"+job.job_id+"';")==="running","STOP_CHART_SCOPED_LEGACY_RECOVERED");
  fail(await call(recoverName,{...scope,p_case_id:staleId,p_retry_delay_seconds:1})===0,"STOP_CHART_SCOPED_WRONG_RECOVER_MUTATION");
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===1,"STOP_CHART_SCOPED_RECOVERY_COUNT");
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===0,"STOP_CHART_SCOPED_DOUBLE_RECOVERY");
+ console.log("WK_G2_RECOVERY_DIAG_H_EXACT_RECOVERED");
  sql("update platform_private.jobs set available_at=now()-interval '1 second' where id='"+job.job_id+"';");
  // A recovered job requires a newly signed grant: no inherited worker authority.
  await accept(second.user,"admin_mizizi_revoke_chart_research_execution_v2",{
    p_grant_id:issuedGrant.grantId,
    p_reason:"Revoke original G2 worker authority before explicitly reviewed recovery"
  },"STOP_G2_SIGNED_RECOVERY_REVOKE");
+ console.log("WK_G2_RECOVERY_DIAG_I_ORIGINAL_GRANT_REVOKED");
  const recoveryGrant=await accept(second.user,"admin_mizizi_grant_chart_research_execution_v2",{
    p_job_id:job.job_id,p_case_id:pairedId,p_expected_revision:2,p_worker_id:losingWorker,
    p_valid_until:new Date(Date.now()+8*60*1000).toISOString(),
@@ -2534,10 +2543,12 @@ end $g2_existing_policy$;
  },"STOP_G2_SIGNED_RECOVERY_GRANT");
  fail(recoveryGrant.workerId===losingWorker&&recoveryGrant.grantId!==issuedGrant.grantId,
    "STOP_G2_RECOVERY_GRANT_REISSUE");
+ console.log("WK_G2_RECOVERY_DIAG_J_NEW_GRANT_ISSUED");
  const resumed=await call(claimName,{...claimArgs,p_worker_id:losingWorker});
  fail(resumed.length===1&&resumed[0].attempt_count===2,"STOP_CHART_SCOPED_RESUME_RECEIPT");
  const resumedContext={p_job_id:job.job_id,p_worker_id:losingWorker};
  await deny(contextName,activeContext,"55000");
+ console.log("WK_G2_RECOVERY_DIAG_K_NEW_LEASE_CLAIMED");
  const history=await call(readName,resumedContext);
  fail(history.length===1&&history[0].fingerprint===fingerprint,"STOP_CHART_SCOPED_HISTORY_LOST");
  sql("update public.user_role_assignments set expires_at=now()-interval '1 second' where user_id='"+winner.id+"' and role_key='administrator';");
@@ -2551,6 +2562,7 @@ end $g2_existing_policy$;
  await deny(contextName,{...resumedContext,p_worker_id:activeWorker},"55000");
  console.log("WK_AUTH_G2_STEWARD_SIGNOUT_LIVE_WORKER_GRANTED=PASS");
  sql("update public.user_role_assignments set expires_at=now()+interval '10 minutes' where user_id='"+winner.id+"' and role_key='administrator';");
+ console.log("WK_G2_RECOVERY_DIAG_L_PRE_COMPLETE");
  const completed=await call(completeName,{...resumedContext,p_result:result});
  fail(completed.job_id===job.job_id&&completed.case_id===pairedId&&
   completed.command_receipt_id===job.command_receipt_id&&completed.job_status==="succeeded",
