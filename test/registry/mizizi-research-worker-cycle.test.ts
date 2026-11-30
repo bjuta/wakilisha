@@ -2,6 +2,7 @@ import {discoverMusicBrainzCoreCohortV1,discoverQualifiedMusicBrainzCoreCohortV1
 import {runDeskDiscoveryOnlyPassV1} from "../../scripts/registry/agents/mizizi/runtime/desk-discovery-only-pass-v1";
 import {readDeskOwnerAttestationV1} from "../../scripts/registry/agents/mizizi/runtime/desk-owner-attestation-readback-v1";
 import {runG2OwnerAttestedZeroModelWorkerV1} from "../../scripts/registry/agents/mizizi/runtime/chart-owner-zero-model-worker-v1";
+import {validateG2ZeroModelJitUrlV1} from "../../scripts/registry/agents/mizizi/runtime/run-preview-g2-zero-model-v1";
 import {guardDeskResearchPassStoreV1} from "../../scripts/registry/agents/mizizi/runtime/leased-research-pass-store-v1";
 import {createDeskResearchDispatcherV1,readDeskFactualNotesV1} from "../../scripts/registry/agents/mizizi/runtime/desk-research-dispatcher-v1";
 import {deskReviewDigestV1,qualifyDeskOperationSourceReviewV1,type DeskOperationReviewsV1} from "../../scripts/registry/agents/mizizi/runtime/desk-operation-source-review-v1";
@@ -3720,6 +3721,24 @@ describe("MIZIZI frozen representative cohort accounting",()=>{
  });
 });
 
+
+describe("G2 zero-model Preview executable JIT transport boundary",()=>{
+ it("accepts only the exact previously linked Preview hostname and narrow executor login",()=>{
+  const host="test-1.pooler.supabase.com";
+  const valid="postgresql://mizizi_executor.ehkmjrjjhzyjkxdfsqdc:fixture@"+host+":5432/postgres";
+  expect(()=>validateG2ZeroModelJitUrlV1(valid,host)).not.toThrow();
+  for(const [url,expected] of [
+   [valid,"other.pooler.supabase.com"],
+   [valid+"?options=-c%20jit%3Dtrue",host],
+   [valid.replace("mizizi_executor.ehkmjrjjhzyjkxdfsqdc","postgres.ehkmjrjjhzyjkxdfsqdc"),host],
+   [valid.replace(":5432/postgres",":6543/postgres"),host],
+   [valid.replace("fixture@","@"),host],
+   ["postgresql://mizizi_executor.ehkmjrjjhzyjkxdfsqdc:fixture@wrong.supabase.co:5432/postgres","wrong.supabase.co"],
+  ] as const){
+   expect(()=>validateG2ZeroModelJitUrlV1(url,expected)).toThrow("JIT_ENDPOINT_SCOPE");
+  }
+ });
+});
 
 describe("G2 product zero-model journal through the real chart worker",()=>{
  const g2Case="69e18345-e69b-43f8-a195-6121c013b1c4";
