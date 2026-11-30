@@ -1,5 +1,11 @@
 # Charts 2.0 G2 — solo-owner factual Note integration (candidate)
 
+> **CURRENT ACCEPTANCE — 30 NOVEMBER 2026 (supersedes the pre-execution checkpoints below):**
+> The actual Preview G2 job `4f7294a2-e2ef-499a-b435-2ceeb4d235bd` and immutable research pass `3` **succeeded**, zero model cost, zero verified source findings, `paused/insufficient_evidence`. Its exact pass SHA-256 agrees with both stored bytes and job result. The steward-signed grant expired and the temporary JIT password was cleared. See [G2 real Preview acceptance](charts2-g2-live-zero-model-acceptance-20261130.md) and its executed read-only verifier. **Do not rerun either script.**
+>
+> A second forward migration, `20261130155124_charts2_g2_zero_model_execution.sql`, has been minted using the pinned CLI for the live Preview-only grant/journal hot repair. The old 314-migration Preview is **not** a clean migration-chain acceptance target. PR #1449 remains **unmerged / RELEASE HOLD**, and Production/publication remain unchanged. No unverified provider recording identity has been promoted.
+
+
 **Date:** 2026-11-30. **Status:** isolated branch candidate, **RELEASE HOLD**. Not merged, not deployed to hosted Preview/Production, not a completed research job. The CLI-minted migration now has successful **disposable** replay proof, but no live deployment authority. The existing G2 Preview hot repair predates this branch.
 
 ## Exact scope and preserved authority
