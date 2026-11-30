@@ -121,9 +121,11 @@ test('rejects credentials/query/fragment in evidence locator and retyped evidenc
  assert.throws(()=>validateG3ArtistOriginPacketV1(x),/SOURCE_PROVENANCE/);
 });
 test('review cannot persist without independent custody and real reviewer authorization',async()=>{
- let writes=0; const f=fixture();const baseline={...f,verifyReviewerAuthority:async()=>true,
+ let writes=0; const f=fixture();const baseline={...f,verifyReviewerAuthority:async()=>true,verifyArtistCredit:async()=>true,
   verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>true,appendImmutable:async()=>{writes++;return true;},readbackExact:async()=>({packetText:f.packetText,packetSha256:f.packetSha256})};
  await assert.rejects(recordG3ArtistOriginReviewV1({...baseline,verifyReviewerAuthority:async()=>false}),/REVIEWER_NOT_AUTHORIZED/);
+ assert.equal(writes,0);
+ await assert.rejects(recordG3ArtistOriginReviewV1({...baseline,verifyArtistCredit:async()=>false}),/ARTIST_CREDIT_NOT_VERIFIED/);
  assert.equal(writes,0);
  await assert.rejects(recordG3ArtistOriginReviewV1({...baseline,verifySourceCustody:async()=>false}),/SOURCE_NOT_VERIFIED/);
  assert.equal(writes,0);
@@ -132,11 +134,12 @@ test('review cannot persist without independent custody and real reviewer author
 test('one append and exact independent readback, not a Registry write',async()=>{
  const f=fixture(),calls=[],seen=[]; const result=await recordG3ArtistOriginReviewV1({...f,
   verifyReviewerAuthority:async()=>{calls.push('reviewer');return true;},
+  verifyArtistCredit:async e=>{calls.push('credit:'+e.creditKey);return true;},
   verifySourceCustody:async e=>{calls.push('source:'+e.creditKey);return true;},
   verifyResearchAttempt:async e=>{calls.push('attempt:'+e.creditKey);return true;},
   appendImmutable:async c=>{calls.push('append');seen.push(c);return true;},
   readbackExact:async()=>{calls.push('readback');return {packetText:f.packetText,packetSha256:f.packetSha256};}});
- assert.deepEqual(calls,['reviewer','source:'+'1'.repeat(64),'source:'+'2'.repeat(64),'attempt:'+'1'.repeat(64),'attempt:'+'2'.repeat(64),'append','readback']);
+ assert.deepEqual(calls,['reviewer','credit:'+'1'.repeat(64),'credit:'+'2'.repeat(64),'source:'+'1'.repeat(64),'source:'+'2'.repeat(64),'attempt:'+'1'.repeat(64),'attempt:'+'2'.repeat(64),'append','readback']);
  assert.equal(result.durableReadbackVerified,true);assert.equal(seen.length,1);
  assert.equal(seen[0].membershipSha256,f.caseMembershipSha256);
  assert.notEqual(seen[0].membershipSha256,f.membershipSha256);
@@ -144,7 +147,7 @@ test('one append and exact independent readback, not a Registry write',async()=>
 });
 test('acknowledged append without exact readback fails, never retries',async()=>{
  const f=fixture();let appendCount=0;
- await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyReviewerAuthority:async()=>true,
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyArtistCredit:async()=>true,verifyReviewerAuthority:async()=>true,
   verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>true,appendImmutable:async()=>{appendCount++;return true;},
   readbackExact:async()=>({packetText:'different',packetSha256:f.packetSha256})}),/READBACK_NOT_CONFIRMED/);
  assert.equal(appendCount,1);
@@ -156,7 +159,7 @@ test('verified contributor binding rejects an Artist-origin note reused for a di
 test('an unknown outcome without a verified research attempt cannot be recorded',async()=>{
  const f=mutate(p=>{p.credits[0].disposition='unknown';p.credits[0].originIso2=null;p.credits[0].evidence=[];});
  let writes=0;
- await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyReviewerAuthority:async()=>true,
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f,verifyArtistCredit:async()=>true,verifyReviewerAuthority:async()=>true,
   verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>false,
   appendImmutable:async()=>{writes++;return true;},readbackExact:async()=>null}),/ATTEMPT_NOT_VERIFIED/);
  assert.equal(writes,0);
@@ -174,4 +177,45 @@ test('review packet is case-membership-bound, not G1 manifest-bound, even when b
  assert.throws(()=>validateG3ArtistOriginPacketV1(malformed),/CASE_BOUNDARY/);
  const wrongOther=mutate(p=>{p.membershipSha256='d'.repeat(64);});
  assert.throws(()=>validateG3ArtistOriginPacketV1(wrongOther),/REVIEW_AUTHORITY_BINDING/);
+});
+
+test('current Artist-credit verification is mandatory for every credit before append',async()=>{
+ const f=fixture(),seen=[],writes=[];
+ const base={...f,verifyReviewerAuthority:async()=>true,
+  verifyArtistCredit:async binding=>{seen.push(binding);return true;},
+  verifySourceCustody:async()=>true,verifyResearchAttempt:async()=>true,
+  appendImmutable:async command=>{writes.push(command);return true;},
+  readbackExact:async()=>({packetText:f.packetText,packetSha256:f.packetSha256})};
+ await recordG3ArtistOriginReviewV1(base);
+ assert.equal(seen.length,2);
+ assert.equal(writes.length,1);
+ assert.equal(writes[0].membershipSha256,f.caseMembershipSha256);
+ assert.deepEqual(seen.map(c=>c.role),['lead','featured']);
+ assert.deepEqual(seen.map(c=>c.artistIdentitySha256),['3'.repeat(64),'4'.repeat(64)]);
+ assert.ok(seen.every(c=>c.membershipSha256===f.caseMembershipSha256));
+ assert.ok(seen.every(c=>c.observationSha256===f.caseSnapshot.observationSha256));
+ assert.ok(seen.every(c=>c.expectedRevision===f.caseSnapshot.expectedRevision));
+ let blockedWrites=0;
+ await assert.rejects(recordG3ArtistOriginReviewV1({...base,
+  verifyArtistCredit:async b=>b.role!=='featured',
+  appendImmutable:async()=>{blockedWrites++;return true;}}),/ARTIST_CREDIT_NOT_VERIFIED/);
+ assert.equal(blockedWrites,0);
+ await assert.rejects(recordG3ArtistOriginReviewV1({...base,verifyArtistCredit:undefined}),
+  /TRUSTED_ADAPTER_MISSING/);
+});
+test('internally consistent forged Artist identity cannot bypass independent credit custody',async()=>{
+ const f=mutate(p=>{p.credits[0].evidence[0].artistIdentitySha256='9'.repeat(64);});
+ f.caseSnapshot.creditSubjects[0].artistIdentitySha256='9'.repeat(64);
+ // The case and packet agree, but no independent credit authority accepts it.
+ assert.equal(validateG3ArtistOriginPacketV1(f).credits.length,2);
+ let sourceCalls=0,appendCalls=0;
+ await assert.rejects(recordG3ArtistOriginReviewV1({...f,
+  verifyReviewerAuthority:async()=>true,
+  verifyArtistCredit:async b=>b.role!=='lead'||b.artistIdentitySha256==='3'.repeat(64),
+  verifySourceCustody:async()=>{sourceCalls++;return true;},
+  verifyResearchAttempt:async()=>true,
+  appendImmutable:async()=>{appendCalls++;return true;},
+  readbackExact:async()=>null}),/ARTIST_CREDIT_NOT_VERIFIED/);
+ assert.equal(sourceCalls,0);
+ assert.equal(appendCalls,0);
 });
