@@ -27,7 +27,7 @@ The current hosted Preview still contains 314 recorded migrations, head `2026112
 
 The repository owns two ordered forward migrations on **unmerged** G2 PR #1449:
 - `20261130130341_mizizi_g2_owner_attested_review.sql`: genuine typed owner-attestation readback, model-processing disabled; prior clean 315-chain replay proof exists.
-- `20261130155124_charts2_g2_zero_model_execution.sql`: CLI 2.107.0 minted, corresponding to the already-exercised Preview zero-model grant and immutable journal guard. Any clean 316 replay proof and protected CI seal must be recorded **separately** before release.
+- `20261130155124_charts2_g2_zero_model_execution.sql`: CLI 2.107.0 minted, corresponding to the already-exercised Preview zero-model grant and immutable journal guard. The clean 316-chain replay and genuine operator/JWT acceptance are now **PASS** in established CI run [46455867434](https://github.com/bjuta/wakilisha/actions/runs/46455867434), with [sealed migration proof](replay-proofs/20261130155124_charts2_g2_zero_model_execution.sql.json) and 316-migration schema baseline. This is valid *unlinked disposable replay* and does not stamp or repair the hosted 314-migration Preview. Final protected branch-head CI and release review remain distinct gates.
 
 **Engineering completion is not Production promotion.** Parent PR #1442 and implementation PR #1449 remain on merge/deployment HOLD pending normal clean-replay, review, release, and Production acceptance authority. The existing G2 calibration case may remain `in_progress/research` while its one job is terminally `succeeded` with a paused evidence disposition; those are distinct state machines.
 
