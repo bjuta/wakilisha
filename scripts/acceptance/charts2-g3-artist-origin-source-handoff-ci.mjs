@@ -75,6 +75,14 @@ test('foreign Artist and Kenyan featured collaborator remain independent, with n
  assert.notEqual(a.artistIdentitySha256,b.artistIdentitySha256);
  assert.equal(a.registryWrites+b.registryWrites,0);
 });
+test('an examined source may leave Artist origin unknown without inventing ISO2',async()=>{
+ const f=fixture();const draft=await go({...f,proposedOriginIso2:null,
+  originalNote:'This original biographical source does not substantiate the country of origin for the separately identified artist; further independent consultation is required.'});
+ assert.equal(draft.originStatus,'source_consulted_unknown');
+ assert.equal(draft.proposedOriginIso2,null);
+ assert.equal(draft.readyForAutomaticSubmission,false);
+ assert.equal(draft.chartEligibilityChanged,false);
+});
 test('never investigates a reserve or auto-resolves an unidentified artist',async()=>{
  const f=fixture();assert.throws(()=>planG3ChartArtistOriginResearchV1({...f,slot:101}),/SELECTED_CASE_NOT_CURRENT/);
  await assert.rejects(go({...f,creditKey:unknown}),/SOURCE_HANDOFF_SCOPE_DENIED/);

@@ -96,7 +96,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  const {credits}=qualifyPrimary(manifestJsonText,membershipSha256,slot,currentCase);
  const credit=credits.find(c=>c.creditKey===creditKey);
  if(!credit||credit.role==='unresolved'||!credit.artistIdentitySha256||
-  !UUID.test(sourceId)||!validG3ArtistOriginIso2V1(proposedOriginIso2)||
+  !UUID.test(sourceId)||(proposedOriginIso2!==null&&!validG3ArtistOriginIso2V1(proposedOriginIso2))||
   !text(originalNote,24,1200)||typeof now!=='function'||
   !['readCurrentCase','verifyResearchJournal','verifySourceCustody','verifyArtistCredit'].every(k=>
     typeof ({readCurrentCase,verifyResearchJournal,verifySourceCustody,verifyArtistCredit})[k]==='function'))
@@ -170,7 +170,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   creditRevision:binding.creditRevision,role:credit.role,
   artistDisplay:credit.artistDisplay,
   artistIdentitySha256:credit.artistIdentitySha256,
-  proposedOriginIso2,originStatus:'unverified_source_claim',
+  proposedOriginIso2,originStatus:proposedOriginIso2===null?'source_consulted_unknown':'unverified_source_claim',
   originalNote,originalNoteSha256:sha(originalNote),
   sourceLocator:s.citation,sourcePayloadSha256:s.payloadFingerprint,
   journalPassFingerprint:researchPass.fingerprint,sourceId,
