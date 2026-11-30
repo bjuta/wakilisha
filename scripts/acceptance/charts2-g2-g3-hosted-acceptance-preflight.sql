@@ -1,5 +1,5 @@
 -- WAKILISHA G2 / G3 live acceptance preflight, revised 30 November 2026.
--- READ ONLY. One SELECT statement, with all five gates in one result.
+-- READ ONLY. One SELECT statement, with custody and active-lease inventory.
 -- Intended ONLY for the authorized Supabase hosted Preview.
 -- This is a diagnosis, not approval to migrate, deploy, research, spend, or publish.
 -- Never call this proof of clean hosted migration replay or source permissions.
@@ -16,7 +16,45 @@ g3_schema as (
     (to_regclass('mizizi_private.chart_artist_origin_notes_v1') is not null) as notes_present,
     (to_regclass('mizizi_private.chart_artist_origin_reviews_v1') is not null) as reviews_present,
     (to_regprocedure('public.admin_mizizi_submit_chart_artist_origin_note_v1(uuid,uuid,integer,text,text,text,text,text,text,text,text,text,timestamptz,text)') is not null) as steward_note_writer_present,
-    (to_regprocedure('public.admin_mizizi_review_chart_artist_origin_v1(uuid,integer,text,integer,uuid[],text,text,text,text,text)') is not null) as independent_review_rpc_present
+    (to_regprocedure('public.admin_mizizi_review_chart_artist_origin_v1(uuid,integer,text,integer,uuid[],text,text,text,text,text)') is not null) as independent_review_rpc_present,
+    (to_regprocedure('public.admin_mizizi_read_chart_artist_origin_v1(uuid,integer)') is not null) as steward_private_readback_present
+),
+-- Effective Desk custody is the LATEST revision PER workspace/host, not
+-- any historically enabled version. The canonical live predicate also
+-- requires metadata retention and external model processing permission.
+-- These counts NEVER prove authorization for a particular case or Artist.
+latest_desk_source_policies as (
+  select distinct on (workspace_id,host) p.*
+  from mizizi_private.desk_custody_policy_versions_v1 p
+  order by workspace_id,host,revision desc
+),
+desk_source_custody_summary as (
+  select
+    (select count(*)::integer from mizizi_private.desk_custody_policy_versions_v1) as historical_policy_versions,
+    count(*)::integer as latest_host_policies,
+    (count(*) filter(where p.valid_until<=clock_timestamp()))::integer as expired_latest_host_policies,
+    (count(*) filter(where mizizi_private.desk_custody_policy_live_v1(p)))::integer as effective_live_desk_host_policies,
+    (select count(*)::integer from mizizi_private.desk_tool_receipts_v1) as desk_source_receipt_count
+  from latest_desk_source_policies p
+),
+chart_worker_summary as (
+  select count(*)::integer as chart_research_jobs,
+         (count(*) filter(where j.status='running'
+           and j.locked_by like 'mizizi-chart:%'
+           and j.lease_expires_at>clock_timestamp()))::integer as active_chart_worker_leases
+  from platform_private.jobs j
+  join mizizi_private.cases c on c.id=j.resource_id
+  where j.command_type='mizizi.case_research_v1'
+    and c.claim_family_key='charts2_recording_investigation_v1'
+),
+chart_credit_inventory as (
+  select
+    (select count(*)::integer from mizizi_private.chart_candidate_subjects_v1) as candidate_case_count,
+    (select count(*)::integer
+     from mizizi_private.case_observations o
+     join mizizi_private.cases c on c.id=o.case_id and c.workspace_id=o.workspace_id
+     where c.claim_family_key='charts2_recording_investigation_v1') as case_observation_count,
+    false as independent_artist_credit_attestation_proven
 ),
 research_pass_summary as (
   select count(*)::integer as chart_research_passes,
@@ -67,7 +105,7 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v2',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v3',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
@@ -75,10 +113,16 @@ select jsonb_build_object(
    'clean_migration_replay_proven', false
  ),
  'g3_custody',to_jsonb(g),
+ 'desk_source_custody',to_jsonb(source_rights),
+ 'chart_worker_leases',to_jsonb(workers),
+ 'artist_credit_inventory',to_jsonb(credits),
  'g2_journal',to_jsonb(p),
  'g2_review',to_jsonb(n),
  'g1_authority', (select to_jsonb(s) from shortlist s),
  'hosted_g3_live_acceptance_proven',false
 ) as acceptance_preflight
 from migration_history m cross join g3_schema g
+cross join desk_source_custody_summary source_rights
+cross join chart_worker_summary workers
+cross join chart_credit_inventory credits
 cross join research_pass_summary p cross join note_review_summary n;
