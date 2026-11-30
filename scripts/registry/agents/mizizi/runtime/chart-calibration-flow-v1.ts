@@ -167,7 +167,10 @@ export async function runChartCalibrationJobV1(input:Readonly<{
   rpc:input.serviceRpc,workerId:input.workerId,
   chartScope:{jobId:r.jobId,caseId:r.caseId,workspaceId:r.workspaceId,expectedRevision:r.caseRevision,
    preflight:()=>input.preflight(r),readOriginal:createChartOriginalStorageReaderV1(input.storage),
-   registryClient:input.registryClient},
+   registryClient:input.registryClient,
+   // Explicitly scoped to the existing owner-attested G2 Preview case.
+   // This pointer is NOT a model, Registry or publication authorization.
+   ownerAttestationReadback:r.caseId==="69e18345-e69b-43f8-a195-6121c013b1c4"},
   credentials:runtime.credentials,readModelInventory:runtime.readModelInventory,
   assessRequirement:runtime.assessRequirement,localBrowser:runtime.localBrowser,
   interpretationReviews:runtime.interpretationReviews,
