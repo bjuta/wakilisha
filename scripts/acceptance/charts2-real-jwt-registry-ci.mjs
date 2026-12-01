@@ -627,6 +627,153 @@ export async function verifyCharts2RealJwtRegistryV1({
   fail(sql("select (select count(*) from mizizi_private.desk_factual_notes_v1 where note_id='"+noteId+"')::text||'|'||(select count(*) from mizizi_private.desk_factual_note_reviews_v1 where note_id='"+noteId+"')::text;")==="1|2","STOP_NOTE_IMMUTABLE_COUNTS");
   console.log("WK_AUTH_MIZIZI_ORIGINAL_FACTUAL_NOTE_INDEPENDENT_REVIEW_REVOCATION=PASS");
  }
+
+ // G3: real GoTrue JWT and actual PostgREST author/reviewer/readback over the
+ // 317-migration chart-only Artist-origin custody. All source pages and credits
+ // below are synthetic disposable fixtures: these assertions prove security,
+ // not genuine country of origin or a completed Preview research investigation.
+ {
+  const submit="admin_mizizi_submit_chart_artist_origin_note_v1",
+   review="admin_mizizi_review_chart_artist_origin_v1",
+   read="admin_mizizi_read_chart_artist_origin_v1";
+  // MIZIZI machine evidence writer is NEVER callable by a signed human
+  // founder or subscriber. It is service-role-only and independently rechecks
+  // the exact lease, immutable pass and live Desk source custody.
+  const workerWrite="mizizi_persist_chart_artist_origin_worker_note_v1";
+  const workerWriteArgs={p_job_id:randomUUID(),p_worker_id:"mizizi-chart:"+randomUUID(),
+   p_case_id:pairedId,p_pass_fingerprint:"a".repeat(64),p_source_id:randomUUID(),
+   p_credit_key:"1".repeat(64),p_credit_role:"lead",
+   p_artist_display:"Synthetic chart credited Artist",
+   p_artist_identity_sha256:"b".repeat(64),p_claimed_origin_iso2:"US",
+   p_note_text:"Synthetic original MIZIZI worker research finding; not personally authored by the founder."};
+  denied(await subscriber.rpc(workerWrite,workerWriteArgs),"42501",
+   "STOP_G3_WORKER_NOTE_SUBSCRIBER_DENIED");
+  denied(await first.user.rpc(workerWrite,workerWriteArgs),"42501",
+   "STOP_G3_WORKER_NOTE_FOUNDER_CANNOT_IMPERSONATE_WORKER");
+  const noteAck="I personally consulted a permitted source and wrote this original Artist-origin note; source metadata alone does not establish the Artist country of origin.";
+  const reviewAck="I independently checked this Artist credit, origin evidence, source permissions and exact notes; I did not author these notes and I authorize no Registry changes.";
+  const beforeOrigin=proof();
+  const sha=x=>createHash("sha256").update(x).digest("hex");
+  const creditA=sha("CI isolated lead Artist in selected G1 case"),
+   creditB=sha("CI isolated featured Artist in selected G1 case");
+  const artistA=sha("CI independent lead Artist identity"),
+   artistB=sha("CI independent featured Artist identity");
+  const noteA=randomUUID(),noteB=randomUUID();
+  const observedAt=new Date(Date.now()-90000).toISOString();
+  const makeNote=(noteId,creditKey,role,artistName,identity,country,locator,payload)=>({
+   p_note_id:noteId,p_case_id:pairedId,p_expected_revision:2,
+   p_credit_key:creditKey,p_credit_role:role,p_artist_display:artistName,
+   p_artist_identity_sha256:identity,p_claimed_origin_iso2:country,
+   p_consultation_method:"manual_public_consultation",p_source_locator:locator,
+   p_source_payload_sha256:sha(payload),
+   p_note_text:"Synthetic disposable source fixture for a separately identified chart Artist. Country "+country+" is a test claim, not researched WAKILISHA knowledge.",
+   p_observed_at:observedAt,p_acknowledgement:noteAck,
+  });
+  const lead=makeNote(noteA,creditA,"lead","CI Chart Lead Artist",artistA,"US",
+   "https://example.org/fixture/g3-lead-origin","synthetic-origin-lead");
+  const feature=makeNote(noteB,creditB,"featured","CI Chart Featured Artist",artistB,"KE",
+   "https://example.org/fixture/g3-feature-origin","synthetic-origin-feature");
+  denied(await subscriber.rpc(read,{p_case_id:pairedId,p_expected_revision:2}),
+   "42501","STOP_G3_ORIGIN_SUBSCRIBER_READ");
+  denied(await reviewer.rpc(read,{p_case_id:pairedId,p_expected_revision:2}),
+   "42501","STOP_G3_ORIGIN_READONLY_REVIEWER_NOT_STEWARD");
+  denied(await subscriber.rpc(submit,lead),"42501","STOP_G3_ORIGIN_SUBSCRIBER_SUBMIT");
+  denied(await first.user.rpc(submit,{...lead,p_expected_revision:1}),
+   "42501","STOP_G3_ORIGIN_STALE_CASE_WRITE");
+  denied(await first.user.rpc(submit,{...lead,p_claimed_origin_iso2:"ZZ"}),
+   "22023","STOP_G3_ORIGIN_INVALID_COUNTRY");
+  denied(await first.user.rpc(submit,{...lead,p_source_locator:"https://example.org/fixture/g3-lead-origin?token=secret"}),
+   "22023","STOP_G3_ORIGIN_SOURCE_SECRET_URL");
+  denied(await first.user.rpc(submit,{...lead,p_acknowledgement:"yes"}),
+   "22023","STOP_G3_ORIGIN_MISSING_AUTHOR_ATTESTATION");
+  const createdA=await accept(first.user,submit,lead,"STOP_G3_ORIGIN_GENUINE_JWT_LEAD_NOTE");
+  const createdB=await accept(second.user,submit,feature,"STOP_G3_ORIGIN_GENUINE_JWT_FEATURE_NOTE");
+  fail(createdA.contract==="charts2.g3.artist_origin_original_note.v1" &&
+   createdA.noteId===noteA&&createdA.caseId===pairedId&&createdA.creditKey===creditA&&
+   /^[a-f0-9]{64}$/.test(createdA.noteSha256)&&createdA.verified===false&&
+   createdA.registryWrites===0&&createdB.noteId===noteB&&createdB.creditKey===creditB&&
+   createdB.registryWrites===0,"STOP_G3_ORIGIN_AUTHORED_NOTE_RECEIPTS");
+  const unreviewed=await accept(second.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_UNREVIEWED_READ");
+  fail(unreviewed.contract==="charts2.g3.artist_origin_private_readback.v1"&&
+   unreviewed.originPolicy==="informational_non_blocking"&&
+   unreviewed.notes?.length===2&&unreviewed.reviews?.length===0&&
+   unreviewed.registryWrites===0&&unreviewed.publicExposure===false,
+   "STOP_G3_ORIGIN_UNREVIEWED_READBACK_SCOPE");
+  const makeReview=(creditKey,noteId,disposition,origin,why)=>({
+   p_case_id:pairedId,p_expected_revision:2,p_credit_key:creditKey,
+   p_expected_review_revision:0,p_note_ids:[noteId],
+   p_disposition:disposition,p_origin_iso2:origin,
+   p_review_ref:"ci:g3:independent-review-"+creditKey.slice(0,12),
+   p_review_note:why,p_acknowledgement:reviewAck,
+  });
+  const leadReview=makeReview(creditA,noteA,"supported","US",
+   "A different signed-in steward independently examines the disposable lead-origin note, identity and test country.");
+  const featureReview=makeReview(creditB,noteB,"supported","KE",
+   "A different signed-in steward independently examines the disposable featured-origin note, identity and test country.");
+  denied(await first.user.rpc(review,leadReview),"42501","STOP_G3_ORIGIN_SELF_REVIEW_LEAD");
+  denied(await second.user.rpc(review,featureReview),"42501","STOP_G3_ORIGIN_SELF_REVIEW_FEATURE");
+  denied(await subscriber.rpc(review,leadReview),"42501","STOP_G3_ORIGIN_SUBSCRIBER_REVIEW");
+  denied(await second.user.rpc(review,{...leadReview,p_origin_iso2:"ZZ"}),
+   "22023","STOP_G3_ORIGIN_REVIEW_INVALID_ISO2");
+  denied(await second.user.rpc(review,{...leadReview,p_note_ids:[noteB]}),
+   "42501","STOP_G3_ORIGIN_CROSS_ARTIST_NOTE");
+  const reviewedA=await accept(second.user,review,leadReview,
+   "STOP_G3_ORIGIN_INDEPENDENT_LEAD_REVIEW");
+  const reviewedB=await accept(first.user,review,featureReview,
+   "STOP_G3_ORIGIN_INDEPENDENT_FEATURE_REVIEW");
+  fail(reviewedA.contract==="charts2.g3.artist_origin_review.v1"&&
+   reviewedA.disposition==="supported"&&reviewedA.originIso2==="US"&&
+   reviewedA.reviewerId===second.id&&reviewedA.reviewRevision===1&&
+   reviewedB.originIso2==="KE"&&reviewedB.reviewerId===first.id&&
+   reviewedB.reviewRevision===1&&reviewedA.registryWrites===0&&
+   reviewedB.registryWrites===0&&reviewedA.chartEligibilityChanged===false&&
+   reviewedB.chartEligibilityChanged===false,
+   "STOP_G3_ORIGIN_DISTINCT_ARTISTS_AUTHORITY");
+  denied(await second.user.rpc(review,leadReview),"PT409",
+   "STOP_G3_ORIGIN_STALE_REVIEW_CAS");
+  const finalRead=await accept(first.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_SIGNED_READBACK");
+  const byCredit=new Map(finalRead.reviews?.map(v=>[v.creditKey,v]));
+  const noteByCredit=new Map(finalRead.notes?.map(v=>[v.creditKey,v]));
+  fail(finalRead.reviews?.length===2&&finalRead.notes?.length===2&&
+   byCredit.get(creditA)?.originIso2==="US"&&byCredit.get(creditA)?.creditRole==="lead"&&
+   byCredit.get(creditB)?.originIso2==="KE"&&byCredit.get(creditB)?.creditRole==="featured"&&
+   byCredit.get(creditA)?.noteIds?.[0]===noteA&&
+   byCredit.get(creditB)?.noteIds?.[0]===noteB&&
+   noteByCredit.get(creditA)?.authorId===first.id&&
+   noteByCredit.get(creditB)?.authorId===second.id&&
+   byCredit.get(creditA)?.reviewerId===second.id&&
+   byCredit.get(creditB)?.reviewerId===first.id&&
+   noteByCredit.get(creditA)?.noteSha256===createdA.noteSha256&&
+   noteByCredit.get(creditB)?.noteSha256===createdB.noteSha256&&
+   finalRead.registryWrites===0&&finalRead.publicExposure===false,
+   "STOP_G3_ORIGIN_INDEPENDENT_EXACT_READBACK");
+  // A new immutable revision can change the assessed outcome to unknown;
+  // it never changes chart eligibility or rewrites the original source note.
+  const unknown=await accept(second.user,review,{
+   ...leadReview,p_expected_review_revision:1,p_disposition:"unknown",
+   p_origin_iso2:null,
+   p_review_note:"An independent follow-up leaves the country of origin unknown. This is a valid informational state, not a chart exclusion."
+  },"STOP_G3_ORIGIN_UNKNOWN_REVISION");
+  fail(unknown.reviewRevision===2&&unknown.disposition==="unknown"&&
+   unknown.originIso2===null&&!unknown.chartEligibilityChanged,
+   "STOP_G3_ORIGIN_UNKNOWN_MUTATED_CHART");
+  const finalUnknown=await accept(second.user,read,
+   {p_case_id:pairedId,p_expected_revision:2},"STOP_G3_ORIGIN_UNKNOWN_READBACK");
+  fail(finalUnknown.reviews?.find(v=>v.creditKey===creditA)?.originIso2===null&&
+   finalUnknown.reviews?.find(v=>v.creditKey===creditA)?.disposition==="unknown"&&
+   finalUnknown.reviews?.find(v=>v.creditKey===creditB)?.originIso2==="KE"&&
+   finalUnknown.notes?.length===2,
+   "STOP_G3_ORIGIN_NONBLOCKING_UNKNOWN_HISTORY");
+  fail(sql("select (select count(*) from mizizi_private.chart_artist_origin_notes_v1 "+
+   "where case_id='"+pairedId+"')::text||'|'||(select count(*) "+
+   "from mizizi_private.chart_artist_origin_reviews_v1 where case_id='"+
+   pairedId+"')::text;")==="2|3","STOP_G3_ORIGIN_IMMUTABLE_NOTE_REVIEW_COUNTS");
+  fail(JSON.stringify(JSON.parse(proof()))===JSON.stringify(JSON.parse(beforeOrigin)),
+   "STOP_G3_ORIGIN_CHANGED_CANONICAL_OR_CHART_PROJECTION");
+  console.log("WK_AUTH_G3_ARTIST_ORIGIN_TWO_SIGNED_STEWARDS_SOURCE_NOTE_REVIEW_READBACK_NO_REGISTRY=PASS");
+ }
  denyJit(jobArgs(pairedId,2,"PUBLIC_CC0_RESEARCH: Arbitrary caller supplied research question"),"42501");
  denyJit(jobArgs(pairedId,2,chartReason,"wrong-idempotency-key"),"42501");
  denyJit(jobArgs(pairedId,2),"42501",
@@ -1552,7 +1699,14 @@ end $g2_existing_policy$;
   pass:=${q(journalBodyFor(deps))}::jsonb||jsonb_build_object('findings',jsonb_build_array(jsonb_build_object(
    'statement','The archival programme is a provisional recording reference.','sourceIds',jsonb_build_array(${q(standingPageId)}),
    'interpretation','hypothesis','uncertainty',0.8,'reasoningSummary','This original note does not establish the recording identity.',
-   'fieldKey','subject_version','noteKind','attributed_claim','consultationIds','[]'::jsonb,'independentlyVerified',false,'verificationRef',null)));
+   'fieldKey','subject_version','noteKind','attributed_claim','consultationIds','[]'::jsonb,'independentlyVerified',false,'verificationRef',null),
+   jsonb_build_object('evidenceKind','artist_country_of_origin',
+    'statement','MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.',
+    'creditKey',repeat('9',64),'creditRole','lead',
+    'artistDisplay','Synthetic separately credited chart lead',
+    'artistIdentitySha256',repeat('8',64),'claimedOriginIso2','US',
+    'sourceIds',jsonb_build_array(${q(standingPageId)}),
+    'consultationIds','[]'::jsonb)));
   bad:=jsonb_set(pass,'{findings,0,sourceIds}',jsonb_build_array(${q(staleId)}));
   begin
    t:=bad::text;
@@ -1562,6 +1716,69 @@ end $g2_existing_policy$;
   t:=pass::text;fp:=encode(sha256(convert_to(t,'UTF8')),'hex');
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'created' then raise exception 'STOP_AGENT_NOTE_APPEND';end if;
+  -- G3 machine Note and sole founder review, inside this disposable rollback.
+  declare machine_note jsonb;founder_review jsonb;private_read jsonb;machine_row jsonb;begin
+   -- Authenticated journal / source custody is NOT permission to forge
+   -- an unjournaled Artist-origin statement or a different country code.
+   begin
+    perform public.mizizi_persist_chart_artist_origin_worker_note_v1(
+     ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+     fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+     'Synthetic separately credited chart lead',repeat('8',64),'US',
+     'Unjournaled origin claim must fail even with a real Desk receipt and valid worker grant.');
+    raise exception 'STOP_G3_FORGED_ARTIST_FINDING_ADMITTED';
+   exception when insufficient_privilege then null;end;
+   begin
+    perform public.mizizi_persist_chart_artist_origin_worker_note_v1(
+     ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+     fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+     'Synthetic separately credited chart lead',repeat('8',64),'KE',
+     'MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.');
+    raise exception 'STOP_G3_FOREIGN_COUNTRY_REWRITE_ADMITTED';
+   exception when insufficient_privilege then null;end;
+   machine_note:=public.mizizi_persist_chart_artist_origin_worker_note_v1(
+    ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+    fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+    'Synthetic separately credited chart lead',repeat('8',64),'US',
+    'MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.');
+   if machine_note->>'contract' is distinct from 'charts2.g3.artist_origin_worker_note.v1'
+    or machine_note->>'researchJobId' is distinct from ${q(job.job_id)}
+    or machine_note->>'researchWorkerId' is distinct from ${q(activeWorker)}
+    or machine_note->>'researchPassFingerprint' is distinct from fp
+    or machine_note->>'sourceId' is distinct from ${q(standingPageId)}
+    or machine_note->'founderReviewCompleted' is distinct from 'false'::jsonb
+   then raise exception 'STOP_G3_MIZIZI_WORKER_NOTE';end if;
+   reset role;
+   set local role authenticated;
+   perform set_config('request.jwt.claim.role','authenticated',true);
+   perform set_config('request.jwt.claim.sub',${q(first.id)},true);
+   perform set_config('request.jwt.claims',${q(JSON.stringify({role:"authenticated",sub:first.id}))},true);
+   founder_review:=public.admin_mizizi_review_chart_artist_origin_v1(
+    ${q(pairedId)}::uuid,2,repeat('9',64),0,
+    array[(machine_note->>'noteId')::uuid],
+    'supported','US','ci:g3:mizizi-worker-founder-review',
+    'The founder independently examined this MIZIZI research record, its exact source and credited Artist before making the country assessment.',
+    'I independently checked this Artist credit, origin evidence, source permissions and exact notes; I did not author these notes and I authorize no Registry changes.');
+   if founder_review->>'reviewerId' is distinct from ${q(first.id)}
+     or founder_review->>'originIso2' is distinct from 'US'
+     or founder_review->'registryWrites' is distinct from '0'::jsonb
+   then raise exception 'STOP_G3_FOUNDER_SIGNED_WORKER_REVIEW';end if;
+   private_read:=public.admin_mizizi_read_chart_artist_origin_v1(${q(pairedId)}::uuid,2);
+   select value into machine_row from jsonb_array_elements(private_read->'notes')
+    where value->>'noteId'=machine_note->>'noteId';
+   if machine_row is null or machine_row->'authorId' is distinct from 'null'::jsonb
+    or machine_row->>'authorJobId' is distinct from ${q(job.job_id)}
+    or machine_row->>'originPassFingerprint' is distinct from fp
+    or machine_row->>'originSourceId' is distinct from ${q(standingPageId)}
+    or private_read->'registryWrites' is distinct from '0'::jsonb
+   then raise exception 'STOP_G3_WORKER_AUTHOR_PRIVATE_READBACK';end if;
+   reset role;
+   set local role service_role;
+   perform set_config('request.jwt.claim.role','service_role',true);
+   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
+   raise notice 'WK_AUTH_G3_MIZIZI_SOURCE_FOUNDER_SIGNED_REVIEW=PASS';
+  end;
+
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'replayed' then raise exception 'STOP_AGENT_NOTE_REPLAY';end if;
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)});
@@ -2373,27 +2590,36 @@ end $g2_existing_policy$;
   completeName="mizizi_complete_case_research_job_v1";
  const result={contract:"mizizi.read_only_research_result.v1",caseId:pairedId,
   status:"insufficient_evidence",sourceReferences:[]};
+ console.log("WK_G2_RECOVERY_DIAG_A_BEFORE_COMPETING_APPEND");
  await deny(appendName,{...passArgs,p_worker_id:losingWorker},"55000");
+ console.log("WK_G2_RECOVERY_DIAG_B_COMPETING_APPEND_DENIED");
  const appended=await call(appendName,passArgs);
+ console.log("WK_G2_RECOVERY_DIAG_C_PASS_APPENDED");
  fail(appended.length===1&&appended[0].case_id===pairedId&&appended[0].fingerprint===fingerprint&&
   appended[0].outcome==="created","STOP_CHART_SCOPED_APPEND_RECEIPT");
  const stored=await call(readName,activeContext);
+ console.log("WK_G2_RECOVERY_DIAG_D_PASS_READ");
  fail(stored.length===1&&stored[0].body_text===passBody&&stored[0].fingerprint===fingerprint,"STOP_CHART_SCOPED_PASS_BYTES");
  // Expire only the disposable fixture. Legacy recovery must leave it alone.
  sql("update platform_private.jobs set locked_at=now()-interval '2 minutes',lease_expires_at=now()-interval '1 minute' where id='"+job.job_id+"';");
+ console.log("WK_G2_RECOVERY_DIAG_E_LEASE_EXPIRED");
  await deny(contextName,activeContext,"55000");
  await deny(completeName,{...activeContext,p_result:result},"55000");
+ console.log("WK_G2_RECOVERY_DIAG_F_PRE_LEGACY_DENY");
  await call("mizizi_recover_expired_case_research_jobs_v1",{p_limit:100,p_retry_delay_seconds:1});
+ console.log("WK_G2_RECOVERY_DIAG_G_LEGACY_DENIED");
  fail(sql("select status from platform_private.jobs where id='"+job.job_id+"';")==="running","STOP_CHART_SCOPED_LEGACY_RECOVERED");
  fail(await call(recoverName,{...scope,p_case_id:staleId,p_retry_delay_seconds:1})===0,"STOP_CHART_SCOPED_WRONG_RECOVER_MUTATION");
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===1,"STOP_CHART_SCOPED_RECOVERY_COUNT");
  fail(await call(recoverName,{...scope,p_retry_delay_seconds:1})===0,"STOP_CHART_SCOPED_DOUBLE_RECOVERY");
+ console.log("WK_G2_RECOVERY_DIAG_H_EXACT_RECOVERED");
  sql("update platform_private.jobs set available_at=now()-interval '1 second' where id='"+job.job_id+"';");
  // A recovered job requires a newly signed grant: no inherited worker authority.
  await accept(second.user,"admin_mizizi_revoke_chart_research_execution_v2",{
    p_grant_id:issuedGrant.grantId,
    p_reason:"Revoke original G2 worker authority before explicitly reviewed recovery"
  },"STOP_G2_SIGNED_RECOVERY_REVOKE");
+ console.log("WK_G2_RECOVERY_DIAG_I_ORIGINAL_GRANT_REVOKED");
  const recoveryGrant=await accept(second.user,"admin_mizizi_grant_chart_research_execution_v2",{
    p_job_id:job.job_id,p_case_id:pairedId,p_expected_revision:2,p_worker_id:losingWorker,
    p_valid_until:new Date(Date.now()+8*60*1000).toISOString(),
@@ -2401,10 +2627,12 @@ end $g2_existing_policy$;
  },"STOP_G2_SIGNED_RECOVERY_GRANT");
  fail(recoveryGrant.workerId===losingWorker&&recoveryGrant.grantId!==issuedGrant.grantId,
    "STOP_G2_RECOVERY_GRANT_REISSUE");
+ console.log("WK_G2_RECOVERY_DIAG_J_NEW_GRANT_ISSUED");
  const resumed=await call(claimName,{...claimArgs,p_worker_id:losingWorker});
  fail(resumed.length===1&&resumed[0].attempt_count===2,"STOP_CHART_SCOPED_RESUME_RECEIPT");
  const resumedContext={p_job_id:job.job_id,p_worker_id:losingWorker};
  await deny(contextName,activeContext,"55000");
+ console.log("WK_G2_RECOVERY_DIAG_K_NEW_LEASE_CLAIMED");
  const history=await call(readName,resumedContext);
  fail(history.length===1&&history[0].fingerprint===fingerprint,"STOP_CHART_SCOPED_HISTORY_LOST");
  sql("update public.user_role_assignments set expires_at=now()-interval '1 second' where user_id='"+winner.id+"' and role_key='administrator';");
@@ -2418,6 +2646,7 @@ end $g2_existing_policy$;
  await deny(contextName,{...resumedContext,p_worker_id:activeWorker},"55000");
  console.log("WK_AUTH_G2_STEWARD_SIGNOUT_LIVE_WORKER_GRANTED=PASS");
  sql("update public.user_role_assignments set expires_at=now()+interval '10 minutes' where user_id='"+winner.id+"' and role_key='administrator';");
+ console.log("WK_G2_RECOVERY_DIAG_L_PRE_COMPLETE");
  const completed=await call(completeName,{...resumedContext,p_result:result});
  fail(completed.job_id===job.job_id&&completed.case_id===pairedId&&
   completed.command_receipt_id===job.command_receipt_id&&completed.job_status==="succeeded",
