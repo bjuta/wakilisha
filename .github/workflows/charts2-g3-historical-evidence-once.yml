@@ -157,7 +157,18 @@ jobs:
           const download = async (ref,key,receipt) => {
             const url = 'https://' + ref + '.supabase.co/storage/v1/object/authenticated/' + objectPath(receipt);
             const r = await fetch(url, {headers:headers(key),signal:AbortSignal.timeout(30000)});
-            if (r.status === 404) return null;
+            if (r.status === 400 || r.status === 404) {
+              const e = await r.json().catch(() => null);
+              const statusCode = String(e?.statusCode ?? '');
+              const errorCode = String(e?.error ?? e?.code ?? '');
+              const message = String(e?.message ?? '');
+              const specificallyMissing = ref === newRef &&
+                (statusCode === '404' || /^(not_found|NoSuchKey|object_not_found)$/i.test(errorCode)) &&
+                /not found|does not exist|NoSuchKey/i.test(message);
+              if (specificallyMissing) return null;
+              throw Error('STORAGE_UNEXPECTED_OBJECT_ERROR_' + r.status +
+                '_STATUS_' + statusCode + '_CODE_' + errorCode.slice(0,40));
+            }
             if (!r.ok) throw Error('STORAGE_ORIGINAL_DOWNLOAD_DENIED_' + r.status);
             return Buffer.from(await r.arrayBuffer());
           };
