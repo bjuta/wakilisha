@@ -148,6 +148,58 @@ export async function beginMiziziCaseResearchV1(
     throw new TypeError("Headquarters transition receipt does not match the requested case");
   return Object.freeze({caseId,revision:expectedRevision+1,stage:"research" as const});
 }
+/**
+ * Chart-origin cases have no Registry review-item receipt. Unlike normal
+ * Headquarters cases they must use the exact G3 chart-only transition.
+ * The operator explicitly signs one case transition; neither this adapter nor
+ * the SQL transition issues a worker job, source grant or spend permission.
+ */
+export const CHART_CASE_RESEARCH_ACKNOWLEDGEMENT =
+  "I authorize read-only investigation of this chart recording hypothesis.";
+const CHART_INPUT_SHA = /^[a-f0-9]{64}$/;
+type ChartResearchPreparationReader = () => Promise<unknown>;
+
+async function currentChartResearchPreparationV1(): Promise<unknown> {
+  const {data,error}=await supabase.functions.invoke(
+    "charts2-capture?mode=studio_mizizi_prepare",{body:{}},
+  );
+  if(error || !data?.ok)throw new Error("Current Charts2 evidence preparation unavailable");
+  return data;
+}
+
+export async function beginMiziziChartCaseResearchV1(
+  input:Readonly<{caseId:string;expectedRevision:number;acknowledgement:string}>,
+  rpc:HeadquartersRpc=directRpc,
+  readPreparation:ChartResearchPreparationReader=currentChartResearchPreparationV1,
+):Promise<Readonly<{caseId:string;revision:number;stage:"research"}>>{
+  const caseId=uuid(input.caseId),expectedRevision=revision(input.expectedRevision);
+  if(input.acknowledgement!==CHART_CASE_RESEARCH_ACKNOWLEDGEMENT)
+    throw new TypeError("Exact operator chart research authorization required");
+  // Never trust a caller-provided digest. The five private originals are
+  // checked by the existing authenticated Studio gate on every transition.
+  const prepared=obj(await readPreparation());
+  const digest=prepared.input_sha256;
+  if(prepared.contract!=="charts2-mizizi-admission-preparation/v1"||
+     typeof digest!=="string"||!CHART_INPUT_SHA.test(digest)||
+     prepared.server_verified_originals!==5||
+     prepared.total_positions!==600||
+     typeof prepared.group_count!=="number"||
+     !Number.isSafeInteger(prepared.group_count)||
+     prepared.group_count<1||prepared.group_count>600||
+     prepared.research_dispatched!==false||prepared.can_publish!==false)
+    throw new TypeError("Current original-bound Charts2 admission preflight invalid");
+  const r=obj(await call(rpc,"admin_mizizi_begin_chart_case_research_v1",{
+    p_case_id:caseId,p_expected_revision:expectedRevision,
+    p_expected_input_sha256:digest,
+    p_acknowledgement:CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
+  }));
+  if(uuid(r.caseId)!==caseId||revision(r.revision)!==expectedRevision+1||
+     r.stage!=="research"||r.state!=="in_progress"||!UUID.test(str(r.workspaceId))||
+     r.jobsDispatched!==0||r.canPublish!==false)
+    throw new TypeError("Chart research transition receipt does not confirm an unqueued private case");
+  return Object.freeze({caseId,revision:expectedRevision+1,stage:"research" as const});
+}
+
 /** Authenticated exact-ID note readback; never list private Notes via Data API.
  * A note remains an attributed original observation, not a verified claim.
  * Only the existing stewardship SQL RPC may return the private content. */
