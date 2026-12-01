@@ -409,7 +409,8 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
   /JOURNAL_CLAIM_NOT_FOUND/);
  for(const patch of [{researchJobId:undefined},{researchWorkerId:'another-worker'},
   {researchJobId:'ffffffff-ffff-4fff-8fff-ffffffffffff'}]){
-  await assert.rejects(worker({...withoutHumanNote,machineResearchFinding,researchJobId,researchWorkerId,...patch,
+  await assert.rejects(worker({...withOriginFinding(withoutHumanNote,machineResearchFinding),
+   machineResearchFinding,researchJobId,researchWorkerId,...patch,
    verifyLeasedCaseContext:async b=>b.researchJobId===researchJobId}),/SOURCE_HANDOFF_SCOPE_DENIED|LEASED_CASE_UNCONFIRMED/);
  }
  const rpc=async()=>({data:[],error:null});
