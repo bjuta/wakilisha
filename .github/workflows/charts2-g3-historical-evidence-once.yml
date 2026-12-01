@@ -1,0 +1,256 @@
+name: G3 Historical G1 Evidence Copy Once
+
+on:
+  push:
+    branches:
+      - ci/charts2-g3-mizizi-worker-review-unlinked-20261201
+    paths:
+      - .github/workflows/charts2-g3-historical-evidence-once.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g3-historical-evidence-target-qxmgolfjlqqrtraetvda
+  cancel-in-progress: false
+
+jobs:
+  exact-historical-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      OLD_G2_REF: ehkmjrjjhzyjkxdfsqdc
+      NEW_G3_REF: qxmgolfjlqqrtraetvda
+      PRODUCTION_REF: pgzizndxdyhqmtyywjmt
+    steps:
+      - name: Verify exclusive target branch and token
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/ci/charts2-g3-mizizi-worker-review-unlinked-20261201"
+          test "$OLD_G2_REF" = "ehkmjrjjhzyjkxdfsqdc"
+          test "$NEW_G3_REF" = "qxmgolfjlqqrtraetvda"
+          test "$NEW_G3_REF" != "$OLD_G2_REF"
+          test "$NEW_G3_REF" != "$PRODUCTION_REF"
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          echo 'EXACT_G3_EVIDENCE_TARGET=PASS'
+
+      - name: Copy only the five unchanged historical first-party originals and receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+
+          const oldRef = process.env.OLD_G2_REF;
+          const newRef = process.env.NEW_G3_REF;
+          const production = process.env.PRODUCTION_REF;
+          const token = process.env.SUPABASE_ACCESS_TOKEN;
+          if (oldRef !== 'ehkmjrjjhzyjkxdfsqdc' ||
+              newRef !== 'qxmgolfjlqqrtraetvda' ||
+              production !== 'pgzizndxdyhqmtyywjmt' ||
+              newRef === oldRef || newRef === production || !token) {
+            throw Error('HISTORICAL_TRANSFER_EXACT_ENVIRONMENT_DENIED');
+          }
+
+          const expectedSources = ['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke'];
+          const bucket = 'charts2-evidence-private-v1';
+          const management = 'https://api.supabase.com/v1/projects/';
+          const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+          async function api(url, options = {}) {
+            const r = await fetch(url, { ...options, signal: AbortSignal.timeout(25000) });
+            if (!r.ok) throw Error('SUPABASE_API_REQUEST_DENIED_' + r.status);
+            return r;
+          }
+
+          async function query(ref, sql) {
+            const response = await api(management + ref + '/database/query', {
+              method: 'POST',
+              headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+              body: JSON.stringify({query: sql})
+            });
+            const obj = await response.json();
+            const rows = Array.isArray(obj) ? obj
+              : Array.isArray(obj.result) ? obj.result
+              : Array.isArray(obj.data) ? obj.data
+              : Array.isArray(obj?.result?.result) ? obj.result.result : null;
+            if (!rows) throw Error('DATABASE_QUERY_RESPONSE_SHAPE_UNCONFIRMED');
+            return rows;
+          }
+
+          async function serviceKey(ref) {
+            const response = await api(management + ref + '/api-keys?reveal=true', {
+              headers: {Authorization: 'Bearer ' + token}
+            });
+            const obj = await response.json();
+            const keys = Array.isArray(obj) ? obj
+              : Array.isArray(obj.data) ? obj.data
+              : Array.isArray(obj.keys) ? obj.keys : null;
+            if (!keys) throw Error('PROJECT_KEY_INVENTORY_SHAPE_UNCONFIRMED');
+            const matches = keys.filter(k => k.name === 'service_role');
+            if (matches.length !== 1) throw Error('EXACT_SERVICE_ROLE_KEY_UNAVAILABLE');
+            const key = matches[0].api_key ?? matches[0].apiKey ?? matches[0].value;
+            if (typeof key !== 'string' || key.split('.').length !== 3)
+              throw Error('LEGACY_SERVICE_KEY_UNAVAILABLE');
+            const claims = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8'));
+            if (claims.role !== 'service_role' || claims.ref !== ref)
+              throw Error('SERVICE_KEY_PROJECT_SCOPE_DENIED');
+            return key;
+          }
+
+          const oldState = await query(oldRef,
+            "select (select count(*) from supabase_migrations.schema_migrations) as migrations," +
+            "(select count(*) from platform_private.charts2_capture_receipts_v1) as receipts," +
+            "(select count(*) from mizizi_private.charts2_research_shortlist_manifests_v1) as manifests");
+          const newState = await query(newRef,
+            "select (select count(*) from supabase_migrations.schema_migrations) as migrations," +
+            "(select max(version) from supabase_migrations.schema_migrations) as head," +
+            "(select count(*) from platform_private.charts2_capture_receipts_v1) as receipts," +
+            "(select count(*) from storage.objects where bucket_id='charts2-evidence-private-v1') as objects," +
+            "(select count(*) from mizizi_private.cases) as cases," +
+            "(select count(*) from mizizi_private.research_passes) as passes");
+          if (oldState.length !== 1 || Number(oldState[0].migrations) !== 314 ||
+              Number(oldState[0].receipts) !== 5 || Number(oldState[0].manifests) !== 1 ||
+              newState.length !== 1 || Number(newState[0].migrations) !== 319 ||
+              newState[0].head !== '20261201070201' ||
+              ![0,5].includes(Number(newState[0].receipts)) ||
+              Number(newState[0].cases) !== 0 ||
+              Number(newState[0].passes) !== 0) {
+            throw Error('G1_TO_G3_IMMUTABLE_BASELINE_DRIFT_STOP');
+          }
+
+          const manifest = await query(oldRef,
+            "select membership_sha256,primary_count,reserve_count,research_authorized,approved_provider_calls,approved_spend_usd from mizizi_private.charts2_research_shortlist_manifests_v1");
+          if (manifest.length !== 1 ||
+              manifest[0].membership_sha256 !== '0067ec776e03628a76261b6aba021c29deadcb770f8539c11570a44bb79e8f89' ||
+              Number(manifest[0].primary_count) !== 100 ||
+              Number(manifest[0].reserve_count) !== 25 ||
+              manifest[0].research_authorized !== false ||
+              Number(manifest[0].approved_provider_calls) !== 0 ||
+              Number(manifest[0].approved_spend_usd) !== 0) {
+            throw Error('HISTORICAL_G1_UNAUTHORIZED_RESEARCH_STATE');
+          }
+
+          const original = await query(oldRef,
+            "select row_to_json(r) as receipt from platform_private.charts2_capture_receipts_v1 r order by r.source_key");
+          if (original.length !== 5) throw Error('EXACT_FIVE_HISTORICAL_RECEIPTS_REQUIRED');
+          const receipts = original.map(x => x.receipt);
+          if (receipts.some((r, i) => !r || r.source_key !== expectedSources[i] ||
+              r.market !== 'KE' || r.observed_status !== 'succeeded' ||
+              r.candidate_only !== true || r.can_score !== false || r.can_publish !== false ||
+              typeof r.original_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(r.original_sha256) ||
+              r.original_bucket !== bucket || typeof r.original_object_key !== 'string' ||
+              !r.original_object_key.startsWith(r.source_key + '/') ||
+              !Number.isInteger(r.original_byte_length) || r.original_byte_length < 1 ||
+              r.original_byte_length > 4000000 ||
+              !Array.isArray(r.observations) ||
+              r.observations.length !== (r.source_key === 'shazam_ke' ? 200 : 100))) {
+            throw Error('G1_ORIGINAL_RECEIPTS_NOT_QUALIFIED_FOR_EXACT_COPY');
+          }
+
+          const [oldKey,newKey] = await Promise.all([serviceKey(oldRef),serviceKey(newRef)]);
+          const objectPath = receipt => bucket + '/' + receipt.original_object_key
+            .split('/').map(encodeURIComponent).join('/');
+          const headers = key => ({apikey:key,Authorization:'Bearer ' + key});
+          const download = async (ref,key,receipt) => {
+            const url = 'https://' + ref + '.supabase.co/storage/v1/object/authenticated/' + objectPath(receipt);
+            const r = await fetch(url, {headers:headers(key),signal:AbortSignal.timeout(30000)});
+            if (r.status === 404) return null;
+            if (!r.ok) throw Error('STORAGE_ORIGINAL_DOWNLOAD_DENIED_' + r.status);
+            return Buffer.from(await r.arrayBuffer());
+          };
+
+          // Download and verify every source original BEFORE any write.
+          const validated = [];
+          for (const receipt of receipts) {
+            const bytes = await download(oldRef,oldKey,receipt);
+            if (!bytes || bytes.length !== receipt.original_byte_length ||
+                sha(bytes) !== receipt.original_sha256) {
+              throw Error('OLD_G2_ORIGINAL_SHA_OR_LENGTH_MISMATCH');
+            }
+            validated.push({receipt,bytes});
+          }
+          console.log('G1_G2_ORIGINAL_FIVE_BYTE_VALIDATION=PASS');
+
+          // No provider or model requests; only the private owner-controlled Storage API.
+          for (const {receipt,bytes} of validated) {
+            const already = await download(newRef,newKey,receipt);
+            if (already !== null) {
+              if (sha(already) !== receipt.original_sha256 || already.length !== bytes.length)
+                throw Error('NEW_G3_EXISTING_STORAGE_OBJECT_DRIFT_STOP');
+              continue;
+            }
+            const url = 'https://' + newRef + '.supabase.co/storage/v1/object/' + objectPath(receipt);
+            const response = await fetch(url, {
+              method:'POST',
+              headers:{...headers(newKey),'content-type':receipt.original_content_type,'x-upsert':'false'},
+              body:bytes,
+              signal:AbortSignal.timeout(30000)
+            });
+            if (!response.ok) throw Error('NEW_G3_STORAGE_WRITE_UNCONFIRMED_' + response.status);
+            const readback = await download(newRef,newKey,receipt);
+            if (!readback || sha(readback) !== receipt.original_sha256 ||
+                readback.length !== receipt.original_byte_length) {
+              throw Error('NEW_G3_STORAGE_READBACK_INVALID_STOP');
+            }
+          }
+          console.log('G3_FIVE_ORIGINAL_STORAGE_BYTES_COPIED_AND_VERIFIED=PASS');
+
+          const targetReceipts = await query(newRef,
+            "select row_to_json(r) as receipt from platform_private.charts2_capture_receipts_v1 r order by r.source_key");
+          if (targetReceipts.length === 0) {
+            // Historical data transfer, not an API capture, method grant, new observation or research run.
+            // Preserve all original metadata (including captured_by); never attribute to the new operator.
+            const literal = JSON.stringify(receipts).replaceAll("'", "''");
+            const insert =
+              "begin; set local lock_timeout='3s'; set local statement_timeout='30s';" +
+              "do $guard$ begin if current_user <> 'postgres' or" +
+              " (select count(*) from supabase_migrations.schema_migrations)<>319 or" +
+              " (select max(version) from supabase_migrations.schema_migrations)<>'20261201070201' or" +
+              " (select count(*) from platform_private.charts2_capture_receipts_v1)<>0 or" +
+              " (select count(*) from mizizi_private.cases)<>0 or" +
+              " (select count(*) from mizizi_private.research_passes)<>0 then" +
+              " raise exception 'G3_HISTORICAL_RECEIPT_PREIMAGE_CHANGED';end if;end $guard$;" +
+              "insert into platform_private.charts2_capture_receipts_v1" +
+              " select x.* from jsonb_populate_recordset(null::platform_private.charts2_capture_receipts_v1," +
+              " '" + literal + "'::jsonb) as x;" +
+              "commit;";
+            await query(newRef,insert);
+          } else if (targetReceipts.length !== 5) {
+            throw Error('PARTIAL_HISTORICAL_RECEIPT_LEDGER_STOP');
+          }
+
+          const after = await query(newRef,
+            "select row_to_json(r) as receipt from platform_private.charts2_capture_receipts_v1 r order by r.source_key");
+          if (after.length !== 5 || after.some((x,i) =>
+              JSON.stringify(x.receipt) !== JSON.stringify(receipts[i]))) {
+            // JSON object property order is not guaranteed between databases.
+            const canonical = value => {
+              if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+              if (value && typeof value === 'object')
+                return '{' + Object.keys(value).sort().map(k =>
+                  JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+              return JSON.stringify(value);
+            };
+            if (after.length !== 5 ||
+                after.some((x,i) => canonical(x.receipt) !== canonical(receipts[i]))) {
+              throw Error('G3_EXACT_HISTORICAL_RECEIPT_METADATA_READBACK_MISMATCH');
+            }
+          }
+
+          const finalState = await query(newRef,
+            "select (select count(*) from platform_private.charts2_capture_receipts_v1) receipts," +
+            "(select count(*) from storage.objects where bucket_id='charts2-evidence-private-v1') objects," +
+            "(select count(*) from mizizi_private.cases) cases," +
+            "(select count(*) from mizizi_private.research_passes) passes");
+          if (finalState.length !== 1 || Number(finalState[0].receipts) !== 5 ||
+              Number(finalState[0].objects) !== 5 ||
+              Number(finalState[0].cases) !== 0 || Number(finalState[0].passes) !== 0) {
+            throw Error('HISTORICAL_G3_FINAL_REPLICATION_STATE_INVALID');
+          }
+          console.log('G3_HISTORICAL_5_RECEIPTS_600_POSITIONS=PASS');
+          console.log('G3_G2_JOBS_CASES_PERMISSIONS_NOT_COPIED=PASS');
+          console.log('G3_NO_PROVIDER_MODEL_OR_PRODUCTION_REQUESTS=PASS');
+          NODE
