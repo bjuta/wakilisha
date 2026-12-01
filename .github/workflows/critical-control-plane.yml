@@ -36,31 +36,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # One-shot unlinked CLI-generated filename receipt; remove from
-      # the final PR immediately after capturing the official basename.
-      - name: Install pinned CLI for isolated G3 founder review filename mint
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.107.0
-
-      - name: Record exact CLI minted G3 founder-review basename (CI-only)
-        shell: bash
-        env:
-          SUPABASE_ACCESS_TOKEN: ""
-          SUPABASE_PROJECT_REF: ""
-        run: |
-          set -euo pipefail
-          test ! -e supabase/.temp/project-ref
-          tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
-          mkdir -p "$tmp/supabase/migrations"
-          cp supabase/config.toml "$tmp/supabase/config.toml"
-          (cd "$tmp" && supabase migration new charts2_g3_founder_self_review_v1)
-          paths=("$tmp"/supabase/migrations/*_charts2_g3_founder_self_review_v1.sql)
-          test "${#paths[@]}" -eq 1
-          echo "WK_G3_FOUNDER_CLI_MINTED_BASENAME=$(basename "${paths[0]}")"
-          echo "WK_G3_UNLINKED_MINT=PASS"
-
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:
