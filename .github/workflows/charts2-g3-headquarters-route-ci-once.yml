@@ -1,0 +1,48 @@
+name: G3 Headquarters Chart Case Route One-Time Check
+
+on:
+  push:
+    branches:
+      - ci/charts2-g3-mizizi-worker-review-unlinked-20261201
+    paths:
+      - .github/workflows/charts2-g3-headquarters-route-ci-once.yml
+
+permissions:
+  contents: read
+
+jobs:
+  chart-case-route:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact held G3 code
+        uses: actions/checkout@v4
+        with:
+          ref: ffab814c946b97f541cc1286f19f66656c504f21
+          persist-credentials: false
+
+      - name: Guard exact reviewed G3 commit
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "ffab814c946b97f541cc1286f19f66656c504f21"
+          git diff --check
+          echo 'G3_CHART_CASE_SOURCE_PIN=PASS'
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install exact locked dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Test the existing Headquarters contract suite
+        run: npx vitest run test/registry/mizizi-headquarters-brief.test.ts
+
+      - name: Check frontend TypeScript
+        run: npx tsc --noEmit --pretty false
+
+      - name: Compile frontend
+        run: npm run build:app
