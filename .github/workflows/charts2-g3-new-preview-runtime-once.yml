@@ -1,0 +1,117 @@
+name: G3 New Preview Runtime Parity and Scoped Edge Delivery
+
+on:
+  push:
+    branches:
+      - ci/charts2-g3-mizizi-worker-review-unlinked-20261201
+    paths:
+      - .github/workflows/charts2-g3-new-preview-runtime-once.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g3-new-preview-runtime-once-20261201
+  cancel-in-progress: false
+
+jobs:
+  preview-only-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TARGET_REF: qxmgolfjlqqrtraetvda
+      PROD_REF: pgzizndxdyhqmtyywjmt
+      OLD_PREVIEW_REF: ehkmjrjjhzyjkxdfsqdc
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate scope and exact held G3 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/ci/charts2-g3-mizizi-worker-review-unlinked-20261201"
+          test "$TARGET_REF" = "qxmgolfjlqqrtraetvda"
+          test "$TARGET_REF" != "$PROD_REF"
+          test "$TARGET_REF" != "$OLD_PREVIEW_REF"
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          git merge-base --is-ancestor fbcecefbe3246ddf3d72e828b1fe844928a37c4b HEAD
+          test -z "$(git status --porcelain)"
+          test "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l | tr -d '[:space:]')" = 319
+          echo 'f68f9460d68425eac08a0ff20e3ba77964f550285e6f681210cead769e9c81de  supabase/migrations/20261201070201_charts2_g3_mizizi_worker_review_v1.sql' | sha256sum -c -
+          echo 'G3_PREVIEW_RUNTIME_EXCLUSIVE_TARGET=PASS'
+
+      - name: Set up pinned Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.107.0
+
+      - name: Compare Production and new Preview secret names without displaying values
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase secrets list --project-ref "$PROD_REF" --output json > /tmp/prod-secret-names.json
+          supabase secrets list --project-ref "$TARGET_REF" --output json > /tmp/preview-secret-names.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          function names(path) {
+            const doc = JSON.parse(fs.readFileSync(path, 'utf8'));
+            const a = Array.isArray(doc) ? doc : Array.isArray(doc.secrets) ? doc.secrets : Array.isArray(doc.data) ? doc.data : [];
+            if (!a.length) throw Error('Secret inventory unexpectedly empty; stop before deployment');
+            return new Set(a.map(v => v.name ?? v.NAME).filter(v => typeof v === 'string'));
+          }
+          const production=names('/tmp/prod-secret-names.json');
+          const preview=names('/tmp/preview-secret-names.json');
+          const runtimeRequired=['SUPABASE_URL','SUPABASE_ANON_KEY','SUPABASE_SERVICE_ROLE_KEY'];
+          const missing=runtimeRequired.filter(n=>!preview.has(n));
+          const missingCustom=[...production].filter(n=>!n.startsWith('SUPABASE_')&&!preview.has(n)).sort();
+          console.log('G3_PREVIEW_SECRET_INVENTORY='+JSON.stringify({
+            productionNameCount:production.size,previewNameCount:preview.size,
+            requiredNamesPresent:runtimeRequired.filter(n=>preview.has(n)),
+            missingCustomNames:missingCustom
+          }));
+          if(missing.length)throw Error('Required Preview platform secrets missing: '+missing.join(','));
+          console.log('G3_PREVIEW_SCOPED_EDGE_SECRET_PRESENCE=PASS');
+          NODE
+          rm -f /tmp/prod-secret-names.json /tmp/preview-secret-names.json
+
+      - name: Verify no pending canonical SQL on isolated Preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          supabase link --project-ref "$TARGET_REF"
+          test "$(cat supabase/.temp/project-ref)" = "$TARGET_REF"
+          dry="$(supabase db push --dry-run --linked 2>&1)"
+          printf '%s\n' "$dry"
+          if printf '%s\n' "$dry" | grep -Eq '[0-9]{14}_[A-Za-z0-9_-]+\.sql'; then
+            echo 'STOP: new Preview schema not at exact 319 canonical migrations'
+            exit 1
+          fi
+          echo 'G3_PREVIEW_RUNTIME_SQL_BASELINE=PASS'
+
+      - name: Deploy only the two changed Charts and Registry Edge functions to new Preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat supabase/.temp/project-ref)" = "$TARGET_REF"
+          supabase functions deploy charts2-capture --project-ref "$TARGET_REF"
+          test "$(cat supabase/.temp/project-ref)" = "$TARGET_REF"
+          supabase functions deploy artist-registry-intake --project-ref "$TARGET_REF"
+          echo 'G3_PREVIEW_SCOPED_EDGE_DELIVERY=PASS'
+
+      - name: Non-mutating Preview CORS ingress preflight (no research dispatch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for fn in charts2-capture artist-registry-intake; do
+            url="https://$TARGET_REF.supabase.co/functions/v1/$fn"
+            status="$(curl --silent --show-error --max-time 20 --dump-header /tmp/"$fn".cors --output /dev/null --write-out '%{http_code}' -X OPTIONS -H 'Origin: https://example.com' -H 'Access-Control-Request-Method: POST' "$url")"
+            case "$status" in 200|204) ;; *) echo "STOP: $fn OPTIONS ingress status=$status"; exit 1;; esac
+            grep -qi '^access-control-allow-origin:' /tmp/"$fn".cors || { echo "STOP: $fn CORS header absent"; exit 1; }
+            echo "G3_PREVIEW_OPTIONS_CORS_PASS $fn"
+          done
+          echo 'G3_PREVIEW_NON_MUTATING_INGRESS=PASS'
