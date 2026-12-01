@@ -1,10 +1,11 @@
--- WAKILISHA G2 / G3 live acceptance preflight, revised 1 December 2026.
+-- WAKILISHA G2 / G3 hosted acceptance preflight, revised 1 December 2026.
 -- READ ONLY. One SELECT statement, with custody and active-lease inventory.
 -- Intended ONLY for the authorized Supabase hosted Preview.
 -- This is a diagnosis, not approval to migrate, deploy, research, spend, or publish.
 -- Never call this proof of clean hosted migration replay or source permissions.
 -- The report exports no Note text, source contents, private URLs, or actor IDs.
--- Exact pass references remain diagnostics, not source-use or human authority.
+-- Exact pass references and worker-writer ACL flags are diagnostics, not
+-- proof of current source-use authority, real Artist evidence or signed review.
 
 with
 migration_history as (
@@ -16,6 +17,11 @@ g3_schema as (
   select
     (to_regclass('mizizi_private.chart_artist_origin_notes_v1') is not null) as notes_present,
     (to_regclass('mizizi_private.chart_artist_origin_reviews_v1') is not null) as reviews_present,
+    (to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)') is not null) as mizizi_machine_note_writer_present,
+    coalesce(has_function_privilege('service_role',to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)'),'EXECUTE'),false) as machine_note_service_role_execute_granted,
+    ((to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)') is not null)
+      and not coalesce(has_function_privilege('anon',to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)'),'EXECUTE'),false)
+      and not coalesce(has_function_privilege('authenticated',to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)'),'EXECUTE'),false)) as machine_note_anon_authenticated_execute_denied,
     (to_regprocedure('public.admin_mizizi_submit_chart_artist_origin_note_v1(uuid,uuid,integer,text,text,text,text,text,text,text,text,text,timestamptz,text)') is not null) as steward_note_writer_present,
     (to_regprocedure('public.admin_mizizi_review_chart_artist_origin_v1(uuid,integer,text,integer,uuid[],text,text,text,text,text)') is not null) as independent_review_rpc_present,
     (to_regprocedure('public.admin_mizizi_read_chart_artist_origin_v1(uuid,integer)') is not null) as steward_private_readback_present
@@ -239,11 +245,11 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v6',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v7',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
-   'matches_318_count_and_head_only', m.migration_count=318 and m.migration_head='20261130180823',
+   'matches_319_count_and_head_only', m.migration_count=319 and m.migration_head='20261201070201',
    'clean_migration_replay_proven', false
  ),
  'g3_custody',to_jsonb(g),
