@@ -80,7 +80,8 @@ latest_note_review as (
   order by note_id, revision desc
 ),
 -- A populated origin_pass_fingerprint and author_job_id are only
--- structural claims. Exact pass custody requires a real immutable pass row
+-- structural claims, and they belong to machine-authored Notes ONLY.
+-- Exact pass custody requires a real immutable pass row
 -- in the SAME job, case and workspace, and current case/subject digests.
 -- A sourced pass further requires a nonempty journaled sourceReceipts array.
 -- Neither test independently proves legal source rights or signed authorship.
@@ -200,32 +201,29 @@ note_review_summary as (
   select
     (select count(*)::integer from mizizi_private.desk_factual_notes_v1) as note_count,
     (select count(*)::integer from mizizi_private.desk_factual_note_reviews_v1) as review_event_count,
-    (count(*) filter (where r.decision='admitted'
+    -- The live G2 Note table enforces TWO DISJOINT authorship lanes:
+    -- human-authored => author_id IS NOT NULL and NO author_job_id/pass;
+    -- machine-authored => author_id IS NULL and job/pass must exist.
+    -- Combining human author/reviewer separation with machine job/pass
+    -- bindings is impossible by database CHECK, so v5's combined metrics
+    -- have been REMOVED, not relabeled as verified admissions.
+    (count(*) filter (where n.author_id is not null))::integer as human_authored_notes,
+    (count(*) filter (where n.author_id is null))::integer as machine_authored_notes,
+    (count(*) filter (where n.author_id is not null
+      and r.decision='admitted'
       and r.valid_until>clock_timestamp()
       and r.reviewer_id<>n.author_id
       and r.note_sha256=n.note_sha256))::integer as independent_current_admissions,
-    (count(*) filter (where r.decision='admitted'
-      and r.valid_until>clock_timestamp()
-      and r.reviewer_id<>n.author_id
-      and r.note_sha256=n.note_sha256
-      and n.origin_pass_fingerprint is not null
-      and n.author_job_id is not null))::integer as independent_job_bound_admissions,
-    (count(*) filter (where r.decision='admitted'
-      and r.valid_until>clock_timestamp()
-      and r.reviewer_id<>n.author_id
-      and r.note_sha256=n.note_sha256
-      and b.exact_immutable_pass_reference))::integer as independent_exact_pass_reference_admissions,
-    (count(*) filter (where r.decision='admitted'
-      and r.valid_until>clock_timestamp()
-      and r.reviewer_id<>n.author_id
-      and r.note_sha256=n.note_sha256
-      and b.exact_sourced_pass_reference))::integer as independent_exact_sourced_pass_reference_admissions,
-    (count(*) filter (where r.decision='admitted'
-      and r.valid_until>clock_timestamp()
-      and r.reviewer_id<>n.author_id
-      and r.note_sha256=n.note_sha256
+    -- Worker lane: historical immutable storage linkage ONLY.
+    -- Does not recheck current lease, grants, rights, source use, or
+    -- signed independent human review of a particular machine Note.
+    (count(*) filter (where n.author_id is null
+      and b.exact_immutable_pass_reference))::integer as machine_exact_pass_reference_notes,
+    (count(*) filter (where n.author_id is null
+      and b.exact_sourced_pass_reference))::integer as machine_exact_sourced_pass_reference_notes,
+    (count(*) filter (where n.author_id is null
       and b.exact_sourced_pass_reference
-      and cited.exact_original_note_cited_receipt_lineage))::integer as independent_exact_note_cited_receipt_admissions
+      and cited.exact_original_note_cited_receipt_lineage))::integer as machine_exact_note_cited_receipt_lineage_notes
   from mizizi_private.desk_factual_notes_v1 n
   left join latest_note_review r on r.note_id=n.note_id
   left join note_pass_reference b on b.note_id=n.note_id
@@ -241,7 +239,7 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v5',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v6',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
