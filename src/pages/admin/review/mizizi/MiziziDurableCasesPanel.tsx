@@ -3,11 +3,14 @@ import { useAdminUser } from "@/hooks/useAdminUser";
 import { useCallback, useEffect, useState } from "react";
 import { TextArea, TextField, Label } from "react-aria-components";
 import { WkButton } from "@/components/design-system/primitives/Button";
+import { WkCheckbox } from "@/components/design-system/primitives/Checkbox";
 import { WkTextField } from "@/components/design-system/primitives/Field";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { WkZonedTimestamp } from "@/components/data-viz/WkZonedTimestamp";
 import {
   beginMiziziCaseResearchV1,
+  beginMiziziChartCaseResearchV1,
+  CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
   bootstrapHeadquartersOwnerV1,
   canOfferInternalWorkspaceSetupV1,
   HeadquartersAuthorizationDeniedError,
@@ -144,6 +147,7 @@ export function MiziziDurableCasesPanel() {
   const [timeline,setTimeline] = useState<readonly HeadquartersCaseEvent[]>([]);
   const [timelineError,setTimelineError] = useState(false);
   const [transitionReason,setTransitionReason] = useState("");
+  const [chartResearchConsent,setChartResearchConsent] = useState(false);
   const [holdReason,setHoldReason] = useState("");
   const [bootstrapReason,setBootstrapReason] = useState("");
   const [busy,setBusy] = useState(false);
@@ -171,7 +175,7 @@ export function MiziziDurableCasesPanel() {
   const takeAction=async (job:()=>Promise<void>,success:string)=>{
     if(busy)return;
     setBusy(true);setNotice(null);
-    try {await job();setNotice(success);setSelectedCase(null);setTransitionReason("");setHoldReason("");reload();}
+    try {await job();setNotice(success);setSelectedCase(null);setTransitionReason("");setChartResearchConsent(false);setHoldReason("");reload();}
     catch(error){setNotice(error instanceof HeadquartersAuthorizationDeniedError
       ? "Your account is not authorized for that Headquarters action. No workspace changes were made."
       : "We could not confirm that change. Please check the recorded state before trying again.");}
@@ -263,14 +267,35 @@ export function MiziziDurableCasesPanel() {
             href={`/admin/review/queue?review=${encodeURIComponent(item.reviewId)}`}>Inspect Source Review</a> : null}
           {item.state==="open"&&item.stage==="triage" ? <div className="mt-3">
             <WkButton variant="soft" className="wk-button-sm" disabled={busy}
-              onClick={()=>{setSelectedCase(selectedCase===item.caseId?null:item.caseId);setTransitionReason("");}}>
+              onClick={()=>{setSelectedCase(selectedCase===item.caseId?null:item.caseId);setTransitionReason("");setChartResearchConsent(false);}}>
               {selectedCase===item.caseId?"Cancel Research Preparation":"Prepare Research"}</WkButton>
             {selectedCase===item.caseId ? <div className="mt-3 space-y-2">
-              <ReasonField value={transitionReason} onChange={setTransitionReason} label="Reason to Begin Research" />
-              <p className="text-[12px] text-wk-text-muted">This records the case stage. It does not approve a Registry change or queue a job by itself.</p>
-              <WkButton disabled={busy||!actionReason(transitionReason)} onClick={()=>void takeAction(async()=>{
-                await beginMiziziCaseResearchV1({caseId:item.caseId,expectedRevision:item.caseRevision,reason:transitionReason});
-              },"Research stage recorded in the case journal.")}>Confirm Research Stage</WkButton>
+              {item.claimFamily==="charts2_recording_investigation_v1" ? <>
+                <p className="text-[12px] text-wk-text-muted">
+                  This begins read-only investigation of the selected chart hypothesis.
+                  The current five-source evidence is checked before the transition.
+                  No research job, provider call, spending permission, Registry change or chart publication is approved.
+                </p>
+                <WkCheckbox checked={chartResearchConsent} disabled={busy}
+                  onChange={setChartResearchConsent}>
+                  {CHART_CASE_RESEARCH_ACKNOWLEDGEMENT}
+                </WkCheckbox>
+                <WkButton disabled={busy||!chartResearchConsent}
+                  onClick={()=>void takeAction(async()=>{
+                    await beginMiziziChartCaseResearchV1({
+                      caseId:item.caseId,expectedRevision:item.caseRevision,
+                      acknowledgement:CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
+                    });
+                  },"Chart research stage recorded. No worker or source access was authorized.")}>
+                  Confirm Chart Research Stage
+                </WkButton>
+              </> : <>
+                <ReasonField value={transitionReason} onChange={setTransitionReason} label="Reason to Begin Research" />
+                <p className="text-[12px] text-wk-text-muted">This records the case stage. It does not approve a Registry change or queue a job by itself.</p>
+                <WkButton disabled={busy||!actionReason(transitionReason)} onClick={()=>void takeAction(async()=>{
+                  await beginMiziziCaseResearchV1({caseId:item.caseId,expectedRevision:item.caseRevision,reason:transitionReason});
+                },"Research stage recorded in the case journal.")}>Confirm Research Stage</WkButton>
+              </>}
             </div> : null}
           </div> : null}
         </article>)}
