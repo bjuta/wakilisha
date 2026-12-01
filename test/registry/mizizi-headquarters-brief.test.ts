@@ -9,6 +9,10 @@ import { readFileSync } from "node:fs";
 import { projectMiziziReviewRootsV1 } from "../../src/services/miziziReviewRoots";
 import { selectOperatorReviewPageV1, selectReviewForInspectionV1 } from "../../src/services/operatorReviewSelection";
 import { ISSUE_1094_CASES, projectIssue1094Brief, type Issue1094ReviewFact, type Issue1094DecisionFact } from "../../src/services/miziziIssue1094Brief";
+import {
+  beginMiziziChartCaseResearchV1, CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
+  type HeadquartersRpc,
+} from "../../src/services/miziziDurableCases";
 
 vi.mock("@/lib/supabase", () => ({
   supabase: { from: () => { throw new Error("Unexpected live database access in unit test"); } },
@@ -667,5 +671,88 @@ describe("MIZIZI bounded media and zoned timestamp", () => {
     expect(source).toContain("The canonical source title outranks any slug-derived review label.");
     expect(source).toContain("<WkRecordingArtwork");
     expect(source).toContain("<WkZonedTimestamp");
+  });
+});
+
+
+describe("G3 Headquarters chart research transition authority", () => {
+  const caseId="28cfe960-aa60-4e7e-989f-7a0a13b4997c";
+  const workspaceId="84bb4e3b-96ea-4f08-9f3e-16e3e9b9b056";
+  const sha="a".repeat(64);
+  const preparation=()=>({
+    contract:"charts2-mizizi-admission-preparation/v1",
+    input_sha256:sha,server_verified_originals:5,total_positions:600,
+    group_count:497,research_dispatched:false,can_publish:false,
+  });
+  const authorized=()=>({
+    caseId,expectedRevision:1,acknowledgement:CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
+  });
+  const acceptedRpc=vi.fn<HeadquartersRpc>(async()=>({
+    data:{caseId,workspaceId,revision:2,state:"in_progress",stage:"research",
+      jobsDispatched:0,canPublish:false},
+    error:null,
+  }));
+
+  it("uses the G3 chart-only RPC with freshly verified original input and an exact human acknowledgment",async()=>{
+    const rpc=acceptedRpc.mockClear();
+    const read=vi.fn(async()=>preparation());
+    const result=await beginMiziziChartCaseResearchV1(authorized(),rpc,read);
+    expect(result).toEqual({caseId,revision:2,stage:"research"});
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("admin_mizizi_begin_chart_case_research_v1",{
+      p_case_id:caseId,p_expected_revision:1,p_expected_input_sha256:sha,
+      p_acknowledgement:CHART_CASE_RESEARCH_ACKNOWLEDGEMENT,
+    });
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain("admin_mizizi_begin_case_research_v1");
+  });
+
+  it("denies unsigned, stale or unverified inputs before attempting a chart transition",async()=>{
+    const rpc=acceptedRpc.mockClear();
+    const read=vi.fn(async()=>preparation());
+    await expect(beginMiziziChartCaseResearchV1(
+      {...authorized(),acknowledgement:""},
+      rpc,read,
+    )).rejects.toThrow(/authorization/);
+    expect(read).not.toHaveBeenCalled();
+    for(const malformed of [
+      {...preparation(),input_sha256:"not-a-hash"},
+      {...preparation(),server_verified_originals:4},
+      {...preparation(),total_positions:599},
+      {...preparation(),research_dispatched:true},
+      {...preparation(),can_publish:true},
+    ]){
+      await expect(beginMiziziChartCaseResearchV1(
+        authorized(),rpc,async()=>malformed,
+      )).rejects.toThrow(/preflight/);
+    }
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects ambiguous or stale SQL readback without replaying the request",async()=>{
+    const rpc=vi.fn<HeadquartersRpc>(async()=>({
+      data:{caseId,workspaceId,revision:2,state:"in_progress",stage:"research",
+        jobsDispatched:1,canPublish:false},error:null,
+    }));
+    await expect(beginMiziziChartCaseResearchV1(
+      authorized(),rpc,async()=>preparation(),
+    )).rejects.toThrow(/receipt/);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    const stale=vi.fn<HeadquartersRpc>(async()=>({
+      data:null,error:{code:"PT409",message:"Stale chart case revision"},
+    }));
+    await expect(beginMiziziChartCaseResearchV1(
+      authorized(),stale,async()=>preparation(),
+    )).rejects.toThrow(/Stale chart case revision/);
+    expect(stale).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps G3 and ordinary case research separate in the existing Headquarters UI",()=>{
+    const panel=readFileSync("src/pages/admin/review/mizizi/MiziziDurableCasesPanel.tsx","utf8");
+    expect(panel).toContain('item.claimFamily==="charts2_recording_investigation_v1"');
+    expect(panel).toContain("beginMiziziChartCaseResearchV1({");
+    expect(panel).toContain("beginMiziziCaseResearchV1({");
+    expect(panel).toContain("checked={chartResearchConsent}");
+    expect(panel).toContain("disabled={busy||!chartResearchConsent}");
   });
 });
