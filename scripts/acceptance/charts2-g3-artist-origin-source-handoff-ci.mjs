@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1,verifyG3ChartOriginCurrentSourceAuthorityV1}
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,prepareG3ChartArtistOriginFounderReviewHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1,verifyG3ChartOriginCurrentSourceAuthorityV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -351,4 +351,50 @@ test('a model-supplied source claim is not independent verification or G2 lease 
  await assert.rejects(go({...f,verifySourceCustody:b=>
   verifyG3ChartOriginCurrentSourceAuthorityV1({
    verifySources:null,job,binding:b,now:f.now})}),/SOURCE_RIGHTS_UNCONFIRMED/);
+});
+
+test('MIZIZI worker evidence goes to founder review without forging a human Note',async()=>{
+ const f=fixture();
+ const researchJobId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const researchWorkerId='mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+ const worker=async args=>prepareG3ChartArtistOriginFounderReviewHandoffV1(args);
+ const {originalNote,...withoutHumanNote}=f;
+ const result=await worker({...withoutHumanNote,researchJobId,researchWorkerId,
+  verifyLeasedCaseContext:async b=>b.evidenceMode==='mizizi_worker_for_founder_review_v1'&&
+   b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId,
+  verifyResearchJournal:async b=>b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId});
+ assert.equal(result.researcherKind,'mizizi_worker');
+ assert.equal(result.researchJobId,researchJobId);
+ assert.equal(result.researchWorkerId,researchWorkerId);
+ assert.equal(result.founderReviewRequired,true);
+ assert.equal(result.founderReviewCompleted,false);
+ assert.equal(result.humanOriginalNoteAuthored,false);
+ assert.equal(result.humanOriginalConsultationRequired,false);
+ assert.equal('originalNote' in result,false);
+ assert.equal('originalNoteSha256' in result,false);
+ assert.equal('p_acknowledgement' in result,false);
+ assert.equal(result.readyForAutomaticSubmission,false);
+ assert.equal(result.canPublish,false);
+ assert.equal(result.registryWrites,0);
+ assert.equal(result.chartEligibilityChanged,false);
+ await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId,
+  originalNote:'Do not pass a forged human original Note from MIZIZI.'}),/SOURCE_HANDOFF_SCOPE_DENIED/);
+ for(const patch of [{researchJobId:undefined},{researchWorkerId:'another-worker'},
+  {researchJobId:'ffffffff-ffff-4fff-8fff-ffffffffffff'}]){
+  await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId,...patch,
+   verifyLeasedCaseContext:async b=>b.researchJobId===researchJobId}),/SOURCE_HANDOFF_SCOPE_DENIED|LEASED_CASE_UNCONFIRMED/);
+ }
+ const rpc=async()=>({data:[],error:null});
+ const binding={contract:'charts2.g3.artist_origin_source_handoff.v1',
+  evidenceMode:'mizizi_worker_for_founder_review_v1',researchJobId,researchWorkerId,
+  caseId:f.currentCase.caseId,workspaceId:f.currentCase.workspaceId,
+  caseMembershipSha256:f.currentCase.membershipSha256,membershipSha256:f.membershipSha256,
+  observationSha256:f.currentCase.observationSha256,expectedRevision:f.currentCase.expectedRevision,
+  selectedPositions:f.currentCase.positions,
+  sourceId:f.sourceId,sourcePayloadSha256:'e'.repeat(64),sourceExcerptSha256:'a'.repeat(64),
+  researchPassFingerprint:'9'.repeat(64),researchPassOrdinal:1};
+ assert.equal(await verifyG3ChartOriginLeasedCaseContextV1({
+  serviceRpc:rpc,jobId:researchJobId,workerId:'mizizi-chart:ffffffff-ffff-4fff-8fff-ffffffffffff',binding}),false);
+ assert.equal(await verifyG3ChartOriginLeasedJournalV1({
+  serviceRpc:rpc,jobId:'ffffffff-ffff-4fff-8fff-ffffffffffff',workerId:researchWorkerId,binding}),false);
 });
