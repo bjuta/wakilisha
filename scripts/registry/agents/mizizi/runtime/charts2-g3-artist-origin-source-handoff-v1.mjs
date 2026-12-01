@@ -34,6 +34,14 @@ const url=x=>{
   !/(?:^|\.)(?:example\.(?:com|org|net)|local|internal|test|invalid|example|onion|lan|arpa)$/.test(u.hostname)&&u.href===x;
  }catch{return false;}
 };
+// An exact MIZIZI source receipt may contain a bounded public text anchor.
+ // Preserve it only for real worker evidence; human Note grammar is narrower.
+const journalCitationUrl=x=>{
+ if(url(x))return true;
+ if(typeof x!=='string')return false;
+ const idx=x.indexOf('#');
+ return idx>0&&/^#[A-Za-z0-9_./~%-]+$/.test(x.slice(idx))&&url(x.slice(0,idx));
+};
 function qualifyPrimary(manifestJsonText,membershipSha256,slot,current){
  const manifest=readG3SelectedPrimariesV1(manifestJsonText,membershipSha256);
  const member=manifest.primaries.find(x=>x.slot===slot);
@@ -300,7 +308,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   !text(s.lineageKey,8,500)||!text(s.authorityRef,8,500)||
   s.originKey==='custodian:restricted'||s.lineageKey==='custodian:restricted'||
   !bases.has(s.useBasis)||s.modelDisclosed!==true||
-  !validTime(s.observedAt,clock)||!url(s.citation)||
+  !validTime(s.observedAt,clock)||!(workerReview?journalCitationUrl(s.citation):url(s.citation))||
   !sourceExcerpt(s.excerpt)||/\[Source content withheld:/i.test(s.excerpt))
   fail('SOURCE_EVIDENCE_NOT_ADMITTED');
  const norm=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();

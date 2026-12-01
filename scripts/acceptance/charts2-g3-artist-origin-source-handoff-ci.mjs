@@ -457,3 +457,23 @@ test('only an explicit service-role RPC stores the qualified machine Note, never
   serviceRpc:async()=>{throw Error('ambiguous network')},handoff}),
   /MACHINE_NOTE_PERSISTENCE_UNCONFIRMED/);
 });
+
+test('MIZIZI retains the exact journal text anchor while manual human Note grammar stays strict',async()=>{
+ const f=fixture();
+ f.researchPass.sourceReceipts[0].citation='https://archive.org/details/recorded-artist-biography#plain_text';
+ const {originalNote,...worker}=f;
+ const machineResearchFinding='MIZIZI recorded a bounded country of origin research finding from this exact original source for founder review.';
+ const review=await prepareG3ChartArtistOriginFounderReviewHandoffV1({...worker,
+  researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  machineResearchFinding});
+ assert.equal(review.sourceLocator,f.researchPass.sourceReceipts[0].citation);
+ assert.equal(review.humanOriginalNoteAuthored,false);
+ await assert.rejects(prepareG3ChartArtistOriginSourceHandoffV1(f),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+ const x=fixture(),{originalNote:unused,...bad}=x;
+ bad.researchPass.sourceReceipts[0].citation='https://archive.org/details/artist#secret?token=bad';
+ await assert.rejects(prepareG3ChartArtistOriginFounderReviewHandoffV1({...bad,
+  researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  machineResearchFinding}),/SOURCE_EVIDENCE_NOT_ADMITTED/);
+});

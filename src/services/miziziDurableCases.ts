@@ -252,13 +252,17 @@ function originRole(value:unknown):HeadquartersOriginRole{
   throw new TypeError("Invalid Artist-origin credit role");
  return value as HeadquartersOriginRole;
 }
-function originSource(value:unknown):string{
+function originSource(value:unknown,allowMachineAnchor=false):string{
  const raw=originText(value,12,1000);
- if(!/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/.test(raw)||
+ const grammar=allowMachineAnchor?
+  /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+(#[A-Za-z0-9_./~%-]+)?$/:
+  /^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_./~%-]+$/;
+ if(!grammar.test(raw)||
     /%(2e|2f|5c|25|00)/i.test(raw)||/\/\.{1,2}(?:\/|$)/.test(raw))
   throw new TypeError("Invalid Artist-origin source URL");
  const parsed=new URL(raw);
- if(parsed.username||parsed.password||parsed.port||parsed.search||parsed.hash||
+ if(parsed.username||parsed.password||parsed.port||parsed.search||
+    (parsed.hash&&(!allowMachineAnchor||!/^#[A-Za-z0-9_./~%-]+$/.test(parsed.hash)))||
     parsed.hostname==="localhost"||parsed.hostname.endsWith(".local")||
     /^(?:\d{1,3}\.){3}\d{1,3}$/.test(parsed.hostname))
   throw new TypeError("Unsafe Artist-origin source URL");
@@ -313,7 +317,7 @@ export function projectHeadquartersChartArtistOriginV1(
    noteId,caseId:actualCase,creditKey,creditRole,
    artistDisplay:originText(n.artistDisplay,1,256),
    artistIdentitySha256:identity,claimedOriginIso2:origin,
-   consultationMethod:n.consultationMethod,sourceLocator:originSource(n.sourceLocator),
+   consultationMethod:n.consultationMethod,sourceLocator:originSource(n.sourceLocator,machine),
    sourcePayloadSha256:exactDigest(n.sourcePayloadSha256),
    originalNote:originText(n.originalNote,24,1200),noteSha256:exactDigest(n.noteSha256),
    observedAt:date(n.observedAt),authorId,authorJobId,authorWorkerId,

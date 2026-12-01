@@ -146,7 +146,7 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
    creditKey:"1".repeat(64),creditRole:"lead",artistDisplay:"International chart lead",
    artistIdentitySha256:"3".repeat(64),claimedOriginIso2:"US",
    consultationMethod:"autonomous_authorized_consultation",
-   sourceLocator:"https://archive.org/details/lead-origin",
+   sourceLocator:"https://archive.org/details/lead-origin#plain_text",
    sourcePayloadSha256:"e".repeat(64),
    originalNote:"MIZIZI researched the individually credited Artist and recorded a bounded country of origin hypothesis for founder review.",
    noteSha256:"f".repeat(64),observedAt:"2026-11-30T14:00:00Z",
@@ -168,6 +168,7 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
    registryWrites:0,publicExposure:false,notes:[workerNote],reviews:[review]};
   const read=(p:unknown)=>projectHeadquartersChartArtistOriginV1(p,caseId,2);
   const result=read(packet);
+  expect(result.notes[0].sourceLocator).toBe(workerNote.sourceLocator);
   expect(result.notes[0].authorId).toBeNull();
   expect(result.notes[0].authorJobId).toBe(workerNote.authorJobId);
   expect(result.reviews[0].reviewerId).toBe(reviewer);

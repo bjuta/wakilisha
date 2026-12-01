@@ -1709,6 +1709,51 @@ end $g2_existing_policy$;
   t:=pass::text;fp:=encode(sha256(convert_to(t,'UTF8')),'hex');
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'created' then raise exception 'STOP_AGENT_NOTE_APPEND';end if;
+  -- G3 machine Note and sole founder review, inside this disposable rollback.
+  declare machine_note jsonb;founder_review jsonb;private_read jsonb;machine_row jsonb;begin
+   machine_note:=public.mizizi_persist_chart_artist_origin_worker_note_v1(
+    ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+    fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+    'Synthetic separately credited chart lead',repeat('8',64),'US',
+    'MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.');
+   if machine_note->>'contract' is distinct from 'charts2.g3.artist_origin_worker_note.v1'
+    or machine_note->>'researchJobId' is distinct from ${q(job.job_id)}
+    or machine_note->>'researchWorkerId' is distinct from ${q(activeWorker)}
+    or machine_note->>'researchPassFingerprint' is distinct from fp
+    or machine_note->>'sourceId' is distinct from ${q(standingPageId)}
+    or machine_note->'founderReviewCompleted' is distinct from 'false'::jsonb
+   then raise exception 'STOP_G3_MIZIZI_WORKER_NOTE';end if;
+   reset role;
+   set local role authenticated;
+   perform set_config('request.jwt.claim.role','authenticated',true);
+   perform set_config('request.jwt.claim.sub',${q(first.id)},true);
+   perform set_config('request.jwt.claims',${q(JSON.stringify({role:"authenticated",sub:first.id}))},true);
+   founder_review:=public.admin_mizizi_review_chart_artist_origin_v1(
+    ${q(pairedId)}::uuid,2,repeat('9',64),0,
+    array[(machine_note->>'noteId')::uuid],
+    'supported','US','ci:g3:mizizi-worker-founder-review',
+    'The founder independently examined this MIZIZI research record, its exact source and credited Artist before making the country assessment.',
+    'I independently checked this Artist credit, origin evidence, source permissions and exact notes; I did not author these notes and I authorize no Registry changes.');
+   if founder_review->>'reviewerId' is distinct from ${q(first.id)}
+     or founder_review->>'originIso2' is distinct from 'US'
+     or founder_review->'registryWrites' is distinct from '0'::jsonb
+   then raise exception 'STOP_G3_FOUNDER_SIGNED_WORKER_REVIEW';end if;
+   private_read:=public.admin_mizizi_read_chart_artist_origin_v1(${q(pairedId)}::uuid,2);
+   select value into machine_row from jsonb_array_elements(private_read->'notes')
+    where value->>'noteId'=machine_note->>'noteId';
+   if machine_row is null or machine_row->'authorId' is distinct from 'null'::jsonb
+    or machine_row->>'authorJobId' is distinct from ${q(job.job_id)}
+    or machine_row->>'originPassFingerprint' is distinct from fp
+    or machine_row->>'originSourceId' is distinct from ${q(standingPageId)}
+    or private_read->'registryWrites' is distinct from '0'::jsonb
+   then raise exception 'STOP_G3_WORKER_AUTHOR_PRIVATE_READBACK';end if;
+   reset role;
+   set local role service_role;
+   perform set_config('request.jwt.claim.role','service_role',true);
+   perform set_config('request.jwt.claims','{"role":"service_role"}',true);
+   raise notice 'WK_AUTH_G3_MIZIZI_SOURCE_FOUNDER_SIGNED_REVIEW=PASS';
+  end;
+
   select r.outcome into strict outcome from public.mizizi_append_research_pass_v1(${q(job.job_id)}::uuid,${q(activeWorker)},t,fp,null) r;
   if outcome is distinct from 'replayed' then raise exception 'STOP_AGENT_NOTE_REPLAY';end if;
   packet:=public.mizizi_read_desk_factual_notes_v1(${j(scope)});
