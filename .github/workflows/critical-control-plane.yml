@@ -36,30 +36,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # One-time filename mint for the reviewed MIZIZI-evidence -> founder
-      # SQL route. Unlinked scratch only; remove before the final candidate.
-      - name: Install pinned CLI for isolated G3 machine-review filename
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.107.0
-
-      - name: Mint canonical G3 MIZIZI evidence review filename (unlinked)
-        shell: bash
-        env:
-          SUPABASE_ACCESS_TOKEN: ""
-          SUPABASE_PROJECT_REF: ""
-        run: |
-          set -euo pipefail
-          test ! -e supabase/.temp/project-ref
-          tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
-          mkdir -p "$tmp/supabase/migrations"
-          cp supabase/config.toml "$tmp/supabase/config.toml"
-          (cd "$tmp" && supabase migration new charts2_g3_mizizi_worker_review_v1)
-          paths=("$tmp"/supabase/migrations/*_charts2_g3_mizizi_worker_review_v1.sql)
-          test "${#paths[@]}" -eq 1
-          echo "WK_G3_MIZIZI_REVIEW_MINTED=$(basename "${paths[0]}")"
-
       - name: Use Node.js
         uses: actions/setup-node@v4
         with:

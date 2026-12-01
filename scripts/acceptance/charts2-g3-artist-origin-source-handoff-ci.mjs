@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,prepareG3ChartArtistOriginFounderReviewHandoffV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1,verifyG3ChartOriginCurrentSourceAuthorityV1}
+import {planG3ChartArtistOriginResearchV1,prepareG3ChartArtistOriginSourceHandoffV1,prepareG3ChartArtistOriginFounderReviewHandoffV1,persistG3ChartArtistOriginWorkerEvidenceV1,verifyG3ChartOriginLeasedJournalV1,verifyG3ChartOriginLeasedCaseContextV1,verifyG3ChartOriginCurrentSourceAuthorityV1}
  from '../registry/agents/mizizi/runtime/charts2-g3-artist-origin-source-handoff-v1.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',wid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -359,7 +359,8 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
  const researchWorkerId='mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
  const worker=async args=>prepareG3ChartArtistOriginFounderReviewHandoffV1(args);
  const {originalNote,...withoutHumanNote}=f;
- const result=await worker({...withoutHumanNote,researchJobId,researchWorkerId,
+ const machineResearchFinding='MIZIZI independently researched the credited Artist and recorded this original summary of the cited biographical source for founder review.';
+ const result=await worker({...withoutHumanNote,researchJobId,researchWorkerId,machineResearchFinding,
   verifyLeasedCaseContext:async b=>b.evidenceMode==='mizizi_worker_for_founder_review_v1'&&
    b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId,
   verifyResearchJournal:async b=>b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId});
@@ -369,6 +370,8 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
  assert.equal(result.founderReviewRequired,true);
  assert.equal(result.founderReviewCompleted,false);
  assert.equal(result.humanOriginalNoteAuthored,false);
+ assert.equal(result.researchFinding,machineResearchFinding);
+ assert.equal(result.researchFindingSha256,sha(machineResearchFinding));
  assert.equal(result.humanOriginalConsultationRequired,false);
  assert.equal('originalNote' in result,false);
  assert.equal('originalNoteSha256' in result,false);
@@ -378,10 +381,16 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
  assert.equal(result.registryWrites,0);
  assert.equal(result.chartEligibilityChanged,false);
  await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId,
-  originalNote:'Do not pass a forged human original Note from MIZIZI.'}),/SOURCE_HANDOFF_SCOPE_DENIED/);
+  originalNote:'Do not pass a forged human original Note from MIZIZI.',
+  machineResearchFinding}),/SOURCE_HANDOFF_SCOPE_DENIED/);
+ await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId}),
+  /SOURCE_HANDOFF_SCOPE_DENIED/);
+ const duplicated=fixture();duplicated.researchPass.sourceReceipts[0].excerpt=machineResearchFinding;
+ await assert.rejects(worker({...duplicated,originalNote:undefined,
+  machineResearchFinding,researchJobId,researchWorkerId}),/SOURCE_VERBATIM_NOT_ORIGINAL/);
  for(const patch of [{researchJobId:undefined},{researchWorkerId:'another-worker'},
   {researchJobId:'ffffffff-ffff-4fff-8fff-ffffffffffff'}]){
-  await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId,...patch,
+  await assert.rejects(worker({...withoutHumanNote,machineResearchFinding,researchJobId,researchWorkerId,...patch,
    verifyLeasedCaseContext:async b=>b.researchJobId===researchJobId}),/SOURCE_HANDOFF_SCOPE_DENIED|LEASED_CASE_UNCONFIRMED/);
  }
  const rpc=async()=>({data:[],error:null});
@@ -397,4 +406,54 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
   serviceRpc:rpc,jobId:researchJobId,workerId:'mizizi-chart:ffffffff-ffff-4fff-8fff-ffffffffffff',binding}),false);
  assert.equal(await verifyG3ChartOriginLeasedJournalV1({
   serviceRpc:rpc,jobId:'ffffffff-ffff-4fff-8fff-ffffffffffff',workerId:researchWorkerId,binding}),false);
+});
+
+test('only an explicit service-role RPC stores the qualified machine Note, never a founder review',async()=>{
+ const base=fixture(),{originalNote,...worker}=base;
+ const handoff=await prepareG3ChartArtistOriginFounderReviewHandoffV1({
+  ...worker,machineResearchFinding:
+   'MIZIZI researched the exact credited Artist and recorded an original bounded country-of-origin claim for the sole founder to evaluate.',
+  researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'});
+ const noteId='88888888-8888-4888-8888-888888888888';
+ const receipt={
+  contract:'charts2.g3.artist_origin_worker_note.v1',
+  noteId,noteSha256:'a'.repeat(64),
+  caseId:handoff.caseId,creditKey:handoff.creditKey,
+  researcherKind:'mizizi_worker',
+  researchJobId:handoff.researchJobId,researchWorkerId:handoff.researchWorkerId,
+  researchPassFingerprint:handoff.journalPassFingerprint,
+  sourceId:handoff.sourceId,founderReviewRequired:true,
+  founderReviewCompleted:false,registryWrites:0,chartEligibilityChanged:false,
+  canPublish:false};
+ let invocations=0;
+ const rpc=async(name,args)=>{
+  invocations++;
+  assert.equal(name,'mizizi_persist_chart_artist_origin_worker_note_v1');
+  assert.equal(args.p_job_id,handoff.researchJobId);
+  assert.equal(args.p_worker_id,handoff.researchWorkerId);
+  assert.equal(args.p_note_text,handoff.researchFinding);
+  assert.equal(args.p_pass_fingerprint,handoff.journalPassFingerprint);
+  assert.equal(args.p_source_id,handoff.sourceId);
+  assert.equal('p_acknowledgement' in args,false);
+  return {data:receipt,error:null};
+ };
+ const result=await persistG3ChartArtistOriginWorkerEvidenceV1({serviceRpc:rpc,handoff});
+ assert.equal(invocations,1);
+ assert.equal(result.noteId,noteId);
+ assert.equal(result.founderReviewCompleted,false);
+ assert.equal(result.canPublish,false);
+ const tampered={...handoff,researchFinding:'tampered finding'};
+ await assert.rejects(persistG3ChartArtistOriginWorkerEvidenceV1({serviceRpc:rpc,handoff:tampered}),
+  /MACHINE_NOTE_PERSISTENCE_SCOPE_DENIED/);
+ assert.equal(invocations,1);
+ for(const value of [null,{...receipt,founderReviewCompleted:true},
+  {...receipt,researchJobId:'ffffffff-ffff-4fff-8fff-ffffffffffff'}]){
+  await assert.rejects(persistG3ChartArtistOriginWorkerEvidenceV1({
+   serviceRpc:async()=>({data:value,error:null}),handoff}),/MACHINE_NOTE_PERSISTENCE_UNCONFIRMED/);
+ }
+ assert.equal(invocations,1);
+ await assert.rejects(persistG3ChartArtistOriginWorkerEvidenceV1({
+  serviceRpc:async()=>{throw Error('ambiguous network')},handoff}),
+  /MACHINE_NOTE_PERSISTENCE_UNCONFIRMED/);
 });

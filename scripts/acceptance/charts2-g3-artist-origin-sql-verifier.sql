@@ -52,6 +52,17 @@ begin
  if exists(select 1 from mizizi_private.chart_artist_origin_notes_v1)
     or exists(select 1 from mizizi_private.chart_artist_origin_reviews_v1)
  then raise exception 'WK_G3_ORIGIN_UNEXPECTED_SEED_OR_MUTATION';end if;
+ if not exists(select 1 from pg_attribute where attrelid=table_notes and attname='author_job_id'
+    and attnum>0 and not attisdropped)
+    or to_regprocedure('public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)') is null
+    or has_function_privilege('anon',
+      'public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)','EXECUTE')
+    or has_function_privilege('authenticated',
+      'public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)','EXECUTE')
+    or not has_function_privilege('service_role',
+      'public.mizizi_persist_chart_artist_origin_worker_note_v1(uuid,text,uuid,text,uuid,text,text,text,text,text,text)','EXECUTE')
+ then raise exception 'WK_G3_MIZIZI_WORKER_NOTE_CUSTODY_MISSING';end if;
+ raise notice 'WK_G3_MIZIZI_RESEARCHER_TO_FOUNDER_REVIEW_SQL=PASS';
  raise notice 'WK_G3_CHART_ONLY_ARTIST_ORIGIN_SQL_CUSTODY=PASS';
 end $g3_verify$;
 rollback;

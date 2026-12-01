@@ -209,9 +209,11 @@ export type HeadquartersOriginDisposition="supported"|"conflicted"|"unknown";
 export type HeadquartersOriginNote=Readonly<{
  noteId:string;caseId:string;creditKey:string;creditRole:HeadquartersOriginRole;
  artistDisplay:string;artistIdentitySha256:string|null;claimedOriginIso2:string|null;
- consultationMethod:"manual_public_consultation"|"manual_first_party_consultation";
+ consultationMethod:"manual_public_consultation"|"manual_first_party_consultation"|"autonomous_authorized_consultation";
  sourceLocator:string;sourcePayloadSha256:string;originalNote:string;
- noteSha256:string;observedAt:string;authorId:string;
+ noteSha256:string;observedAt:string;authorId:string|null;
+ authorJobId:string|null;authorWorkerId:string|null;
+ originPassFingerprint:string|null;originSourceId:string|null;
 }>;
 export type HeadquartersOriginReview=Readonly<{
  creditKey:string;reviewRevision:number;artistDisplay:string;creditRole:HeadquartersOriginRole;
@@ -292,9 +294,21 @@ export function projectHeadquartersChartArtistOriginV1(
      (creditRole==="unresolved")!==(identity===null)||
      (identity===null&&origin!==null))
    throw new TypeError("Unbound Artist-origin claim or duplicate note");
-  if(n.consultationMethod!=="manual_public_consultation"&&
-     n.consultationMethod!=="manual_first_party_consultation")
-   throw new TypeError("Unknown Artist-origin consultation method");
+  const machine=n.consultationMethod==="autonomous_authorized_consultation";
+  const authorId=n.authorId===null?null:uuid(n.authorId);
+  const authorJobId=n.authorJobId==null?null:uuid(n.authorJobId);
+  const authorWorkerId=n.authorWorkerId==null?null:n.authorWorkerId;
+  const originPassFingerprint=n.originPassFingerprint==null?null:exactDigest(n.originPassFingerprint);
+  const originSourceId=n.originSourceId==null?null:uuid(n.originSourceId);
+  if(!(machine||n.consultationMethod==="manual_public_consultation"||
+     n.consultationMethod==="manual_first_party_consultation")||
+     (machine ? authorId!==null||authorJobId===null||
+       typeof authorWorkerId!=="string"||
+       !/^mizizi-chart:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(authorWorkerId)||
+       originPassFingerprint===null||originSourceId===null
+       : authorId===null||authorJobId!==null||authorWorkerId!==null||
+         originPassFingerprint!==null||originSourceId!==null))
+   throw new TypeError("Artist-origin original researcher attribution mismatch");
   const note:HeadquartersOriginNote=Object.freeze({
    noteId,caseId:actualCase,creditKey,creditRole,
    artistDisplay:originText(n.artistDisplay,1,256),
@@ -302,7 +316,8 @@ export function projectHeadquartersChartArtistOriginV1(
    consultationMethod:n.consultationMethod,sourceLocator:originSource(n.sourceLocator),
    sourcePayloadSha256:exactDigest(n.sourcePayloadSha256),
    originalNote:originText(n.originalNote,24,1200),noteSha256:exactDigest(n.noteSha256),
-   observedAt:date(n.observedAt),authorId:uuid(n.authorId),
+   observedAt:date(n.observedAt),authorId,authorJobId,authorWorkerId,
+   originPassFingerprint,originSourceId,
   });
   byId.set(noteId,note);return note;
  });

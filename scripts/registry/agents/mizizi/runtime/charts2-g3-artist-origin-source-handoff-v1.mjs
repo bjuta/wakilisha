@@ -266,7 +266,7 @@ export function planG3ChartArtistOriginResearchV1({
 export async function prepareG3ChartArtistOriginSourceHandoffV1({
  manifestJsonText,membershipSha256,slot,currentCase,creditKey,
  researchPass,sourceId,proposedOriginIso2,originalNote,evidenceMode,
- researchJobId,researchWorkerId,
+ researchJobId,researchWorkerId,machineResearchFinding,
  readCurrentCase,verifyLeasedCaseContext,verifyResearchJournal,verifySourceCustody,verifyArtistCredit,
  now=Date.now
 }={}){
@@ -274,6 +274,7 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  const workerReview=evidenceMode===mzMode;
  if((evidenceMode!==undefined&&!workerReview)||
    (workerReview&&(!UUID.test(researchJobId)||!chartWorker.test(researchWorkerId)||
+    !text(machineResearchFinding,24,1200)||
     (originalNote!==undefined&&originalNote!==null)))||
    (!workerReview&&(researchJobId!==undefined||researchWorkerId!==undefined)))
   fail('SOURCE_HANDOFF_SCOPE_DENIED');
@@ -303,10 +304,10 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   !sourceExcerpt(s.excerpt)||/\[Source content withheld:/i.test(s.excerpt))
   fail('SOURCE_EVIDENCE_NOT_ADMITTED');
  const norm=x=>x.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
- const words=workerReview?'':norm(originalNote),source=norm(s.excerpt);
- // Only human-authored notes undergo the paraphrase guard. MIZIZI's
- // research packet MUST NOT claim to contain a human original Note.
- if(!workerReview&&words.length>=64&&source.length>=64){
+ const words=norm(workerReview?machineResearchFinding:originalNote),source=norm(s.excerpt);
+ // Machine-authored findings and human notes must NOT copy source text.
+ // The worker packet still cannot claim a human-original Note.
+ if(words.length>=64&&source.length>=64){
   for(let i=0;i+64<=source.length;i++)if(words.includes(source.slice(i,i+64)))
    fail('SOURCE_VERBATIM_NOT_ORIGINAL');
  }
@@ -363,7 +364,10 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
   proposedOriginIso2,originStatus:proposedOriginIso2===null?'source_consulted_unknown':'unverified_source_claim',
   ...(workerReview?
    {evidenceMode:mzMode,researcherKind:'mizizi_worker',
-    researchJobId,researchWorkerId,founderReviewRequired:true,
+    researchJobId,researchWorkerId,
+    researchFinding:machineResearchFinding,
+    researchFindingSha256:sha(machineResearchFinding),
+    founderReviewRequired:true,
     founderReviewCompleted:false,humanOriginalNoteAuthored:false}:
    {originalNote,originalNoteSha256:sha(originalNote)}),
   sourceLocator:s.citation,sourcePayloadSha256:s.payloadFingerprint,
@@ -383,4 +387,70 @@ export async function prepareG3ChartArtistOriginFounderReviewHandoffV1(input={})
  return prepareG3ChartArtistOriginSourceHandoffV1({
   ...input,evidenceMode:mzMode,originalNote:input.originalNote,
  });
+}
+
+/**
+ * Explicitly persist a MIZIZI-authored finding after the trusted worker
+ * has already qualified its leased case, pass, source custody and credit.
+ * The SQL RPC independently rechecks all of those authorities under the
+ * actual SERVICE ROLE and stores an immutable MACHINE Note. It does not
+ * create or attest a human original Note, and NEVER reviews on behalf of
+ * the sole founder. An ambiguous response is not retried.
+ */
+export async function persistG3ChartArtistOriginWorkerEvidenceV1({serviceRpc,handoff}={}){
+ if(typeof serviceRpc!=='function'||!object(handoff)||
+  handoff.contract!==G3_ORIGIN_SOURCE_HANDOFF_CONTRACT||
+  handoff.evidenceMode!==mzMode||handoff.researcherKind!=='mizizi_worker'||
+  !UUID.test(handoff.caseId)||!UUID.test(handoff.researchJobId)||
+  !chartWorker.test(handoff.researchWorkerId)||
+  !SHA.test(handoff.journalPassFingerprint)||!UUID.test(handoff.sourceId)||
+  !SHA.test(handoff.creditKey)||!roles.has(handoff.role)||
+  handoff.role==='unresolved'||!text(handoff.artistDisplay,1,256)||
+  !SHA.test(handoff.artistIdentitySha256)||
+  (handoff.proposedOriginIso2!==null&&!validG3ArtistOriginIso2V1(handoff.proposedOriginIso2))||
+  !text(handoff.researchFinding,24,1200)||
+  handoff.researchFindingSha256!==sha(handoff.researchFinding)||
+  handoff.founderReviewRequired!==true||handoff.founderReviewCompleted!==false||
+  handoff.humanOriginalNoteAuthored!==false||
+  handoff.readyForAutomaticSubmission!==false||
+  handoff.registryWrites!==0||handoff.chartEligibilityChanged!==false||
+  handoff.canPublish!==false||'originalNote' in handoff||
+  'p_acknowledgement' in handoff)
+  fail('MACHINE_NOTE_PERSISTENCE_SCOPE_DENIED');
+ const args=Object.freeze({
+  p_job_id:handoff.researchJobId,p_worker_id:handoff.researchWorkerId,
+  p_case_id:handoff.caseId,p_pass_fingerprint:handoff.journalPassFingerprint,
+  p_source_id:handoff.sourceId,p_credit_key:handoff.creditKey,
+  p_credit_role:handoff.role,p_artist_display:handoff.artistDisplay,
+  p_artist_identity_sha256:handoff.artistIdentitySha256,
+  p_claimed_origin_iso2:handoff.proposedOriginIso2,
+  p_note_text:handoff.researchFinding,
+ });
+ let result;
+ try{
+  const response=await serviceRpc('mizizi_persist_chart_artist_origin_worker_note_v1',args);
+  if(!response||response.error||!object(response.data))
+   fail('MACHINE_NOTE_PERSISTENCE_UNCONFIRMED');
+  result=response.data;
+ }catch{fail('MACHINE_NOTE_PERSISTENCE_UNCONFIRMED');}
+ if(result.contract!=='charts2.g3.artist_origin_worker_note.v1'||
+  !UUID.test(result.noteId)||!SHA.test(result.noteSha256)||
+  result.caseId!==handoff.caseId||result.creditKey!==handoff.creditKey||
+  result.researcherKind!=='mizizi_worker'||
+  result.researchJobId!==handoff.researchJobId||
+  result.researchWorkerId!==handoff.researchWorkerId||
+  result.researchPassFingerprint!==handoff.journalPassFingerprint||
+  result.sourceId!==handoff.sourceId||
+  result.founderReviewRequired!==true||result.founderReviewCompleted!==false||
+  result.registryWrites!==0||result.chartEligibilityChanged!==false||
+  result.canPublish!==false)
+  fail('MACHINE_NOTE_PERSISTENCE_UNCONFIRMED');
+ return Object.freeze({contract:'charts2.g3.mizizi_worker_founder_review_handoff.v1',
+  noteId:result.noteId,noteSha256:result.noteSha256,
+  researcherKind:'mizizi_worker',
+  researcherJobId:result.researchJobId,researcherWorkerId:result.researchWorkerId,
+  caseId:result.caseId,creditKey:result.creditKey,
+  sourceId:result.sourceId,researchPassFingerprint:result.researchPassFingerprint,
+  founderReviewRequired:true,founderReviewCompleted:false,
+  registryWrites:0,chartEligibilityChanged:false,canPublish:false});
 }

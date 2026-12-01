@@ -636,6 +636,20 @@ export async function verifyCharts2RealJwtRegistryV1({
   const submit="admin_mizizi_submit_chart_artist_origin_note_v1",
    review="admin_mizizi_review_chart_artist_origin_v1",
    read="admin_mizizi_read_chart_artist_origin_v1";
+  // MIZIZI machine evidence writer is NEVER callable by a signed human
+  // founder or subscriber. It is service-role-only and independently rechecks
+  // the exact lease, immutable pass and live Desk source custody.
+  const workerWrite="mizizi_persist_chart_artist_origin_worker_note_v1";
+  const workerWriteArgs={p_job_id:randomUUID(),p_worker_id:"mizizi-chart:"+randomUUID(),
+   p_case_id:pairedId,p_pass_fingerprint:"a".repeat(64),p_source_id:randomUUID(),
+   p_credit_key:"1".repeat(64),p_credit_role:"lead",
+   p_artist_display:"Synthetic chart credited Artist",
+   p_artist_identity_sha256:"b".repeat(64),p_claimed_origin_iso2:"US",
+   p_note_text:"Synthetic original MIZIZI worker research finding; not personally authored by the founder."};
+  denied(await subscriber.rpc(workerWrite,workerWriteArgs),"42501",
+   "STOP_G3_WORKER_NOTE_SUBSCRIBER_DENIED");
+  denied(await first.user.rpc(workerWrite,workerWriteArgs),"42501",
+   "STOP_G3_WORKER_NOTE_FOUNDER_CANNOT_IMPERSONATE_WORKER");
   const noteAck="I personally consulted a permitted source and wrote this original Artist-origin note; source metadata alone does not establish the Artist country of origin.";
   const reviewAck="I independently checked this Artist credit, origin evidence, source permissions and exact notes; I did not author these notes and I authorize no Registry changes.";
   const beforeOrigin=proof();

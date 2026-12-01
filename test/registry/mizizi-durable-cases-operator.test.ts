@@ -139,6 +139,45 @@ describe("Authenticated durable Headquarters read and governed commands",()=>{
    .rejects.toThrow("Headquarters authorization denied");
   await expect(loadHeadquartersChartArtistOriginV1(caseId,2,rpcFixture(null))).rejects.toThrow();
  });
+ it("parses genuine MIZIZI worker-authored origin evidence without inventing a human author",()=>{
+  const author="11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa",reviewer="22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const workerNote={
+   noteId:"11111111-1111-4111-8111-111111111111",caseId,
+   creditKey:"1".repeat(64),creditRole:"lead",artistDisplay:"International chart lead",
+   artistIdentitySha256:"3".repeat(64),claimedOriginIso2:"US",
+   consultationMethod:"autonomous_authorized_consultation",
+   sourceLocator:"https://archive.org/details/lead-origin",
+   sourcePayloadSha256:"e".repeat(64),
+   originalNote:"MIZIZI researched the individually credited Artist and recorded a bounded country of origin hypothesis for founder review.",
+   noteSha256:"f".repeat(64),observedAt:"2026-11-30T14:00:00Z",
+   authorId:null,authorJobId:"dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+   authorWorkerId:"mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+   originPassFingerprint:"a".repeat(64),
+   originSourceId:"ffffffff-ffff-4fff-8fff-ffffffffffff"
+  };
+  const review={creditKey:workerNote.creditKey,reviewRevision:1,
+   artistDisplay:workerNote.artistDisplay,creditRole:"lead",
+   artistIdentitySha256:workerNote.artistIdentitySha256,
+   disposition:"supported",originIso2:"US",noteIds:[workerNote.noteId],
+   reviewerId:reviewer,reviewRef:"ci:mizizi-worker-founder-review",
+   reviewNote:"The founder independently reviewed the original MIZIZI worker evidence and separately signed this exact Artist origin assessment.",
+   recordedAt:"2026-11-30T15:00:00Z"};
+  const packet={contract:"charts2.g3.artist_origin_private_readback.v1",
+   caseId,workspaceId,expectedRevision:2,membershipSha256:"a".repeat(64),
+   observationSha256:"b".repeat(64),originPolicy:"informational_non_blocking",
+   registryWrites:0,publicExposure:false,notes:[workerNote],reviews:[review]};
+  const read=(p:unknown)=>projectHeadquartersChartArtistOriginV1(p,caseId,2);
+  const result=read(packet);
+  expect(result.notes[0].authorId).toBeNull();
+  expect(result.notes[0].authorJobId).toBe(workerNote.authorJobId);
+  expect(result.reviews[0].reviewerId).toBe(reviewer);
+  for(const wrong of [
+   {authorId:author},{authorJobId:null},{originPassFingerprint:null},
+   {originSourceId:null},{authorWorkerId:"unknown-worker"},
+   {consultationMethod:"manual_public_consultation"}
+  ]) expect(()=>read({...packet,notes:[{...workerNote,...wrong}]})).toThrow();
+  expect(()=>read({...packet,reviews:[{...review,reviewerId:null}]})).toThrow();
+ });
  it("paginates a live case ledger without inventing additional cases",async()=>{
   const full=Array.from({length:100},(_,i)=>({...recorded,
     caseId:`${String(i).padStart(8,"0")}-bbbb-4bbb-bbbb-bbbbbbbbbbbb`,
