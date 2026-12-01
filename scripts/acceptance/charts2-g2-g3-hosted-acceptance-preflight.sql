@@ -4,14 +4,29 @@
 -- This is a diagnosis, not approval to migrate, deploy, research, spend, or publish.
 -- Never call this proof of clean hosted migration replay or source permissions.
 -- The report exports no Note text, source contents, private URLs, or actor IDs.
--- Exact pass references and worker-writer ACL flags are diagnostics, not
--- proof of current source-use authority, real Artist evidence or signed review.
+-- Exact pass references, named object presence and worker-writer ACL flags
+-- are diagnostics, not proof of equivalent migration definitions, current
+-- source-use authority, real Artist evidence or signed review.
 
 with
 migration_history as (
   select count(*)::integer as migration_count,
-         max(version)::text as migration_head
+         max(version)::text as migration_head,
+         (count(*) filter(where version='20261130130341')>0) as migration_315_recorded,
+         (count(*) filter(where version='20261130155124')>0) as migration_316_recorded
   from supabase_migrations.schema_migrations
+),
+-- A hot-repaired Preview can carry future objects without their canonical
+-- migration history. Presence is NOT a check of migration-definition equality.
+g2_unrecorded_object_drift as (
+  select
+    (not m.migration_315_recorded and
+     to_regprocedure('public.admin_mizizi_owner_attest_factual_note_v1(uuid,text,integer,text,text)') is not null)
+       as unrecorded_315_owner_attestation_writer,
+    (not m.migration_316_recorded and
+     to_regclass('mizizi_private.chart_zero_model_worker_grants_v1') is not null)
+       as unrecorded_316_zero_model_grant_table
+  from migration_history m
 ),
 g3_schema as (
   select
@@ -245,11 +260,15 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v7',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v8',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
    'matches_319_count_and_head_only', m.migration_count=319 and m.migration_head='20261201070201',
+   'unrecorded_315_owner_attestation_writer', d.unrecorded_315_owner_attestation_writer,
+   'unrecorded_316_zero_model_grant_table', d.unrecorded_316_zero_model_grant_table,
+   'named_g2_objects_outside_migration_history_detected',
+      (d.unrecorded_315_owner_attestation_writer or d.unrecorded_316_zero_model_grant_table),
    'clean_migration_replay_proven', false
  ),
  'g3_custody',to_jsonb(g),
@@ -261,7 +280,7 @@ select jsonb_build_object(
  'g1_authority', (select to_jsonb(s) from shortlist s),
  'hosted_g3_live_acceptance_proven',false
 ) as acceptance_preflight
-from migration_history m cross join g3_schema g
+from migration_history m cross join g2_unrecorded_object_drift d cross join g3_schema g
 cross join desk_source_custody_summary source_rights
 cross join chart_worker_summary workers
 cross join chart_credit_inventory credits
