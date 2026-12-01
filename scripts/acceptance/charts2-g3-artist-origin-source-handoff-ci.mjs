@@ -49,6 +49,17 @@ function fixture(){
  sourceId:sid,proposedOriginIso2:'US',originalNote,...deps,calls};
 }
 const go=async(f)=>prepareG3ChartArtistOriginSourceHandoffV1(f);
+// Explicit immutable journal entry: Artist identity, country and exact source.
+const withOriginFinding=(f,statement)=>{
+ const credit=f.currentCase.creditSubjects.find(c=>c.creditKey===f.creditKey);
+ if(!credit)throw Error('missing synthetic credited Artist');
+ const finding={evidenceKind:'artist_country_of_origin',
+  statement,creditKey:credit.creditKey,creditRole:credit.role,
+  artistDisplay:credit.artistDisplay,
+  artistIdentitySha256:credit.artistIdentitySha256,
+  claimedOriginIso2:f.proposedOriginIso2,sourceIds:[f.sourceId],consultationIds:[]};
+ return {...f,researchPass:{...f.researchPass,findings:[finding]}};
+};
 test('plans distinct lead and featured origin research; unresolved combined label remains unknown',()=>{
  const f=fixture(),p=planG3ChartArtistOriginResearchV1(f);
  assert.equal(p.tasks.length,3);assert.equal(p.tasks[0].role,'lead');
@@ -360,7 +371,7 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
  const worker=async args=>prepareG3ChartArtistOriginFounderReviewHandoffV1(args);
  const {originalNote,...withoutHumanNote}=f;
  const machineResearchFinding='MIZIZI independently researched the credited Artist and recorded this original summary of the cited biographical source for founder review.';
- const result=await worker({...withoutHumanNote,researchJobId,researchWorkerId,machineResearchFinding,
+ const result=await worker({...withOriginFinding(withoutHumanNote,machineResearchFinding),researchJobId,researchWorkerId,machineResearchFinding,
   verifyLeasedCaseContext:async b=>b.evidenceMode==='mizizi_worker_for_founder_review_v1'&&
    b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId,
   verifyResearchJournal:async b=>b.researchJobId===researchJobId&&b.researchWorkerId===researchWorkerId});
@@ -386,8 +397,16 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
  await assert.rejects(worker({...withoutHumanNote,researchJobId,researchWorkerId}),
   /SOURCE_HANDOFF_SCOPE_DENIED/);
  const duplicated=fixture();duplicated.researchPass.sourceReceipts[0].excerpt=machineResearchFinding;
- await assert.rejects(worker({...duplicated,originalNote:undefined,
+ await assert.rejects(worker({...withOriginFinding({...duplicated,originalNote:undefined},machineResearchFinding),
   machineResearchFinding,researchJobId,researchWorkerId}),/SOURCE_VERBATIM_NOT_ORIGINAL/);
+ const forged=withOriginFinding(withoutHumanNote,machineResearchFinding);
+ forged.researchPass.findings[0].claimedOriginIso2='KE';
+ await assert.rejects(worker({...forged,researchJobId,researchWorkerId,machineResearchFinding}),
+  /JOURNAL_CLAIM_NOT_FOUND/);
+ const missing=withOriginFinding(withoutHumanNote,machineResearchFinding);
+ missing.researchPass.findings[0].sourceIds=['ffffffff-ffff-4fff-8fff-ffffffffffff'];
+ await assert.rejects(worker({...missing,researchJobId,researchWorkerId,machineResearchFinding}),
+  /JOURNAL_CLAIM_NOT_FOUND/);
  for(const patch of [{researchJobId:undefined},{researchWorkerId:'another-worker'},
   {researchJobId:'ffffffff-ffff-4fff-8fff-ffffffffffff'}]){
   await assert.rejects(worker({...withoutHumanNote,machineResearchFinding,researchJobId,researchWorkerId,...patch,
@@ -411,7 +430,9 @@ test('MIZIZI worker evidence goes to founder review without forging a human Note
 test('only an explicit service-role RPC stores the qualified machine Note, never a founder review',async()=>{
  const base=fixture(),{originalNote,...worker}=base;
  const handoff=await prepareG3ChartArtistOriginFounderReviewHandoffV1({
-  ...worker,machineResearchFinding:
+  ...withOriginFinding(worker,
+   'MIZIZI researched the exact credited Artist and recorded an original bounded country-of-origin claim for the sole founder to evaluate.'),
+  machineResearchFinding:
    'MIZIZI researched the exact credited Artist and recorded an original bounded country-of-origin claim for the sole founder to evaluate.',
   researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'});
@@ -463,7 +484,7 @@ test('MIZIZI retains the exact journal text anchor while manual human Note gramm
  f.researchPass.sourceReceipts[0].citation='https://archive.org/details/recorded-artist-biography#plain_text';
  const {originalNote,...worker}=f;
  const machineResearchFinding='MIZIZI recorded a bounded country of origin research finding from this exact original source for founder review.';
- const review=await prepareG3ChartArtistOriginFounderReviewHandoffV1({...worker,
+ const review=await prepareG3ChartArtistOriginFounderReviewHandoffV1({...withOriginFinding(worker,machineResearchFinding),
   researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   machineResearchFinding});
@@ -472,7 +493,7 @@ test('MIZIZI retains the exact journal text anchor while manual human Note gramm
  await assert.rejects(prepareG3ChartArtistOriginSourceHandoffV1(f),/SOURCE_EVIDENCE_NOT_ADMITTED/);
  const x=fixture(),{originalNote:unused,...bad}=x;
  bad.researchPass.sourceReceipts[0].citation='https://archive.org/details/artist#secret?token=bad';
- await assert.rejects(prepareG3ChartArtistOriginFounderReviewHandoffV1({...bad,
+ await assert.rejects(prepareG3ChartArtistOriginFounderReviewHandoffV1({...withOriginFinding(bad,machineResearchFinding),
   researchJobId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
   researchWorkerId:'mizizi-chart:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   machineResearchFinding}),/SOURCE_EVIDENCE_NOT_ADMITTED/);

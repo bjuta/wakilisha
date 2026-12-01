@@ -304,6 +304,19 @@ export async function prepareG3ChartArtistOriginSourceHandoffV1({
  const sources=researchPass.sourceReceipts.filter(x=>x.sourceId===sourceId);
  if(sources.length!==1)fail('SOURCE_NOT_IN_JOURNAL');
  const s=sources[0];
+ if(workerReview){
+  const creditMatch=credit;
+  const matches=(Array.isArray(researchPass.findings)?researchPass.findings:[])
+   .filter(f=>object(f)&&f.evidenceKind==='artist_country_of_origin'&&
+    f.statement===machineResearchFinding&&f.creditKey===creditMatch.creditKey&&
+    f.creditRole===creditMatch.role&&f.artistDisplay===creditMatch.artistDisplay&&
+    f.artistIdentitySha256===creditMatch.artistIdentitySha256&&
+    f.claimedOriginIso2===proposedOriginIso2&&
+    Array.isArray(f.sourceIds)&&f.sourceIds.length===1&&
+    f.sourceIds[0]===sourceId&&Array.isArray(f.consultationIds)&&
+    f.consultationIds.length===0&&!('fieldKey' in f||'noteKind' in f));
+  if(matches.length!==1)fail('JOURNAL_CLAIM_NOT_FOUND');
+ }
  if(!object(s)||!SHA.test(s.payloadFingerprint)||!text(s.originKey,8,500)||
   !text(s.lineageKey,8,500)||!text(s.authorityRef,8,500)||
   s.originKey==='custodian:restricted'||s.lineageKey==='custodian:restricted'||

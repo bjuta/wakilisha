@@ -1699,7 +1699,14 @@ end $g2_existing_policy$;
   pass:=${q(journalBodyFor(deps))}::jsonb||jsonb_build_object('findings',jsonb_build_array(jsonb_build_object(
    'statement','The archival programme is a provisional recording reference.','sourceIds',jsonb_build_array(${q(standingPageId)}),
    'interpretation','hypothesis','uncertainty',0.8,'reasoningSummary','This original note does not establish the recording identity.',
-   'fieldKey','subject_version','noteKind','attributed_claim','consultationIds','[]'::jsonb,'independentlyVerified',false,'verificationRef',null)));
+   'fieldKey','subject_version','noteKind','attributed_claim','consultationIds','[]'::jsonb,'independentlyVerified',false,'verificationRef',null),
+   jsonb_build_object('evidenceKind','artist_country_of_origin',
+    'statement','MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.',
+    'creditKey',repeat('9',64),'creditRole','lead',
+    'artistDisplay','Synthetic separately credited chart lead',
+    'artistIdentitySha256',repeat('8',64),'claimedOriginIso2','US',
+    'sourceIds',jsonb_build_array(${q(standingPageId)}),
+    'consultationIds','[]'::jsonb)));
   bad:=jsonb_set(pass,'{findings,0,sourceIds}',jsonb_build_array(${q(staleId)}));
   begin
    t:=bad::text;
@@ -1711,6 +1718,24 @@ end $g2_existing_policy$;
   if outcome is distinct from 'created' then raise exception 'STOP_AGENT_NOTE_APPEND';end if;
   -- G3 machine Note and sole founder review, inside this disposable rollback.
   declare machine_note jsonb;founder_review jsonb;private_read jsonb;machine_row jsonb;begin
+   -- Authenticated journal / source custody is NOT permission to forge
+   -- an unjournaled Artist-origin statement or a different country code.
+   begin
+    perform public.mizizi_persist_chart_artist_origin_worker_note_v1(
+     ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+     fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+     'Synthetic separately credited chart lead',repeat('8',64),'US',
+     'Unjournaled origin claim must fail even with a real Desk receipt and valid worker grant.');
+    raise exception 'STOP_G3_FORGED_ARTIST_FINDING_ADMITTED';
+   exception when insufficient_privilege then null;end;
+   begin
+    perform public.mizizi_persist_chart_artist_origin_worker_note_v1(
+     ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
+     fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',
+     'Synthetic separately credited chart lead',repeat('8',64),'KE',
+     'MIZIZI independently researched the retained archive and recorded a bounded Artist country of origin hypothesis for founder review.');
+    raise exception 'STOP_G3_FOREIGN_COUNTRY_REWRITE_ADMITTED';
+   exception when insufficient_privilege then null;end;
    machine_note:=public.mizizi_persist_chart_artist_origin_worker_note_v1(
     ${q(job.job_id)}::uuid,${q(activeWorker)},${q(pairedId)}::uuid,
     fp,${q(standingPageId)}::uuid,repeat('9',64),'lead',

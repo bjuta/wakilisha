@@ -60,7 +60,7 @@ begin
   or coalesce(p_worker_id,'') !~ '^mizizi-chart:[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
   or coalesce(p_pass_fingerprint,'') !~ '^[a-f0-9]{64}$'
   or coalesce(p_credit_key,'') !~ '^[a-f0-9]{64}$'
-  or coalesce(p_credit_role,'') not in ('lead','featured','collaborator','unresolved')
+  or coalesce(p_credit_role,'') not in ('lead','featured','collaborator')
   or p_artist_display is null or length(p_artist_display) not between 1 and 256
   or btrim(p_artist_display)<>p_artist_display or p_artist_display ~ '[[:cntrl:]]'
   or (p_credit_role='unresolved' and (p_artist_identity_sha256 is not null or p_claimed_origin_iso2 is not null))
@@ -135,6 +135,24 @@ begin
   or src->>'citation' !~ '^https://[a-z0-9.-]+/[A-Za-z0-9_./~%-]+(#[A-Za-z0-9_./~%-]+)?$'
   or src->>'citation' ~ '/[.]{1,2}(/|$)' or src->>'citation' ~* '%(2e|2f|5c|25|00)'
  then raise exception 'Current source and journal receipt custody denied' using errcode='42501';end if;
+
+ -- One exact Artist-specific finding MUST already be in the immutable
+ -- journal. A caller may not attach an arbitrary country or statement to
+ -- real MIZIZI source receipts. No generic G2 Note field is implied.
+ if jsonb_typeof(body->'findings') is distinct from 'array'
+   or (select count(*) from jsonb_array_elements(body->'findings') finding
+    where finding->>'evidenceKind'='artist_country_of_origin'
+      and finding->>'statement'=p_note_text
+      and finding->>'creditKey'=p_credit_key
+      and finding->>'creditRole'=p_credit_role
+      and finding->>'artistDisplay'=p_artist_display
+      and finding->>'artistIdentitySha256'=p_artist_identity_sha256
+      and finding->>'claimedOriginIso2' is not distinct from p_claimed_origin_iso2
+      and finding->'sourceIds'=jsonb_build_array(p_source_id::text)
+      and coalesce(finding->'consultationIds','[]'::jsonb)='[]'::jsonb
+      and not(finding ? 'fieldKey' or finding ? 'noteKind'))<>1
+ then raise exception 'Exact Artist-origin finding absent from immutable MIZIZI pass'
+   using errcode='42501';end if;
 
  -- MIZIZI must author a bounded original finding, not duplicate source text.
  if length(lower(regexp_replace(btrim(p_note_text),'[[:space:]]+',' ','g')))>=80
