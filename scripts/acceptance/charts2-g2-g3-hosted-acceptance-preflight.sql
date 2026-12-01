@@ -1,4 +1,4 @@
--- WAKILISHA G2 / G3 live acceptance preflight, revised 30 November 2026.
+-- WAKILISHA G2 / G3 live acceptance preflight, revised 1 December 2026.
 -- READ ONLY. One SELECT statement, with custody and active-lease inventory.
 -- Intended ONLY for the authorized Supabase hosted Preview.
 -- This is a diagnosis, not approval to migrate, deploy, research, spend, or publish.
@@ -125,6 +125,77 @@ note_pass_reference as (
     ) as exact_sourced_pass_reference
   from mizizi_private.desk_factual_notes_v1 n
 ),
+-- A journal with some sources is not necessarily the source of this Note.
+-- Verify the exact finding index and cited Desk receipt identities, including
+-- immutable call/result digests. This remains a historical SHAPE and linkage
+-- diagnostic: it does NOT reauthorize expired receipt custody or source use.
+note_cited_receipt_lineage as (
+  select n.note_id,
+    exists (
+      select 1
+      from mizizi_private.research_passes p
+      cross join lateral (select p.body_text::jsonb as body) pass
+      cross join lateral (select pass.body->'findings'->n.origin_claim_index as claim) finding
+      where p.case_id=n.case_id and p.workspace_id=n.workspace_id
+        and p.job_id=n.author_job_id
+        and p.fingerprint=n.origin_pass_fingerprint
+        and encode(sha256(convert_to(p.body_text,'UTF8')),'hex')=p.fingerprint
+        and n.author_job_id is not null and n.author_worker_id is not null
+        and n.origin_claim_index is not null and n.origin_claim_index>=0
+        and jsonb_typeof(finding.claim)='object'
+        and finding.claim->>'statement'=n.note_text
+        and finding.claim->>'fieldKey'=n.field_key
+        and finding.claim->>'noteKind'=n.note_kind
+        and jsonb_typeof(finding.claim->'sourceIds')='array'
+        and jsonb_typeof(finding.claim->'consultationIds')='array'
+        and case when jsonb_typeof(finding.claim->'sourceIds')='array'
+          then jsonb_array_length(finding.claim->'sourceIds')>0 else false end
+        and (finding.claim->'sourceIds'||finding.claim->'consultationIds')=to_jsonb(n.source_receipt_ids)
+        and n.note_sha256=encode(sha256(convert_to(jsonb_build_array(
+          n.case_id,n.workspace_id,n.expected_revision,n.membership_sha256,
+          n.observation_sha256,n.author_job_id,n.author_worker_id,
+          n.origin_pass_fingerprint,n.origin_claim_index,n.source_receipt_ids,
+          n.field_key,n.note_kind,n.consultation_method,n.source_locator,
+          n.note_text)::text,'UTF8')),'hex')
+        and not exists (
+          select 1 from jsonb_array_elements_text(
+            case when jsonb_typeof(finding.claim->'sourceIds')='array'
+              then finding.claim->'sourceIds' else '[]'::jsonb end
+          ) as cited(receipt_id)
+          where not exists (
+            select 1 from mizizi_private.desk_tool_receipts_v1 r
+            where r.id::text=cited.receipt_id
+              and r.source_id=r.id
+              and r.job_id=n.author_job_id
+              and r.case_id=n.case_id and r.workspace_id=n.workspace_id
+              and r.expected_revision=n.expected_revision
+              and r.worker_id=n.author_worker_id
+              and r.membership_sha256=n.membership_sha256
+              and r.observation_sha256=n.observation_sha256
+              and exists (
+                select 1 from jsonb_array_elements(
+                  case when jsonb_typeof(pass.body->'deskToolReceipts')='array'
+                    then pass.body->'deskToolReceipts' else '[]'::jsonb end
+                ) d
+                where d->>'receiptId'=r.id::text
+                  and d->>'callSha256'=r.call_sha256
+                  and d->>'resultSha256'=r.result_sha256
+              )
+              and exists (
+                select 1 from jsonb_array_elements(
+                  case when jsonb_typeof(pass.body->'sourceReceipts')='array'
+                    then pass.body->'sourceReceipts' else '[]'::jsonb end
+                ) src
+                where src->>'sourceId'=r.id::text
+                  and src->'modelDisclosed'='true'::jsonb
+                  and src->>'citation'=r.result_text::jsonb->'sources'->0->>'citation'
+                  and src->>'excerpt'=r.result_text::jsonb->'sources'->0->>'excerpt'
+              )
+          )
+        )
+    ) as exact_original_note_cited_receipt_lineage
+  from mizizi_private.desk_factual_notes_v1 n
+),
 note_review_summary as (
   select
     (select count(*)::integer from mizizi_private.desk_factual_notes_v1) as note_count,
@@ -148,10 +219,17 @@ note_review_summary as (
       and r.valid_until>clock_timestamp()
       and r.reviewer_id<>n.author_id
       and r.note_sha256=n.note_sha256
-      and b.exact_sourced_pass_reference))::integer as independent_exact_sourced_pass_reference_admissions
+      and b.exact_sourced_pass_reference))::integer as independent_exact_sourced_pass_reference_admissions,
+    (count(*) filter (where r.decision='admitted'
+      and r.valid_until>clock_timestamp()
+      and r.reviewer_id<>n.author_id
+      and r.note_sha256=n.note_sha256
+      and b.exact_sourced_pass_reference
+      and cited.exact_original_note_cited_receipt_lineage))::integer as independent_exact_note_cited_receipt_admissions
   from mizizi_private.desk_factual_notes_v1 n
   left join latest_note_review r on r.note_id=n.note_id
   left join note_pass_reference b on b.note_id=n.note_id
+  left join note_cited_receipt_lineage cited on cited.note_id=n.note_id
 ),
 shortlist as (
   select chart_program_id, primary_count, reserve_count,
@@ -163,7 +241,7 @@ shortlist as (
   limit 1
 )
 select jsonb_build_object(
- 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v4',
+ 'report', 'wakilisha.g2_g3.hosted_acceptance_read_only.v5',
  'migration', jsonb_build_object(
    'observed_count',m.migration_count,
    'observed_head',m.migration_head,
