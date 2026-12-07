@@ -1,7 +1,7 @@
 # Charts 2.0: Five-Source Kenya Top 100, revised three-phase execution plan
 
 **Decision date:** 7 December 2026 (EAT).
-**Status:** Revised execution direction; implementation and public launch remain open. This document supersedes the conflicting implementation requirements in the 18/19 November plan and subsequent Charts/MIZIZI execution plans. Historical acceptance records remain evidence of what was actually tested, not authority to resume the abandoned critical path.
+**Status:** Gate 1 working determination checkpoint PASS (7 December 2026); Gate 2 historical review and freeze next. Public launch remains open. See the scoped acceptance record in section 4. This document supersedes the conflicting implementation requirements in the 18/19 November plan and subsequent Charts/MIZIZI execution plans. Historical acceptance records remain evidence of what was actually tested, not authority to resume the abandoned critical path.
 **Parent:** [#1391](https://github.com/bjuta/wakilisha/issues/1391).
 **Target:** Existing Kenya `top100` programme, Charts Studio and existing public Chart V2 routes. One repeatable chart, one human workflow, one governed evidence chain.
 **Historical authority:** [Exact previous plan at accepted main](https://github.com/bjuta/wakilisha/blob/9847216a6946ae89f0eb52684a27231ce6e4b15d/docs/engineering/charts-2-0-three-phase-execution-plan.md) (including the 19 November bounded-identity amendment). Retain Git history, existing PRs and private archives; do not merge historical implementation branches wholesale.
@@ -98,6 +98,36 @@ Build in this order:
 
 **Acceptance:** Exact-main-based reduced candidate; focused tests and local SQL replay pass; real historical receipt inputs exercise an existing Registry match, a valid non-Registry determination, a split/conflict/unresolved case, missing metadata, independent field evidence, stale/unauthorized review denial, correction and next-week binding reuse. The operator sees immediate explainable score changes, no invented canonical writes or duplicate identities. Use actual archived evidence for representative cases; synthetic tests do not certify source collection or founder review. No public edition writes, live worker activation or paid Preview required for initial audit/development. Do not declare this phase passed until the actual persisted workflow works.
 
+
+### Gate 1 execution and acceptance record (7 December 2026 EAT)
+
+**Outcome: PASS for the working recording determination, persistence and scoring workflow; checkpoint closed.** Continue into Gate 2 using the existing running local environment. Do not repeat passed replay or browser checks without evidence of regression. This record distinguishes the actual historical browser proof from synthetic boundary tests; it does not amend the hard finish-line contract or certify a publishable 100.
+
+**Exact tested implementation:** [`4ba0bb83ecf94e46cc2e66d8ae10deee9799a0ac`](https://github.com/bjuta/wakilisha/commit/4ba0bb83ecf94e46cc2e66d8ae10deee9799a0ac) on `docs/charts2-recording-determination-20261207`, based on accepted main `9847216a6946ae89f0eb52684a27231ce6e4b15d`. The determination migration `20261207092431_charts2_recording_determination_v1.sql` was generated using JB's pinned CLI 2.107.0. One private immutable determination-event ledger, one authenticated save RPC, service-only snapshot and existing Charts Studio/Edge worker connect recording identity to `charts2-private-ordinal-determination-v2`. The existing ordinal weights and arithmetic are unchanged. Official YouTube CSV receipt admission was selectively recovered from held #1440 using its original CLI-generated migration path `20261124154755_charts2_youtube_official_export_v1.sql`; the obsolete Registry-only freeze replacement was excluded.
+
+| Evidence | Observed outcome / scope |
+| --- | --- |
+| Disposable database replay, candidate [`e8ced574`](https://github.com/bjuta/wakilisha/commit/e8ced5749a0cda47a5f826f410f3d06ee12d4f0f) | PASS: `WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK`, `WK_CHARTS2_DETERMINATION_SQL_PERSISTENCE`, `WK_CHARTS2_DETERMINATION_ROLLBACK`, `WK_CHARTS2_PERSISTED_SQL_TO_SCORER`, `WK_CHARTS2_LOCAL_REPLAY_CLEANUP`. Synthetic rollback-only SQL fixtures and role emulation covered permission denial, stale receipts/revision, evidence validation, conflicting ownership, optional Registry adoption, exact native-ID reuse, changed-label hold, atomic split and revocation. These are not genuine historical human decisions. |
+| Studio candidate [`11bd660f`](https://github.com/bjuta/wakilisha/commit/11bd660f1256e1f219f23a2cfe01ca4f99fceba3) | PASS: 23/23 focused Vitest tests, `WK_CHARTS2_STUDIO_BUILD=PASS` (`npm run build:app`; not the Production full build). |
+| Historical local runtime, final implementation candidate | PASS: `WK_ARCHIVE_FIVE_ORIGINALS_HASH_VERIFIED`; `WK_REHEARSAL_MIGRATION_REPLAY=PASS 277:20261207092431`; `WK_HISTORICAL_RECEIPTS_AND_STORAGE=PASS receipts=5 positions=600`; `WK_REAL_LOCAL_JWT_EDGE_PREVIEW=PASS`; `WK_LOCAL_STUDIO_READY`. Restored archived G3 receipt data and verified original bytes, not retired branch schema or historical user/research state. Historical source authority does not authorize current collection. |
+| Real authenticated browser review | PASS: JB saved an independently reviewed non-Registry recording, **I'll Be Okay / Bien**, using YouTube #1, Audiomack #34 and receipt-only Shazam #6. Apple #1 was left unresolved after lookup returned no verified metadata. Browser screenshot at 13:52 EAT showed one confirmed recording, 49.80 points, three sources, no Registry association and 597 unresolved appearances. Screenshot at 13:55 EAT showed the same saved recording at revision 2 after correction. |
+| Independent authenticated readback | PASS: JB ran `node "$HOME/Downloads/wakilisha-charts2-gate1-rehearsal.mjs" --verify`. Exact result below. Browser confirmation was separately supplied by the operator. |
+
+```text
+WK_AUTHENTICATED_LOCAL_DETERMINATION_READBACK=PASS events=2 candidates=1 unresolved=597 conflicts=0
+WK_PRIVATE_SCORES=[{"recording_id":"1b83cd4e-6183-4a9f-86bc-8cd8d2c7b228","score_units":9960,"source_count":3,"canonical":false}]
+```
+
+Score: 30.00 + 10.05 + 9.75 = 49.80 (9,960 integer units / 200). Two immutable revisions, one stable recording ID and no compulsory Registry admission. The actual operator interaction establishes creation and correction; existing-Registry association, split/revocation, negative authorization and subsequent-receipt reuse were exercised with synthetic SQL fixtures, not separately demonstrated by genuine historical browser interactions. Preserve that distinction and cover relevant genuine cases in the existing Gate 2 rehearsal rather than inventing acceptance or starting another phase.
+
+**Carry forward to Gate 2 (concrete gaps):**
+- Apple exact-ID enrichment returned no matching catalogue result in local Studio. The rehearsal did not provision Apple developer credentials; the helper collapses token, transport and matching failures into an empty result, so the precise cause is not proven. No inferred Artist credit or automatic lookup. Recover a bounded, authorized usable metadata evidence path and verify it, without unnecessary provider spend.
+- Provisional "Top 100 to Review" was shown above "Confirmed Recordings"; Bien appeared separately as an unresolved Apple lead. Make the reviewed ranking authoritative and distinguish provisional leads; resolve material ambiguity rather than count unreviewed rows as confirmed.
+- Gate 2 remains HOLD until 100 defensible distinct recordings, material cutoff proof, recording-aware SQL/JS ranking parity and exact immutable private freeze with authenticated readback. No old Registry-only freeze bypass. The genuine historical rehearsal has started with one confirmed recording; the remaining 597 unresolved appearances are not 597 distinct recordings.
+
+**Release disposition:** No Production SQL, Edge or frontend deployment; no public edition or publication; no new PR or hosted Preview. Last independent branch inventory at the final implementation recovery contained only Production. The local rehearsal is intentionally retained, not a paid hosted environment. SQL/Edge/frontend release and Production Finish remain pending the later gates. No claim of final-candidate full Vitest/Production build, hosted runtime or fresh source collection is made.
+
+
 ## 5. Remaining Phase 2: Genuine review, ranking and immutable private freeze
 
 **Outcome:** An authorized editor prepares a defensible 100-recording ranked candidate from the five sources using the reduced workflow.
@@ -125,7 +155,7 @@ Build in this order:
 
 One parent issue #1391, three remaining execution phases, minimal coherent implementation from clean accepted main. Keep prior issues and PRs as historical evidence; do not resume an older conflicting checklist or merge a held research branch to satisfy this plan. Review only the actual scoped changes, preserve existing domain/security authority and necessary acceptance gates. No new schema, code, migration, implementation PR, hosted resource, research spend, publication or Production deployment is authorized merely by documenting this plan.
 
-**Next task:** the read-only persistence and code audit in Phase 1 step 1. Produce the concrete reuse/change/exclude decision and the actual determination write/read contract. No new identity table, staging system, review queue or CI framework unless the audit establishes a genuine gap. Once the implementation contract is accepted, build the smallest functioning human workflow locally before opening an implementation PR.
+**Next task:** Gate 2 on the same candidate branch and running isolated historical rehearsal. Retain the five verified receipts and Bien's revision-2 determination. Resolve the observed Apple evidence and provisional-ranking presentation gaps in existing code, then review material contenders and implement the minimum recording-aware immutable freeze authority with SQL/JS parity. No new infrastructure, PR or Production deployment at this checkpoint. See section 4 for exact evidence and limitations.
 
 **Non-goals:** revival of WK100, new chart families, Spotify/Boomplay intake, retrospective publication, `toprnb` changes, source weight experiments, parallel Registry, unapproved source acquisition, autonomous research programme, new permanent paid environment, or making weekly operation depend on founder engineering work.
 
