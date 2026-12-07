@@ -687,3 +687,241 @@ $charts2_origin_neutral_acceptance$;
 
 rollback;
 \echo WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK=PASS
+
+
+-- Gate 1: actual persistence and private SQL projection, synthetic local
+-- receipts only. No authentic provider capture or real JWT claimed here.
+begin;
+do $determination$
+declare
+  actor uuid:=gen_random_uuid();
+  outsider uuid:=gen_random_uuid();
+  spec record;
+  receipt_id uuid;
+  receipts jsonb:='[]'::jsonb;
+  appearances jsonb:='[]'::jsonb;
+  assertions jsonb;
+  changes jsonb;
+  snapshot jsonb;
+  result jsonb;
+  replay jsonb;
+  request_id uuid:=gen_random_uuid();
+  recording uuid;
+  event_id uuid;
+  split_event uuid;
+  split_recording uuid;
+  split_appearance jsonb;
+  apple_appearance jsonb;
+  evidence jsonb;
+  canonical uuid:=gen_random_uuid();
+  sample_sha text;
+  sample_rows jsonb;
+  n integer;
+begin
+  if not exists(select 1 from pg_class where oid='platform_private.charts2_recording_determination_events_v1'::regclass and relrowsecurity)
+     or has_table_privilege('authenticated','platform_private.charts2_recording_determination_events_v1','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     or has_table_privilege('service_role','platform_private.charts2_recording_determination_events_v1','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     or has_function_privilege('anon','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or has_function_privilege('service_role','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or not has_function_privilege('authenticated','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or has_function_privilege('authenticated','public.charts2_recording_determination_snapshot_v1()','EXECUTE')
+     or not has_function_privilege('service_role','public.charts2_recording_determination_snapshot_v1()','EXECUTE')
+  then raise exception 'charts2_determination_acl_failure';end if;
+  if exists(select 1 from platform_private.charts2_recording_determination_events_v1)
+     or exists(select 1 from platform_private.charts2_capture_receipts_v1)
+  then raise exception 'charts2_determination_verifier_requires_empty_disposable_db';end if;
+  insert into auth.users(id) values(actor),(outsider);
+  insert into public.user_role_assignments(user_id,role_key,status)
+    values(actor,'chart_editor_global','active');
+
+  for spec in select * from (values
+    ('apple_ke','a',100,'text/html','.html','https://music.apple.com/ke/playlist/top-100-kenya/pl.0b36ea82865d4adeb9d1d62207aab172'),
+    ('audiomack_ke','b',100,'text/html','.html','https://audiomack.com/geo-charts/playlist/kenya'),
+    ('mdundo_ke','c',100,'text/html','.html','https://play.mdundo.com/top-charts/ke'),
+    ('shazam_ke','d',200,'text/csv','.csv','https://www.shazam.com/services/charts/csv/top-200/kenya'),
+    ('youtube_ke','e',100,'application/json','.json','https://charts.youtube.com/youtubei/v1/browse?alt=json')
+  ) v(source_key,sha_letter,depth,mime,extension,endpoint) order by source_key loop
+    sample_sha:=repeat(spec.sha_letter,64);
+    select jsonb_agg(jsonb_build_object('rank',i,'title','Fixture Recording '||i,
+      'artist','Fixture Artist','provider_track_id',case when spec.source_key='shazam_ke' then null else 'wk-fixture:'||spec.source_key||':'||i end) order by i)
+    into sample_rows from generate_series(1,spec.depth) i;
+    insert into platform_private.charts2_capture_receipts_v1(
+      source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+      original_byte_length,original_sha256,original_verified_at,original_content_type,
+      expected_depth,observed_depth,observations,parser_version,method_revision,
+      native_period_authority,provider_week_ending_date,created_at)
+    values(spec.source_key,spec.endpoint,'service_original','2026-11-19T10:00:00Z',
+      spec.source_key||'/'||left(sample_sha,2)||'/'||sample_sha||spec.extension,
+      1024,sample_sha,'2026-11-19T10:01:00Z',spec.mime,spec.depth,spec.depth,
+      sample_rows,'charts2-fixture-only',1,
+      case when spec.source_key='youtube_ke' then 'provider_declared_end_date' else 'unknown' end,
+      case when spec.source_key='youtube_ke' then '2026-11-12'::date else null end,
+      '2026-11-19T10:01:00Z')
+    returning id into receipt_id;
+    receipts:=receipts||jsonb_build_array(jsonb_build_object('receipt_id',receipt_id,'original_sha256',sample_sha));
+    appearances:=appearances||jsonb_build_array(jsonb_build_object('receipt_id',receipt_id,
+      'original_sha256',sample_sha,'rank',1,'reuse',spec.source_key<>'shazam_ke'));
+  end loop;
+  apple_appearance:=appearances->0;
+  -- Use the Shazam title/Artist observation for display fields; no invented ID.
+  evidence:=(appearances->3)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  assertions:=jsonb_build_array(
+    jsonb_build_object('field','title','value','Fixture Recording 1','evidence',evidence),
+    jsonb_build_object('field','artist_display','value','Fixture Artist','evidence',evidence),
+    jsonb_build_object('field','duration_ms','value',123000,'evidence',jsonb_build_object(
+      'kind','reviewed_reference','url','https://example.org/fixture-recording',
+      'note','Synthetic reviewed reference, not an observed provider field.')));
+  changes:=jsonb_build_array(jsonb_build_object(
+    'recording_id',null,'expected_event_id',null,'canonical_track_id',null,'state','confirmed',
+    'appearances',appearances,'assertions',assertions,
+    'review_note','Synthetic exact version identity for local rollback-only verification.',
+    'evidence_url','https://example.org/fixture-recording'));
+  perform set_config('request.jwt.claim.sub',outsider::text,true);
+  perform set_config('request.jwt.claim.role','authenticated',true);
+  execute 'set local role authenticated';
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+    raise exception 'charts2_unprivileged_determination_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm<>'charts2_determination_not_authorized' then raise;end if;
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+  replay:=public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+  if replay->'events' is distinct from result->'events' or replay->>'idempotent_replay'<>'true'
+  then raise exception 'charts2_determination_idempotency_failed';end if;
+  recording:=(result->'events'->0->>'recording_id')::uuid;
+  event_id:=(result->'events'->0->>'event_id')::uuid;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+    raise exception 'charts2_duplicate_determination_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_appearance_conflict' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),'[]'::jsonb,changes);
+    raise exception 'charts2_stale_receipts_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_stale_receipts' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array(jsonb_set(changes->0,'{assertions,0,value}','"invented title"'::jsonb)));
+    raise exception 'charts2_invented_source_title_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_field_value_not_observed' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array(jsonb_set(changes->0,'{appearances,0,original_sha256}',to_jsonb(repeat('9',64)))));
+    raise exception 'charts2_wrong_receipt_hash_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_receipt_mismatch' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array((changes->0)||jsonb_build_object('recording_id',recording,'expected_event_id',gen_random_uuid())));
+    raise exception 'charts2_stale_revision_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_stale_revision' then raise;end if;
+  end;
+  execute 'reset role';
+  execute 'set local role service_role';
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  execute 'reset role';
+  if jsonb_array_length(snapshot->'determination_snapshot'->'resolutions')<>5
+     or exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'state'<>'resolved' or x.v->>'recording_id'<>recording::text
+          or x.v->>'canonical_track_id' is not null)
+     or (select count(*) from platform_private.charts2_recording_determination_events_v1)<>1
+     or snapshot->'determination_snapshot'->'recordings'->0->'assertions'->2->>'status'<>'reviewer_asserted'
+  then raise exception 'charts2_determination_persisted_projection_failure';end if;
+  -- Optional actual SQL-output-to-JS check uses only synthetic data.
+  perform set_config('charts2.determination_fixture_snapshot',snapshot::text,true);
+  begin
+    update platform_private.charts2_recording_determination_events_v1 set review_note='attempted rewrite' where id=event_id;
+    raise exception 'charts2_determination_rewrite_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_evidence_is_immutable' then raise;end if;
+  end;
+
+  -- Next week's exact Apple ID, unchanged labels. No new determination.
+  insert into platform_private.charts2_capture_receipts_v1(
+    source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+    original_byte_length,original_sha256,original_verified_at,original_content_type,
+    expected_depth,observed_depth,observations,parser_version,method_revision,
+    native_period_authority,provider_week_ending_date,created_at)
+  select source_key,source_endpoint,capture_mode,'2026-11-26T10:00:00Z',
+    'apple_ke/ff/'||repeat('f',64)||'.html',original_byte_length,repeat('f',64),
+    '2026-11-26T10:01:00Z',original_content_type,expected_depth,observed_depth,observations,
+    parser_version,method_revision,native_period_authority,provider_week_ending_date,'2026-11-26T10:01:00Z'
+  from platform_private.charts2_capture_receipts_v1 where source_key='apple_ke'
+  returning id into receipt_id;
+  receipts:=jsonb_set(receipts,'{0}',jsonb_build_object('receipt_id',receipt_id,'original_sha256',repeat('f',64)));
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='apple_ke' and x.v->>'receipt_id'=receipt_id::text
+      and x.v->>'binding_kind'='provider_reuse' and x.v->>'recording_id'=recording::text)
+  then raise exception 'charts2_determination_reuse_failed';end if;
+
+  -- A changed label must HOLD reuse even with the same native ID.
+  insert into platform_private.charts2_capture_receipts_v1(
+    source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+    original_byte_length,original_sha256,original_verified_at,original_content_type,
+    expected_depth,observed_depth,observations,parser_version,method_revision,
+    native_period_authority,provider_week_ending_date,created_at)
+  select source_key,source_endpoint,capture_mode,'2026-12-03T10:00:00Z',
+    'apple_ke/99/'||repeat('9',64)||'.html',original_byte_length,repeat('9',64),
+    '2026-12-03T10:01:00Z',original_content_type,expected_depth,observed_depth,
+    jsonb_set(observations,'{0,title}','"Fixture Different Version"'::jsonb),
+    parser_version,method_revision,native_period_authority,provider_week_ending_date,'2026-12-03T10:01:00Z'
+  from platform_private.charts2_capture_receipts_v1 where id=receipt_id
+  returning id into receipt_id;
+  receipts:=jsonb_set(receipts,'{0}',jsonb_build_object('receipt_id',receipt_id,'original_sha256',repeat('9',64)));
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='apple_ke' and x.v->>'state'='conflict' and x.v->>'recording_id' is null)
+  then raise exception 'charts2_determination_changed_label_not_held';end if;
+
+  -- Atomic split: move one exact no-ID source appearance from old to new
+  -- recording. Each revision has its own display assertions and provenance.
+  split_appearance:=appearances->3;
+  evidence:=(appearances->1)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+    jsonb_build_array(
+      (changes->0)||jsonb_build_object('recording_id',recording,'expected_event_id',event_id,
+        'appearances',appearances-3,'assertions',jsonb_set(jsonb_set(assertions,'{0,evidence}',evidence),'{1,evidence}',evidence)),
+      (changes->0)||jsonb_build_object('appearances',jsonb_build_array(split_appearance),'assertions',assertions)
+    ));
+  execute 'reset role';
+  select (v->>'recording_id')::uuid,(v->>'event_id')::uuid into split_recording,split_event
+    from jsonb_array_elements(result->'events') x(v) where v->>'recording_id'<>recording::text;
+  select (v->>'event_id')::uuid into event_id from jsonb_array_elements(result->'events') x(v) where v->>'recording_id'=recording::text;
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if split_recording is null or not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='shazam_ke' and x.v->>'recording_id'=split_recording::text)
+  then raise exception 'charts2_determination_atomic_split_failed';end if;
+  execute 'set local role authenticated';
+  perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+    jsonb_build_array((changes->0)||jsonb_build_object('recording_id',split_recording,'expected_event_id',split_event,
+      'state','revoked','appearances','[]'::jsonb,'assertions','[]'::jsonb)));
+  execute 'reset role';
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='shazam_ke')
+  then raise exception 'charts2_determination_revocation_not_applied';end if;
+  if (select count(*) from platform_private.charts2_recording_determination_events_v1)<>4
+  then raise exception 'charts2_determination_revision_count_wrong';end if;
+  raise notice 'WK_CHARTS2_DETERMINATION_SQL_PERSISTENCE=PASS (synthetic rollback-only, role emulation)';
+end
+$determination$;
+\if :{?charts2_determination_fixture_output}
+\pset format unaligned
+\pset tuples_only on
+select 'WK_CHARTS2_DETERMINATION_FIXTURE_JSON='||current_setting('charts2.determination_fixture_snapshot');
+\endif
+rollback;
+\echo WK_CHARTS2_DETERMINATION_ROLLBACK=PASS
