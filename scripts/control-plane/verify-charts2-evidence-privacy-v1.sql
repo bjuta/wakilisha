@@ -904,16 +904,49 @@ begin
   if split_recording is null or not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
     where x.v->>'source_key'='shazam_ke' and x.v->>'recording_id'=split_recording::text)
   then raise exception 'charts2_determination_atomic_split_failed';end if;
+  -- Registry association is optional and separately permissioned; it changes
+  -- the existing stable recording's revision, never inserts a Registry Track.
+  -- This Track exists only as an explicit verifier fixture.
+  insert into public.registry_tracks(id,slug,title,normalized_title,isrc,status)
+  values(canonical,'wk-charts2-determination-fixture','Fixture Recording 1',
+    'fixture recording 1','ZZAAA2600001','active');
+  evidence:=(appearances->1)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  changes:=jsonb_build_array((changes->0)||jsonb_build_object('recording_id',recording,
+    'expected_event_id',event_id,'canonical_track_id',canonical,'appearances',appearances-3,
+    'assertions',jsonb_set(jsonb_set(assertions,'{0,evidence}',evidence),'{1,evidence}',evidence)));
+  execute 'set local role authenticated';
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+    raise exception 'charts2_registry_association_without_authority_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm<>'charts2_determination_registry_authority_required' then raise;end if;
+  end;
+  execute 'reset role';
+  insert into public.user_role_assignments(user_id,role_key,status)
+    values(actor,'registry_editor','active');
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+  execute 'reset role';
+  if result->'events'->0->>'recording_id' is distinct from recording::text
+     or result->'events'->0->>'revision' is distinct from '3'
+  then raise exception 'charts2_determination_registry_adoption_identity_changed';end if;
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'recording_id'=recording::text and x.v->>'canonical_track_id'=canonical::text)
+     or exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'recording_id'=recording::text and x.v->>'canonical_track_id' is distinct from canonical::text)
+  then raise exception 'charts2_determination_registry_adoption_projection_failed';end if;
+  -- Revoke the independently split recording; the original fixture remains.
   execute 'set local role authenticated';
   perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
     jsonb_build_array((changes->0)||jsonb_build_object('recording_id',split_recording,'expected_event_id',split_event,
-      'state','revoked','appearances','[]'::jsonb,'assertions','[]'::jsonb)));
+      'canonical_track_id',null,'state','revoked','appearances','[]'::jsonb,'assertions','[]'::jsonb)));
   execute 'reset role';
   snapshot:=public.charts2_recording_determination_snapshot_v1();
   if exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
     where x.v->>'source_key'='shazam_ke')
   then raise exception 'charts2_determination_revocation_not_applied';end if;
-  if (select count(*) from platform_private.charts2_recording_determination_events_v1)<>4
+  if (select count(*) from platform_private.charts2_recording_determination_events_v1)<>5
   then raise exception 'charts2_determination_revision_count_wrong';end if;
   raise notice 'WK_CHARTS2_DETERMINATION_SQL_PERSISTENCE=PASS (synthetic rollback-only, role emulation)';
 end
