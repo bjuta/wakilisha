@@ -4,7 +4,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { decodeCharts2Original, listCharts2SourceContracts, charts2YouTubeNativeWeeklyPost } from "../_shared/charts2-original-candidate.mjs";
-import {scoreCharts2PrivatePreviewV1,CHARTS2_PRIVATE_METHODOLOGY_V1} from "../_shared/charts2-private-scoring-v1.mjs";
+import {scoreCharts2PrivatePreviewV1,scoreCharts2DeterminedPreviewV2,CHARTS2_PRIVATE_METHODOLOGY_V1,CHARTS2_DETERMINATION_SNAPSHOT_V1} from "../_shared/charts2-private-scoring-v1.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../_shared/charts2-private-native-review-v1.mjs";
 
 const MAX_BYTES = 4_000_000;
@@ -182,6 +182,63 @@ async function requireRegistryReviewer(authClient:any) {
 }
 const TRACK_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 async function studioAction(mode:string,req:Request,server:any,authClient:any) {
+  // Gate 1 private determination route; no freeze or publisher activation.
+  // Same verified user session and original-byte checks as existing Studio.
+  if(mode==="studio_determination_preview") {
+    const read=await server.rpc("charts2_recording_determination_snapshot_v1");
+    const snapshot=read.data;
+    if(read.error||snapshot?.contract!=="charts2-private-studio/v1"||
+       snapshot.determination_snapshot?.contract!==CHARTS2_DETERMINATION_SNAPSHOT_V1)
+      throw new Reject(503,"charts2_determination_snapshot_unavailable");
+    const receipts=snapshot.receipts??[];
+    const determination=snapshot.determination_snapshot;
+    if(!Array.isArray(receipts)||receipts.length!==5)
+      return {state:"incomplete_source_set",receipt_count:receipts.length,
+        determination,source_methods:snapshot.source_methods,can_publish:false,freeze_ready:false};
+    await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)));
+    const locked=CHARTS2_PRIVATE_METHODOLOGY_V1;
+    const weights=snapshot.methodology?.rule_set?.weights;
+    if(snapshot.methodology?.version!==locked.version||
+       !weights||Object.keys(weights).length!==Object.keys(locked.sources).length||
+       Object.entries(locked.sources).some(([name,policy])=>weights[name]!==policy.weight_points))
+      throw new Reject(409,"charts2_studio_methodology_mismatch");
+    let preview;
+    try {
+      preview=scoreCharts2DeterminedPreviewV2({receipts,determination_snapshot:determination});
+    } catch {throw new Reject(409,"charts2_determination_score_snapshot_invalid");}
+    let native_review=null;
+    try {native_review=buildCharts2PrivateNativeReviewV1({receipts});}
+    catch {native_review=null;}
+    return {state:"private_determination_review",preview,native_review,determination,
+      source_methods:snapshot.source_methods,server_verified_originals:receipts.length,
+      freeze_ready:false,can_publish:false};
+  }
+  if(mode==="studio_save_determination") {
+    const raw=await readCappedStream(req.body,300000);
+    let supplied;
+    try {supplied=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));}
+    catch {throw new Reject(400,"charts2_determination_bad_request");}
+    if(!supplied||typeof supplied!=="object"||Array.isArray(supplied)||
+       Object.keys(supplied).some(k=>!["request_id","expected_receipts","changes"].includes(k))||
+       !TRACK_UUID.test(supplied.request_id??"")||!Array.isArray(supplied.expected_receipts)||
+       !Array.isArray(supplied.changes))
+      throw new Reject(400,"charts2_determination_bad_request");
+    // SQL validates immutable coordinates, current receipt CAS, field evidence
+    // and actor authority. Never write via service_role or accept client scores.
+    const outcome=await authClient.rpc("admin_save_charts2_recording_determination_v1",{
+      p_request_id:supplied.request_id,p_expected_receipts:supplied.expected_receipts,
+      p_changes:supplied.changes,
+    });
+    if(outcome.error||!outcome.data) {
+      const message=outcome.error?.message??"";
+      const code=outcome.error?.code??"";
+      const known=/^charts2_determination_[a-z_]+$/.test(message)?message:
+        "charts2_determination_save_rejected";
+      throw new Reject(code==="42501"?403:code==="PT409"||known.endsWith("_conflict")?409:422,known);
+    }
+    // Persisted receipt first; a later preview failure never implies rollback.
+    return {state:"determination_saved",...outcome.data,can_publish:false,freeze_ready:false};
+  }
   if(mode==="studio_preview") {
     const snapshot=await studioSnapshot(server);
     const receipts=snapshot.receipts??[];
@@ -409,7 +466,8 @@ async function handle(req:Request) {
   const {user,server,authClient}=await session(req);
   const url=new URL(req.url);
   const mode=url.searchParams.get("mode")??"upload";
-  if(["studio_preview","studio_track_search","studio_review_link","studio_freeze"].includes(mode))
+  if(["studio_preview","studio_track_search","studio_review_link","studio_freeze",
+      "studio_determination_preview","studio_save_determination"].includes(mode))
     return studioAction(mode,req,server,authClient);
   let key:string, endpoint:string, target_period_key:string|null=null;
   let contentType:string, bytes:Uint8Array, methodRevision:number|null=null;
