@@ -12,8 +12,8 @@ create table platform_private.charts2_recording_determination_events_v1 (
   previous_event_id uuid references platform_private.charts2_recording_determination_events_v1(id) on delete restrict,
   request_id uuid not null,
   request_sha256 text not null check(request_sha256~'^[a-f0-9]{64}$'),
-  actor_id uuid not null references auth.users(id) on delete restrict,
-  canonical_track_id uuid references public.registry_tracks(id) on delete restrict,
+  actor_id uuid not null,
+  canonical_track_id uuid, -- historical reference; checked against active Registry on save/read
   state text not null check(state in ('confirmed','revoked')),
   appearances jsonb not null check(jsonb_typeof(appearances)='array' and jsonb_array_length(appearances)<=600),
   assertions jsonb not null check(jsonb_typeof(assertions)='array' and jsonb_array_length(assertions)<=40),
@@ -83,7 +83,8 @@ begin
      or nullif(btrim(o->>'title'),'') is null
      or ((p_ref->>'reuse')::boolean and nullif(o->>'provider_track_id','') is null)
   then raise exception 'charts2_determination_observation_invalid';end if;
-  return p_ref||jsonb_build_object('source_key',r.source_key,'provider_key',provider,
+  return jsonb_build_object('receipt_id',r.id,'original_sha256',r.original_sha256,'rank',n,
+    'reuse',(p_ref->>'reuse')::boolean,'source_key',r.source_key,'provider_key',provider,
     'provider_track_id',nullif(o->>'provider_track_id',''),'title',o->>'title',
     'artist',nullif(o->>'artist',''),'observed_at',r.observed_at);
 end
@@ -126,6 +127,8 @@ begin
   if actor is null or not coalesce(public.current_user_has_capability('manage_charts'),false)
   then raise exception using errcode='42501',message='charts2_determination_not_authorized';end if;
   if p_request_id is null or jsonb_typeof(p_expected_receipts) is distinct from 'array'
+     or jsonb_array_length(p_expected_receipts)>5
+     or octet_length(p_expected_receipts::text)>2048
      or jsonb_typeof(p_changes) is distinct from 'array'
      or jsonb_array_length(p_changes) not between 1 and 10
      or octet_length(p_changes::text)>262144
