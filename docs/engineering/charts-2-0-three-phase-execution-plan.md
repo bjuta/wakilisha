@@ -1,7 +1,7 @@
 # Charts 2.0: Five-Source Kenya Top 100, revised three-phase execution plan
 
 **Decision date:** 7 December 2026 (EAT).
-**Status:** Gate 1 PASS; Gate 2 manual editorial review ended by founder (7 December 2026, 22:21 EAT), freeze HOLD. Last authenticated pre-exclusion checkpoint: 133 events, 126 confirmed candidates, 364 unresolved appearances, zero recorded conflicts; final post-review counts not yet verified. Local eligibility migration 280 and integration delivered. Public launch pending. See latest section 5 checkpoint; prior checkpoint retained as historical evidence.
+**Status:** Gate 1 PASS; Gate 2 manual editorial review ended by founder (7 December 2026, 22:21 EAT), freeze HOLD. Post-review SQL/local JS verification PASS: 234 events (159 recording, 75 eligibility), 152 confirmed candidates, 272 resolved, 75 excluded, 253 unresolved, zero conflicts. Live authenticated Edge policy NOT OBSERVED. Local eligibility migration 280 and integration delivered. Public launch pending. See latest section 5 checkpoint.
 **Parent:** [#1391](https://github.com/bjuta/wakilisha/issues/1391).
 **Target:** Existing Kenya `top100` programme, Charts Studio and existing public Chart V2 routes. One repeatable chart, one human workflow, one governed evidence chain.
 **Historical authority:** [Exact previous plan at accepted main](https://github.com/bjuta/wakilisha/blob/9847216a6946ae89f0eb52684a27231ce6e4b15d/docs/engineering/charts-2-0-three-phase-execution-plan.md) (including the 19 November bounded-identity amendment). Retain Git history, existing PRs and private archives; do not merge historical implementation branches wholesale.
@@ -224,11 +224,30 @@ Gate 1 PASS (unchanged scoped acceptance); Gate 2 IN PROGRESS / freeze HOLD; Gat
 | Eligibility integration | Initial preflight correctly stopped on Docker Desktop translated mount `/host_mnt`; corrected mount verification and rerun PASS. `WK_ELIGIBILITY_ROLLBACK_SQL_JS_PARITY=PASS`, `WK_GATE2_ELIGIBILITY_INTEGRATION_TEST/BUILD/DELIVERY=PASS` (individual markers); 23 charts + 9 primitive tests, 2 browser fixture tests, all structural audits passed. Local Edge restarted; `WK_ELIGIBILITY_LOCAL_EDGE_POLICY=NOT_OBSERVED` remains explicit. No actual exclusion written by runner. |
 | Actual eligibility Studio | Founder screenshot at 21:32 shows Eligibility Review (364), Excluded Appearances (0), Saved Recordings (126), Saved Additions (1), Duplicates (1). Subsequent capture showed selection workflow. Founder reports further review complete at 22:21; no post-review authenticated readback yet. Do not infer count, successful persistence, resolved duplicate or material cutoff from screenshots or completion statement. |
 
-Last **verified** checkpoint is the pre-exclusion 133/126/364/0 state, not the final post-review checkpoint. Last ranking fingerprint (before eligibility schema extension): event digest `d08e9b25871cfe2b53567a012e3124cd`, receipt digest `4160dd07ad513c8734af12dcf84efb08`. Schema extension changes raw event representation; do not compare raw digests across schema versions as if unchanged. Preserve historical fields and receipt provenance.
+The earlier verified pre-exclusion checkpoint was 133/126/364/0; superseded by the post-review SQL/local JS readback below. Last ranking fingerprint (before eligibility schema extension): event digest `d08e9b25871cfe2b53567a012e3124cd`, receipt digest `4160dd07ad513c8734af12dcf84efb08`. Schema extension changes raw event representation; do not compare raw digests across schema versions as if unchanged. Preserve historical fields and receipt provenance.
+
+#### Post-review persisted evidence (supersedes pre-exclusion counts)
+
+Operator executed `wakilisha-gate2-post-review-check.py`, SHA-256 `827827b1dde88c4fcafe40dbb0e91db256a43daf2f0cb9b25809c3e1325cf729`. Observed `WK_POST_REVIEW_PROTECTED_BASELINE=PASS`, `WK_POST_REVIEW_SQL_LOCAL_JS_PARITY=PASS`, `WK_GATE2_POST_REVIEW_CHECK=PASS` (read-only SQL/local JS). The attempted authenticated Edge observation was NOT OBSERVED (legacy verifier exit 0 is not evidence of active policy).
+
+| Source | Resolved | Explicitly excluded | Unresolved | Individually at or above cutoff |
+| --- | ---: | ---: | ---: | ---: |
+| YouTube | 89 | 1 | 10 | 1 |
+| Mdundo | 14 | 74 | 12 | 11 |
+| Apple Music | 47 | 0 | 53 | 6 |
+| Audiomack | 57 | 0 | 43 | 0 |
+| Shazam | 65 | 0 | 135 | 0 |
+| Total | 272 | 75 | 253 | 18 |
+
+234 events: 159 recording and 75 eligibility events; 152 scored candidates; zero conflicts, zero current reopened decisions. Exclusion reasons recorded: 29 misattributed_or_misleading, 1 nonqualifying_reproduction, 45 other_ineligible. These are recorded editorial assertions, not independent external verification of each exclusion. Receipt digest unchanged `4160dd07ad513c8734af12dcf84efb08`; post-extension event digest `24a2aea2a4a64e11a6b0f69f5bfa4152`.
+
+Rank 100 = 2740 units (13.70), rank 101 = 2730 (13.65), gap 10 units (0.05). New unresolved-only theoretical upper bound 16610 units (83.05); all 52 outside candidates and all 100 leaders retain possible additional points under broad bounds. Individual contenders have fallen from 69 to 18 since final shortlist check, but unresolved materiality is **not proven**, including potential cross-source additions. A genuine historical freeze is still HOLD. No live authenticated Edge verification, recording-aware freeze or publication yet.
+
+**Product authority decision outstanding:** The strict current materiality contract does not authorize freezing this result merely because routine review is complete. A possible versioned editorial-closure policy would rank only positively reviewed eligible recordings, retain all unresolved observations as unresolved, disclose coverage and residual risk, and require explicit founder approval of the exact input/ranking digest. It would not claim mathematical completeness across the entire observed universe. This is a proposal, not an approved change. No additional blanket manual review requested; decide policy before building a freeze path that cannot be accepted against the current historical checkpoint.
 
 #### Resume boundary (single next action)
 
-1. Establish current authenticated read-only eligibility-aware checkpoint from the existing local runtime: exact receipts, active confirmed identities/revisions, excluded and reversed appearances, unresolved/conflict counts, source coverage, exact SQL/JS ranking parity, and residual bounds. Verify the live Edge policy contract; distinguish a screenshot of a queue from a persisted authorized exclusion. Do not require an invented test exclusion or further blanket review.
+1. Post-review SQL/local JS checkpoint established above. Verify the live authenticated Edge policy separately. Resolve the actual freeze-policy authority decision before implementing acceptance; do not require an invented test exclusion or further blanket review.
 2. Implement the smallest recording-aware immutable private freeze using the existing freeze authority and existing test/verifier infrastructure. Persist exact selected receipt hashes, ordered 100 recording UUIDs/revisions, metadata/credits/provenance, source contributions, policy version, uncertainty/exclusion summary, actor, timestamp, input/ranking digest and expected prior freeze. Enforce authorization, stale input, idempotency, ties, duplicate/conflict protection and immutable history; prove rejection of materially unsafe freeze, and controlled rollback fixture success without claiming a genuine historical freeze. Preserve legacy history and public publisher holds. Inspect exact current SQL/Edge/app preimages and disclose any necessary migration/Edge changes.
 3. If residual uncertainty remains material, report the concrete evidence and the smallest remaining decision or bounded remedy; founder has ended open-ended manual review. Do not manufacture proof, auto-exclude unreviewed observations, or lower acceptance by stealth. Gate 2 closes only on genuine defensible historical 100 and authenticated immutable freeze per existing contract; Gate 3 still needs fresh qualified receipts and separate publication approval.
 
@@ -250,7 +269,7 @@ Local rehearsal checkout remains detached at `4ba0bb83ecf94e46cc2e66d8ae10deee97
 
 One parent issue #1391, three remaining execution phases, minimal coherent implementation from clean accepted main. Keep prior issues and PRs as historical evidence; do not resume an older conflicting checklist or merge a held research branch to satisfy this plan. Review only the actual scoped changes, preserve existing domain/security authority and necessary acceptance gates. No new schema, code, migration, implementation PR, hosted resource, research spend, publication or Production deployment is authorized merely by documenting this plan.
 
-**Next task:** Resume from the latest section 5 editorial-review-closed checkpoint. Obtain the actual post-review authenticated eligibility-aware readback, then implement the minimum recording-aware immutable freeze and address any demonstrated materiality blocker without restarting open-ended manual review. Preserve the local working tree and ledger 280; no reset, new paid infrastructure, PR or Production deployment. This record is documentation-only.
+**Next task:** Resume from the verified post-review section 5 checkpoint. Resolve the explicit freeze-policy authority decision; verify authenticated Edge and implement the minimum recording-aware immutable freeze without restarting open-ended manual review. Preserve the local working tree and ledger 280; no reset, new paid infrastructure, PR or Production deployment. This record is documentation-only.
 
 **Non-goals:** revival of WK100, new chart families, Spotify/Boomplay intake, retrospective publication, `toprnb` changes, source weight experiments, parallel Registry, unapproved source acquisition, autonomous research programme, new permanent paid environment, or making weekly operation depend on founder engineering work.
 
