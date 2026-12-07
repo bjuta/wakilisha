@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import {
   CHARTS2_PRIVATE_METHODOLOGY_V1,
   scoreCharts2PrivatePreviewV1,
+  scoreCharts2DeterminedPreviewV2, CHARTS2_DETERMINATION_SCORING_POLICY_V2,
+  CHARTS2_DETERMINATION_SNAPSHOT_V1,
 } from "../../supabase/functions/_shared/charts2-private-scoring-v1.mjs";
 
 const SOURCE = [
@@ -252,6 +254,55 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(r.source_coverage).toHaveLength(5);
     expect(r.source_coverage.find((s:any)=>s.source_key==="apple_ke")
       .native_period_authority).toBe("unknown");
+  });
+
+
+  it("scores persisted recording determinations without compulsory Registry admission",()=>{
+    const receipts=fullReceipts();
+    receipts.find(r=>r.source_key==="shazam_ke")!.observations[0].provider_track_id=null as any;
+    const row=(source:string,rank:number,recording:number,track:number|null,revision=1)=>{
+      const r=receipts.find(r=>r.source_key===source)!;
+      return {source_key:source,receipt_id:r.id,original_sha256:r.original_sha256,rank,
+        provider_track_id:r.observations[rank-1].provider_track_id,
+        state:"resolved",recording_id:UUID(recording),canonical_track_id:track===null?null:UUID(track),
+        determination_event_id:UUID(recording+10000+revision),revision,binding_kind:"receipt_review"};
+    };
+    const evaluate=(resolutions:any[],input=receipts)=>scoreCharts2DeterminedPreviewV2({
+      receipts:input,determination_snapshot:{contract:CHARTS2_DETERMINATION_SNAPSHOT_V1,resolutions},
+    });
+    const rows=SOURCE.map(([source])=>row(source,1,700,null));
+    const chartOnly=evaluate(rows);
+    expect(chartOnly.candidates).toHaveLength(1);
+    expect(chartOnly.candidates[0]).toMatchObject({recording_id:UUID(700),track_id:null,
+      score_units:20000,score_points:"100.00",source_count:5});
+    expect(chartOnly.unresolved).toHaveLength(595);
+    expect(chartOnly.freeze_ready).toBe(false);
+    expect(chartOnly.can_publish).toBe(false);
+    expect(chartOnly.scoring_policy_version).toBe(CHARTS2_DETERMINATION_SCORING_POLICY_V2);
+    expect(evaluate([...rows].reverse(),[...receipts].reverse())).toEqual(chartOnly);
+    const adopted=evaluate(SOURCE.map(([source])=>row(source,1,700,701,2)));
+    expect(adopted.candidates[0]).toMatchObject({recording_id:UUID(700),track_id:UUID(701),
+      score_units:20000,determination_revision:2});
+    const later=structuredClone(receipts);later[0].id=UUID(777);
+    const reused={...rows[0],receipt_id:later[0].id,binding_kind:"provider_reuse"};
+    expect(evaluate([reused,...rows.slice(1)],later).candidates[0].score_units).toBe(20000);
+    expect(()=>evaluate(rows,later)).toThrow("charts2_determination_observation_mismatch");
+    expect(()=>evaluate([...rows,rows[0]])).toThrow("charts2_determination_duplicate_observation");
+    expect(()=>evaluate([{...rows[0],original_sha256:"f".repeat(64)}]))
+      .toThrow("charts2_determination_observation_mismatch");
+    expect(()=>evaluate([{...rows[4],binding_kind:"provider_reuse"}]))
+      .toThrow("charts2_determination_resolution_invalid");
+    expect(()=>evaluate([rows[0],{...rows[1],revision:2}]))
+      .toThrow("charts2_determination_inconsistent_revision");
+    expect(()=>evaluate([row("youtube_ke",1,700,701),row("apple_ke",1,702,701)]))
+      .toThrow("charts2_determination_duplicate_canonical");
+    const repeated=evaluate([rows[0],row("youtube_ke",2,700,null)]);
+    expect(repeated.conflicts[0].reason).toBe("duplicate_source_recording");
+    expect(repeated.candidates[0].score_units).toBe(6000);
+    expect(evaluate(rows.slice(0,4)).candidates[0].score_units).toBe(18000);
+    const conflict={...rows[4],state:"conflict",recording_id:null,canonical_track_id:null};
+    expect(evaluate([...rows.slice(0,4),conflict]).review_status).toBe("identity_conflict");
+    expect(evaluate([]).candidates).toHaveLength(0);
   });
 
   it("credits 30/25/20/15/10 exactly for the same proven recording at rank 1",()=>{
