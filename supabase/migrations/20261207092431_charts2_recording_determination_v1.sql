@@ -170,7 +170,9 @@ begin
        or jsonb_array_length(change->'assertions')>40
     then raise exception 'charts2_determination_bad_change';end if;
     review_url:=change->>'evidence_url';review_note:=btrim(change->>'review_note');
-    if coalesce(length(review_note),0) not between 40 and 2000
+    if jsonb_typeof(change->'review_note') is distinct from 'string'
+       or jsonb_typeof(change->'evidence_url') is distinct from 'string'
+       or coalesce(length(review_note),0) not between 40 and 2000
        or coalesce(review_url,'') !~ '^https://[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}([/?#][^[:space:]@]*)?$'
        or length(review_url)>2000
     then raise exception 'charts2_determination_evidence_required';end if;
@@ -352,7 +354,6 @@ with base as materialized (
            (a.appearance->>'rank')::integer=o.rank)
       or (o.provider_track_id is not null and a.appearance->>'provider_key'=o.provider_key
           and a.appearance->>'provider_track_id'=o.provider_track_id
-          and (a.appearance->>'reuse')::boolean
           and (a.appearance->>'observed_at')::timestamptz<=o.observed_at
           -- A previously reviewed then removed exact position must not revive.
           and not exists(select 1 from platform_private.charts2_recording_determination_events_v1 h
@@ -362,6 +363,7 @@ with base as materialized (
       (a.appearance->>'observed_at')::timestamptz desc,a.appearance->>'receipt_id',a.appearance->>'rank'
     limit 1
   ) m on true
+  where m.exact or (m.appearance->>'reuse')::boolean
 ), resolved as (
   select m.*, (m.labels_changed or
       (m.canonical_track_id is not null and not exists(select 1 from public.registry_tracks t
