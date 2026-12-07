@@ -194,7 +194,7 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any) {
     const determination=snapshot.determination_snapshot;
     if(!Array.isArray(receipts)||receipts.length!==5)
       return {state:"incomplete_source_set",receipt_count:receipts.length,
-        determination,source_methods:snapshot.source_methods,can_publish:false,freeze_ready:false};
+        determination,source_methods:snapshot.source_methods,history:snapshot.history??[],can_publish:false,freeze_ready:false};
     await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)));
     const locked=CHARTS2_PRIVATE_METHODOLOGY_V1;
     const weights=snapshot.methodology?.rule_set?.weights;
@@ -210,7 +210,7 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any) {
     try {native_review=buildCharts2PrivateNativeReviewV1({receipts});}
     catch {native_review=null;}
     return {state:"private_determination_review",preview,native_review,determination,
-      source_methods:snapshot.source_methods,server_verified_originals:receipts.length,
+      source_methods:snapshot.source_methods,history:snapshot.history??[],read_at:snapshot.read_at,server_verified_originals:receipts.length,
       freeze_ready:false,can_publish:false};
   }
   if(mode==="studio_save_determination") {
