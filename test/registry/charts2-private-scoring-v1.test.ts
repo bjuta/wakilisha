@@ -212,12 +212,14 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_PAGE).toContain("Review Matches");
     expect(STUDIO_PAGE).toContain("Before You Approve");
     expect(STUDIO_PAGE).toContain("Manage Artist Aliases");
-    expect(STUDIO_PAGE).toContain('await invokeStudio("studio_review_link"');
+    expect(STUDIO_PAGE).toContain('await invokeStudio("studio_save_determination"');
+    expect(STUDIO_PAGE).not.toContain('invokeStudio("studio_review_link"');
     expect(STUDIO_PAGE).toContain("Choose only one source position per recording");
-    expect(STUDIO_PAGE).toContain("setBatchMode(true);setBatchRows([]);");
-    expect(STUDIO_PAGE).toContain("old.filter(item=>item.source_key!==row.source_key)");
-    expect(STUDIO_PAGE).toContain("if(accepted>0)");
-    expect(STUDIO_PAGE).toContain("setBatchMode(false);setBatchRows([]);setSelected(null);");
+    expect(STUDIO_PAGE).toContain("recording_id:editing?.recording_id??null");
+    expect(STUDIO_PAGE).toContain("expected_event_id:editing?.id??null");
+    expect(STUDIO_PAGE).toContain("pendingSave.current.requestId");
+    expect(STUDIO_PAGE).toContain("Split removed appearances into a separate recording in the same save");
+    expect(STUDIO_PAGE).toContain("Look up selected Apple song");
     expect(STUDIO_PAGE).toContain("Artist not supplied");
     expect(STUDIO_PAGE).not.toContain('studio_bulk_publish');
   });
@@ -428,7 +430,7 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_WORKER).toContain('storedWeights[name]!==policy.weight_points');
     expect(ROUTER).toContain('path: "studio", element: <AdminGuard capabilities={["manage_charts"]}><AdminChartsStudioPage /></AdminGuard>');
     expect(SHELL).toContain('path: "/admin/charts/studio"');
-    for (const action of ["studio_preview","studio_review_link","studio_track_search","verify_method","review_method"]) {
+    for (const action of ["studio_determination_preview","studio_save_determination","studio_track_search","verify_method","review_method"]) {
       expect(STUDIO_PAGE).toContain(action);
     }
     expect(STUDIO_PAGE).toContain("Collect / retry");
@@ -483,11 +485,11 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_WORKER).toContain('server.rpc("charts2_private_freeze_preflight_v1"');
     expect(STUDIO_WORKER).toContain('charts2_private_freeze_score_disagreement');
     expect(STUDIO_WORKER).toContain('await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)))');
-    expect(STUDIO_PAGE).toContain('Freeze Exact 100-Recording Private Candidate');
-    expect(STUDIO_PAGE).toContain('freeze_gate');
+    expect(STUDIO_PAGE).toContain('Freezing is held until the recording-aware database ranking');
     expect(STUDIO_PAGE).toContain('WkCheckbox');
-    expect(STUDIO_PAGE).toContain('freezeConsent');
-    expect(STUDIO_PAGE).toContain('!gate?.freeze_ready');
+    expect(STUDIO_PAGE).not.toContain('invokeStudio("studio_freeze"');
+    expect(STUDIO_WORKER).toContain('authClient.rpc("admin_save_charts2_recording_determination_v1"');
+    expect(STUDIO_WORKER).not.toContain('server.rpc("admin_save_charts2_recording_determination_v1"');
     expect(STUDIO_PAGE).not.toContain('publish_edition');
   });
 
