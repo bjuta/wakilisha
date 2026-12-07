@@ -66,6 +66,7 @@ type Determination = {
   expected_receipts:Array<{receipt_id:string;original_sha256:string}>;
 };
 type DraftField = {field:string;value:string;evidence?:FieldEvidence};
+type DraftCredit = {key:string;name:string;role:"primary"|"featured"|"unresolved";evidence?:FieldEvidence};
 const FIELD_LABELS:Record<string,string> = {
   title:"Recording title",artist_display:"Artist display credit",version:"Version",
   release_title:"Release title",duration_ms:"Duration (milliseconds)",isrc:"ISRC",
@@ -169,6 +170,7 @@ export default function ChartsStudioPage() {
   const [editing,setEditing]=useState<Recording|null>(null);
   const [draftRows,setDraftRows]=useState<ReviewedAppearance[]>([]);
   const [draftFields,setDraftFields]=useState<DraftField[]>([]);
+  const [draftCredits,setDraftCredits]=useState<DraftCredit[]>([]);
   const [split,setSplit]=useState(false);
   const [splitTitle,setSplitTitle]=useState("");
   const [splitArtist,setSplitArtist]=useState("");
@@ -279,7 +281,7 @@ export default function ChartsStudioPage() {
     setRegistryMatches(result.tracks??[]);
   });
   const clearDraft=()=>{
-    setSelected(null);setEditing(null);setDraftRows([]);setDraftFields([]);
+    setSelected(null);setEditing(null);setDraftRows([]);setDraftFields([]);setDraftCredits([]);
     setSelectedTrack(null);setRegistryMatches([]);setRegistryQuery("");
     setReviewNote("");setEvidenceUrl("");setReviewConsent(false);
     setSplit(false);setSplitTitle("");setSplitArtist("");setRevoke(false);
@@ -295,9 +297,9 @@ export default function ChartsStudioPage() {
     clearDraft();
     setDraftReceiptSet(snapshot.determination.expected_receipts);
     setEditing(recording);
-    setDraftRows(recording?recording.appearances:available.slice(0,1));
-    setSelected(rows[0]??null);
     const anchor=available.find(row=>row.artist)??available[0];
+    setDraftRows(recording?recording.appearances:anchor?[anchor]:[]);
+    setSelected(anchor??null);
     const title=recording?fieldValue(recording,"title"):anchor?.title??"";
     const artist=recording?fieldValue(recording,"artist_display"):anchor?.artist??"";
     setDraftFields(FIELD_KEYS.map(field=>{
@@ -305,14 +307,22 @@ export default function ChartsStudioPage() {
       return {field,value:previous?String(previous.value):field==="title"?title:field==="artist_display"?artist:"",
         evidence:previous?.evidence};
     }));
+    setDraftCredits((recording?.assertions??[]).flatMap(a=>{
+      if(a.field!=="credit"||typeof a.value!=="object"||!["primary","featured","unresolved"].includes(a.value.role))return [];
+      return [{key:crypto.randomUUID(),name:a.value.name,role:a.value.role as DraftCredit["role"],evidence:a.evidence}];
+    }));
     setRegistryQuery(title);
     setSelectedTrack(recording?.canonical_track_id?{
-      id:recording.canonical_track_id,title:"Existing Registry association",isrc:null,status:"active"
+      id:recording.canonical_track_id,title:"Existing Registry association",isrc:null,status:"unverified"
     }:null);
     setEvidenceUrl(recording?.evidence_url??"");
     setTab("review");
   };
   const toggleRow=(row:ReviewedAppearance,checked:boolean)=>{
+    if(checked&&draftRows.some(a=>a.receipt_id===row.receipt_id&&a.rank!==row.rank)){
+      setError("Remove the other position from this source receipt before selecting a different one.");return;
+    }
+    setError("");
     setDraftRows(old=>checked?
       [...old.filter(item=>appearanceKey(item)!==appearanceKey(row)),row]:
       old.filter(item=>appearanceKey(item)!==appearanceKey(row)));
@@ -320,6 +330,10 @@ export default function ChartsStudioPage() {
   };
   const editField=(field:string,value:string)=>{
     setDraftFields(old=>old.map(item=>item.field===field?{field,value}:item));
+    setReviewConsent(false);
+  };
+  const editCredit=(key:string,patch:Partial<Pick<DraftCredit,"name"|"role">>)=>{
+    setDraftCredits(old=>old.map(item=>item.key===key?{...item,...patch,evidence:undefined}:item));
     setReviewConsent(false);
   };
   const lookupApple=async()=>operate("apple-lookup",async()=>{
@@ -369,6 +383,8 @@ export default function ChartsStudioPage() {
         const stillAttached=prior?.kind!=="receipt_observation"||rows.some(row=>
           row.receipt_id===prior.receipt_id&&row.rank===prior.rank&&row.original_sha256===prior.original_sha256);
         // Removed observations no longer establish provenance for this recording.
+        if(prior&&!stillAttached&&!observed)
+          throw new Error("The receipt supporting "+FIELD_LABELS[f.field]+" was removed. Clear the field or explicitly use the new reviewed reference.");
         const evidence=prior&&stillAttached?prior:observed??reference;
         return {field:f.field,value,evidence};
       });
@@ -381,11 +397,13 @@ export default function ChartsStudioPage() {
       canonical_track_id:revoke?null:selectedTrack?.id??null,state:revoke?"revoked":"confirmed",
       appearances:revoke?[]:draftRows.map(refFor),
       assertions:revoke?[]:[...assertionsFor(draftFields,draftRows),
-        ...(editing?.assertions.filter(a=>a.field==="credit"&&
-          (a.evidence.kind==="reviewed_reference"||draftRows.some(row=>
-            a.evidence.kind==="receipt_observation"&&row.receipt_id===a.evidence.receipt_id&&
-            row.rank===a.evidence.rank&&row.original_sha256===a.evidence.original_sha256)))
-          .map(({field,value,evidence})=>({field,value,evidence}))??[])],
+        ...draftCredits.filter(credit=>credit.name.trim()).map((credit):FieldAssertion=>{
+          const prior=credit.evidence;
+          if(prior?.kind==="receipt_observation"&&!draftRows.some(row=>
+            row.receipt_id===prior.receipt_id&&row.rank===prior.rank&&row.original_sha256===prior.original_sha256))
+            throw new Error("The receipt supporting credit "+credit.name+" was removed. Remove or re-review that credit.");
+          return {field:"credit",value:{name:credit.name.trim(),role:credit.role},evidence:prior??reference};
+        })],
       review_note:reviewNote.trim(),evidence_url:evidenceUrl.trim(),
     };
     const changes=[change];
@@ -709,9 +727,9 @@ export default function ChartsStudioPage() {
                   </WkCheckbox>
                   {split&&<>
                     <label htmlFor="split-title" className="text-[12px] font-bold text-wk-text">Other recording title</label>
-                    <input id="split-title" className={fieldClass} value={splitTitle} onChange={e=>{setSplitTitle(e.target.value);setReviewConsent(false);}}/>
+                    <input id="split-title" className={fieldClass} value={splitTitle} disabled={!!busy} onChange={e=>{setSplitTitle(e.target.value);setReviewConsent(false);}}/>
                     <label htmlFor="split-artist" className="text-[12px] font-bold text-wk-text">Other recording Artist credit</label>
-                    <input id="split-artist" className={fieldClass} value={splitArtist} onChange={e=>{setSplitArtist(e.target.value);setReviewConsent(false);}}/>
+                    <input id="split-artist" className={fieldClass} value={splitArtist} disabled={!!busy} onChange={e=>{setSplitArtist(e.target.value);setReviewConsent(false);}}/>
                   </>}
                 </div>}
                 <h3 className="text-[12px] font-black text-wk-text">Recording metadata</h3>
@@ -725,10 +743,31 @@ export default function ChartsStudioPage() {
                   <label htmlFor={"determination-"+f.field} className="text-[12px] font-bold text-wk-text">{FIELD_LABELS[f.field]}</label>
                   <input id={"determination-"+f.field} className={fieldClass} value={f.value}
                     disabled={!!busy} onChange={e=>editField(f.field,e.target.value)}/>
-                  {f.evidence&&<p className="break-all text-[11px] text-wk-text-muted">
-                    {f.evidence.kind==="receipt_observation"?"Exact receipt observation":f.evidence.url}
-                  </p>}
+                  {f.evidence&&<div className="space-y-1">
+                    <p className="break-all text-[11px] text-wk-text-muted">
+                      {f.evidence.kind==="receipt_observation"?"Exact receipt observation":f.evidence.url}
+                    </p>
+                    <button type="button" className={buttonSecondary} disabled={!!busy}
+                      onClick={()=>editField(f.field,f.value)}>Re-review field evidence</button>
+                  </div>}
                 </div>)}
+                <h3 className="text-[12px] font-black text-wk-text">Individual credits (optional)</h3>
+                <p className="text-[11px] text-wk-text-muted">Add a name and role only when your reviewed evidence supports it. Do not split a combined Artist label by guessing.</p>
+                {draftCredits.map((credit,i)=><div key={credit.key} className="space-y-2 rounded-lg border border-wk-border p-2">
+                  <label htmlFor={"credit-name-"+i} className="text-[12px] font-bold text-wk-text">Credit name</label>
+                  <input id={"credit-name-"+i} className={fieldClass} value={credit.name} disabled={!!busy}
+                    onChange={event=>editCredit(credit.key,{name:event.target.value})}/>
+                  <label htmlFor={"credit-role-"+i} className="text-[12px] font-bold text-wk-text">Credit role</label>
+                  <select id={"credit-role-"+i} className={fieldClass} value={credit.role} disabled={!!busy}
+                    onChange={event=>editCredit(credit.key,{role:event.target.value as DraftCredit["role"]})}>
+                    <option value="unresolved">Role not determined</option><option value="primary">Primary</option><option value="featured">Featured</option>
+                  </select>
+                  {credit.evidence&&<p className="break-all text-[11px] text-wk-text-muted">{credit.evidence.kind==="receipt_observation"?"Exact receipt observation":credit.evidence.url}</p>}
+                  <button type="button" className={buttonSecondary} disabled={!!busy}
+                    onClick={()=>{setDraftCredits(old=>old.filter(item=>item.key!==credit.key));setReviewConsent(false);}}>Remove credit</button>
+                </div>)}
+                <button type="button" className={buttonSecondary} disabled={!!busy||draftCredits.length>=32}
+                  onClick={()=>{setDraftCredits(old=>[...old,{key:crypto.randomUUID(),name:"",role:"unresolved"}]);setReviewConsent(false);}}>Add evidenced credit</button>
                 <h3 className="text-[12px] font-black text-wk-text">Registry association (optional)</h3>
                 <p className="text-[11px] text-wk-text-muted">No new Registry Track is created by this decision.</p>
                 {selectedTrack&&<div className="space-y-1 rounded-lg border border-wk-border p-2">
