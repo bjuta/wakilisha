@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { useAdminUser } from "@/hooks/useAdminUser";
@@ -31,7 +31,7 @@ type SourceMethod = {
   authorization_expires_at: string | null;
 };
 type Candidate = {
-  track_id: string; score_points: string; source_count: number;
+  recording_id: string; track_id: string | null; score_points: string; source_count: number;
   source_contributions: Array<{
     source_key: SourceKey; credit_points: string; rank: number;
   }>;
@@ -48,15 +48,36 @@ type Preview = {
   source_coverage: Coverage[]; candidates: Candidate[];
   unresolved: EvidenceRow[]; conflicts: EvidenceRow[];
 };
-type FreezeRecord = {
-  id: string; frozen_at: string; input_sha256: string;
-  ranking_sha256: string; frozen_private: boolean;
+type AppearanceRef = {receipt_id:string;original_sha256:string;rank:number;reuse:boolean};
+type ReviewedAppearance = AppearanceRef & {
+  source_key:SourceKey;provider_track_id:string|null;title:string;artist:string|null;
 };
-type FreezeGate = {
-  input_sha256: string; ranking_sha256: string; eligible_count: number;
-  unresolved_count: number; conflict_count: number; freeze_ready: boolean;
-  latest_freeze_id: string | null; recent_freezes: FreezeRecord[];
+type FieldEvidence =
+  | {kind:"receipt_observation";receipt_id:string;original_sha256:string;rank:number}
+  | {kind:"reviewed_reference";url:string;note:string};
+type FieldAssertion = {field:string;value:string|number|{name:string;role:string};evidence:FieldEvidence;status?:string};
+type Recording = {
+  id:string;recording_id:string;revision:number;canonical_track_id:string|null;
+  state:"confirmed"|"revoked";appearances:ReviewedAppearance[];assertions:FieldAssertion[];
+  review_note:string;evidence_url:string;
 };
+type Determination = {
+  contract:string;recordings:Recording[];
+  expected_receipts:Array<{receipt_id:string;original_sha256:string}>;
+};
+type DraftField = {field:string;value:string;evidence?:FieldEvidence};
+const FIELD_LABELS:Record<string,string> = {
+  title:"Recording title",artist_display:"Artist display credit",version:"Version",
+  release_title:"Release title",duration_ms:"Duration (milliseconds)",isrc:"ISRC",
+  release_date:"Release date",artwork_url:"Artwork URL",
+};
+const FIELD_KEYS=Object.keys(FIELD_LABELS);
+const appearanceKey=(a:{receipt_id:string;rank:number})=>a.receipt_id+":"+a.rank;
+const refFor=(a:ReviewedAppearance):AppearanceRef=>({
+  receipt_id:a.receipt_id,original_sha256:a.original_sha256,rank:a.rank,reuse:a.reuse,
+});
+const fieldValue=(recording:Recording|undefined,field:string)=>
+  String(recording?.assertions.find(a=>a.field===field)?.value??"");
 type SourceAppearance = {
   source_key: SourceKey; native_rank: number; provider_track_id: string | null;
   title: string; artist: string | null; credit_units: number;
@@ -77,7 +98,7 @@ type NativeReview = {
   apple_title_review: AppleTitleLead[]; freeze_ready: false; can_publish: false;
 };
 type StudioResponse = {
-  ok: boolean; state: string; preview?: Preview; native_review?: NativeReview | null; freeze_gate?: FreezeGate;
+  ok: boolean; state: string; preview?: Preview; native_review?: NativeReview | null; determination?: Determination;
   server_verified_originals?: number; source_methods?: SourceMethod[];
   history?: ReceiptHistory[]; read_at?: string;
   receipt_count?: number; error?: string;
@@ -97,8 +118,7 @@ const SOURCES: Array<{key: SourceKey; label: string; weight: number; method: str
   {key:"shazam_ke",label:"Shazam Kenya Top 200",weight:10,method:"GET"},
 ];
 const SOURCE_LABEL = Object.fromEntries(SOURCES.map(s=>[s.key,s.label])) as Record<SourceKey,string>;
-const DECLARATION = "I have independently verified this exact recording and authorize its Registry provider link.";
-const FREEZE_DECLARATION = "I approve freezing this exact 100-recording private chart candidate. It will not publish.";
+const DECLARATION = "I have independently reviewed this recording, its selected appearances and the evidence for these fields. Nothing is published.";
 const DATE = (value?:string|null) => value
   ? new Date(value).toLocaleString("en-KE",{dateStyle:"medium",timeStyle:"short",timeZone:"Africa/Nairobi"})
   : "Not declared";
@@ -146,7 +166,15 @@ export default function ChartsStudioPage() {
   const [reviewNote,setReviewNote]=useState("");
   const [evidenceUrl,setEvidenceUrl]=useState("");
   const [reviewConsent,setReviewConsent]=useState(false);
-  const [freezeConsent,setFreezeConsent]=useState(false);
+  const [editing,setEditing]=useState<Recording|null>(null);
+  const [draftRows,setDraftRows]=useState<ReviewedAppearance[]>([]);
+  const [draftFields,setDraftFields]=useState<DraftField[]>([]);
+  const [split,setSplit]=useState(false);
+  const [splitTitle,setSplitTitle]=useState("");
+  const [splitArtist,setSplitArtist]=useState("");
+  const [revoke,setRevoke]=useState(false);
+  const [draftReceiptSet,setDraftReceiptSet]=useState<Determination["expected_receipts"]>([]);
+  const pendingSave=useRef<{signature:string;requestId:string}|null>(null);
   const [showAllAppearances,setShowAllAppearances]=useState(false);
   const [showAllAppleLeads,setShowAllAppleLeads]=useState(false);
   const [reviewSongQuery,setReviewSongQuery]=useState("");
@@ -156,38 +184,11 @@ export default function ChartsStudioPage() {
   const [registryArtists,setRegistryArtists]=useState<ReviewedArtist[]>([]);
   const [aliasLookupWarning,setAliasLookupWarning]=useState(false);
   const [showAllDuplicateGroups,setShowAllDuplicateGroups]=useState(false);
-  const [batchMode,setBatchMode]=useState(false);
-  const [batchRows,setBatchRows]=useState<EvidenceRow[]>([]);
-
-  useEffect(()=>{
-    if(tab!=="preview" || !snapshot?.native_review) return;
-    const requested=new Map<string,string>();
-    for(const entry of snapshot.native_review.entries){
-      for(const position of entry.contributions){
-        if(position.source_key==="apple_ke" && position.provider_track_id)
-          requested.set(position.provider_track_id,entry.title);
-      }
-    }
-    for(const lead of snapshot.native_review.apple_title_review){
-      if(lead.apple_provider_track_id)
-        requested.set(lead.apple_provider_track_id,lead.title);
-    }
-    const controller=new AbortController();
-    let current=true;
-    void loadVerifiedAppleChartSongs([...requested].map(([id,title])=>({id,title})),
-      controller.signal).then(songs=>{
-        if(current)setAppleSongs(songs);
-      }).catch(()=>{
-        if(current)setAppleSongs({});
-      });
-    return ()=>{current=false;controller.abort();};
-  },[tab,snapshot?.native_review]);
-
 
   const refresh=useCallback(async()=>{
     setLoading(true);setError("");
-    try {setSnapshot(await invokeStudio("studio_preview") as StudioResponse);}
-    catch(e){setError(e instanceof Error?e.message:"studio_load_failed");}
+    try {setSnapshot(await invokeStudio("studio_determination_preview") as StudioResponse);}
+    catch(e){setSnapshot(null);setError(e instanceof Error?e.message:"studio_load_failed");}
     finally{setLoading(false);}
   },[]);
   useEffect(()=>{void refresh();},[refresh]);
@@ -273,76 +274,135 @@ export default function ChartsStudioPage() {
       await refresh();
     });
   const lookUpTrack=async()=>operate("track-search",async()=>{
-    if(!selected)throw new Error("Select a source observation first.");
+    if(!admin.can("manage_registry"))throw new Error("Registry review permission is required to associate a Registry recording.");
     const result=await invokeStudio("studio_track_search",{query:registryQuery});
     setRegistryMatches(result.tracks??[]);
-    setSelectedTrack(null);
   });
-  const commitReview=async()=>operate("registry-link",async()=>{
-    if(!admin.can("manage_registry"))
-      throw new Error("Manage Registry permission is required for canonical provider-link review.");
-    const rows=batchMode?batchRows:(selected?[selected]:[]);
-    if(!rows.length||!selectedTrack||!reviewConsent)
-      throw new Error("Select source rows, one existing Registry recording, and confirm your review.");
-    if(rows.some(row=>!row.provider_track_id))
-      throw new Error("Source rows without a provider ID cannot be linked.");
-    if(new Set(rows.map(row=>row.source_key)).size!==rows.length)
-      throw new Error("Choose only one source position per recording for this review.");
-    if(reviewNote.trim().length<40)
-      throw new Error("Document at least 40 characters of independent recording identity evidence.");
-    if(!/^https:\/\//.test(evidenceUrl.trim()))
-      throw new Error("Provide an independent HTTPS recording evidence URL.");
-    let accepted=0;
-    for(const row of rows){
-      const source=snapshot?.preview?.source_coverage.find(x=>x.source_key===row.source_key);
-      if(!source)throw new Error("The source receipt is no longer available. Reload the Studio.");
-      try {
-        // Each source goes through the existing actor-authorized Registry broker.
-        // A failed later row never masquerades as an atomic batch success.
-        await invokeStudio("studio_review_link",{
-          source_key:row.source_key,rank:row.rank,
-          receipt_id:source.receipt_id,original_sha256:source.original_sha256,
-          track_id:selectedTrack.id,review_note:reviewNote.trim(),
-          evidence_url:evidenceUrl.trim(),acknowledgement:DECLARATION,
-        });
-        accepted++;
-      }catch(e){
-        // A partially accepted batch must not be blindly resubmitted. Reopen
-        // from the newly recomputed queue to review only outstanding sources.
-        await refresh();
-        if(accepted>0){
-          setBatchMode(false);setBatchRows([]);setSelected(null);
-          setSelectedTrack(null);setReviewConsent(false);
-        }
-        const cause=e instanceof Error?e.message:"Review rejected";
-        throw new Error(String(accepted)+" of "+String(rows.length)+
-          " links accepted. "+SOURCE_LABEL[row.source_key]+" #"+row.rank+
-          " was rejected: "+cause+". Accepted links remain recorded. Recheck before continuing.");
-      }
-    }
-    setNotice(String(accepted)+" Registry source links accepted for "+selectedTrack.title+
-      ". Private rankings are being recalculated.");
-    setSelected(null);setSelectedTrack(null);setRegistryMatches([]);
-    setBatchMode(false);setBatchRows([]);
+  const clearDraft=()=>{
+    setSelected(null);setEditing(null);setDraftRows([]);setDraftFields([]);
+    setSelectedTrack(null);setRegistryMatches([]);setRegistryQuery("");
     setReviewNote("");setEvidenceUrl("");setReviewConsent(false);
-    await refresh();
-  });
-
-  const gate=snapshot?.freeze_gate;
-  const freezeCandidate=async()=>operate("private-freeze",async()=>{
-    if(!admin.can("manage_charts")||!admin.can("manage_registry"))
-      throw new Error("Charts and Registry review permissions are both required.");
-    if(!gate?.freeze_ready||gate.eligible_count<100||
-       gate.conflict_count!==0||!freezeConsent)
-      throw new Error("The private freeze is blocked until 100 eligible recordings are verified.");
-    const result=await invokeStudio("studio_freeze",{
-      expected_input_sha256:gate.input_sha256,
-      expected_previous_id:gate.latest_freeze_id,
-      acknowledgement:FREEZE_DECLARATION,
+    setSplit(false);setSplitTitle("");setSplitArtist("");setRevoke(false);
+    setDraftReceiptSet([]);pendingSave.current=null;
+  };
+  const startDraft=(rows:EvidenceRow[],recording:Recording|null=null)=>{
+    if(!snapshot?.determination||!snapshot.preview)return;
+    const available=rows.flatMap(row=>{
+      const source=snapshot.preview?.source_coverage.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
+      return source?[{...row,original_sha256:source.original_sha256,reuse:false}]:[];
     });
-    setNotice("Private candidate frozen with 100 reviewed recordings. No public chart was changed."+
-      (result.idempotent?" This exact evidence snapshot was already frozen.":""));
-    setFreezeConsent(false);
+    if(!recording&&!available.length)return;
+    clearDraft();
+    setDraftReceiptSet(snapshot.determination.expected_receipts);
+    setEditing(recording);
+    setDraftRows(recording?recording.appearances:available.slice(0,1));
+    setSelected(rows[0]??null);
+    const anchor=available.find(row=>row.artist)??available[0];
+    const title=recording?fieldValue(recording,"title"):anchor?.title??"";
+    const artist=recording?fieldValue(recording,"artist_display"):anchor?.artist??"";
+    setDraftFields(FIELD_KEYS.map(field=>{
+      const previous=recording?.assertions.find(a=>a.field===field);
+      return {field,value:previous?String(previous.value):field==="title"?title:field==="artist_display"?artist:"",
+        evidence:previous?.evidence};
+    }));
+    setRegistryQuery(title);
+    setSelectedTrack(recording?.canonical_track_id?{
+      id:recording.canonical_track_id,title:"Existing Registry association",isrc:null,status:"active"
+    }:null);
+    setEvidenceUrl(recording?.evidence_url??"");
+    setTab("review");
+  };
+  const toggleRow=(row:ReviewedAppearance,checked:boolean)=>{
+    setDraftRows(old=>checked?
+      [...old.filter(item=>appearanceKey(item)!==appearanceKey(row)),row]:
+      old.filter(item=>appearanceKey(item)!==appearanceKey(row)));
+    setReviewConsent(false);
+  };
+  const editField=(field:string,value:string)=>{
+    setDraftFields(old=>old.map(item=>item.field===field?{field,value}:item));
+    setReviewConsent(false);
+  };
+  const lookupApple=async()=>operate("apple-lookup",async()=>{
+    const row=draftRows.find(item=>item.source_key==="apple_ke"&&item.provider_track_id);
+    if(!row?.provider_track_id)throw new Error("Select an exact Apple Music chart appearance first.");
+    const songs=await loadVerifiedAppleChartSongs([{id:row.provider_track_id,title:row.title}]);
+    const song=songs[row.provider_track_id];
+    if(!song)throw new Error("No matching Apple catalogue result was returned. No metadata has changed.");
+    setAppleSongs(old=>({...old,...songs}));
+    const url="https://api.music.apple.com/v1/catalog/ke/songs/"+song.id;
+    const proof:FieldEvidence={kind:"reviewed_reference",url,
+      note:"Operator-selected Apple catalogue result for exact captured song ID "+song.id+
+        "; title checked by the catalogue helper. Human confirmation required."};
+    const values:Record<string,string>={title:song.title,artist_display:song.artist??"",
+      release_title:song.album??"",duration_ms:song.durationMs===null?"":String(song.durationMs),
+      artwork_url:song.artworkUrl??""};
+    setDraftFields(old=>old.map(field=>!field.value&&values[field.field]?
+      {...field,value:values[field.field],evidence:proof}:field));
+    if(!evidenceUrl)setEvidenceUrl(url);
+    setReviewConsent(false);
+    setNotice("Apple catalogue returned matching metadata. Review the filled fields before saving. No chart or Registry changes yet.");
+  });
+  const commitReview=async()=>operate("save-determination",async()=>{
+    if(!snapshot?.determination||!snapshot.preview||!reviewConsent||!admin.can("manage_charts"))
+      throw new Error("Review the exact source set and confirm the determination.");
+    if(JSON.stringify(draftReceiptSet)!==JSON.stringify(snapshot.determination.expected_receipts))
+      throw new Error("The source receipts changed. Reopen the review against current evidence.");
+    if(reviewNote.trim().length<40||!evidenceUrl.trim().startsWith("https://"))
+      throw new Error("Give the independent recording evidence URL and at least 40 characters explaining the decision.");
+    if(selectedTrack&&selectedTrack.id!==editing?.canonical_track_id&&!admin.can("manage_registry"))
+      throw new Error("Registry review permission is required for a new Registry association.");
+    const removed=editing?.appearances.filter(a=>!draftRows.some(row=>appearanceKey(row)===appearanceKey(a)))??[];
+    if(!revoke&&!draftRows.length)throw new Error("Keep at least one appearance, or explicitly revoke the determination.");
+    if(split&&(!editing||revoke||!removed.length||!splitTitle.trim()||!splitArtist.trim()))
+      throw new Error("A split requires removed appearances and the reviewed title and Artist credit of the other recording.");
+    const reference:FieldEvidence={kind:"reviewed_reference",url:evidenceUrl.trim(),note:reviewNote.trim()};
+    const assertionsFor=(fields:DraftField[],rows:ReviewedAppearance[])=>{
+      const assertions:FieldAssertion[]=fields.filter(f=>f.value.trim()).map(f=>{
+        const value=f.field==="duration_ms"?Number(f.value):f.value.trim();
+        if(f.field==="duration_ms"&&(!Number.isSafeInteger(value)||Number(value)<=0))
+          throw new Error("Duration must be a positive integer in milliseconds.");
+        const receiptRow=rows.find(row=>
+          (f.field==="title"&&row.title===value)||(f.field==="artist_display"&&row.artist===value));
+        const observed:FieldEvidence|undefined=receiptRow?{kind:"receipt_observation",
+          receipt_id:receiptRow.receipt_id,rank:receiptRow.rank,original_sha256:receiptRow.original_sha256}:undefined;
+        const prior=f.evidence;
+        const stillAttached=prior?.kind!=="receipt_observation"||rows.some(row=>
+          row.receipt_id===prior.receipt_id&&row.rank===prior.rank&&row.original_sha256===prior.original_sha256);
+        // Removed observations no longer establish provenance for this recording.
+        const evidence=prior&&stillAttached?prior:observed??reference;
+        return {field:f.field,value,evidence};
+      });
+      if(!assertions.some(a=>a.field==="title")||!assertions.some(a=>a.field==="artist_display"))
+        throw new Error("A reviewed recording title and Artist display credit are required.");
+      return assertions;
+    };
+    const change={
+      recording_id:editing?.recording_id??null,expected_event_id:editing?.id??null,
+      canonical_track_id:revoke?null:selectedTrack?.id??null,state:revoke?"revoked":"confirmed",
+      appearances:revoke?[]:draftRows.map(refFor),
+      assertions:revoke?[]:[...assertionsFor(draftFields,draftRows),
+        ...(editing?.assertions.filter(a=>a.field==="credit"&&
+          (a.evidence.kind==="reviewed_reference"||draftRows.some(row=>
+            a.evidence.kind==="receipt_observation"&&row.receipt_id===a.evidence.receipt_id&&
+            row.rank===a.evidence.rank&&row.original_sha256===a.evidence.original_sha256)))
+          .map(({field,value,evidence})=>({field,value,evidence}))??[])],
+      review_note:reviewNote.trim(),evidence_url:evidenceUrl.trim(),
+    };
+    const changes=[change];
+    if(split)changes.push({...change,recording_id:null,expected_event_id:null,canonical_track_id:null,
+      state:"confirmed",appearances:removed.map(refFor),assertions:assertionsFor([
+        {field:"title",value:splitTitle},{field:"artist_display",value:splitArtist}],removed)});
+    const payload={expected_receipts:draftReceiptSet,changes};
+    const signature=JSON.stringify(payload);
+    if(pendingSave.current?.signature!==signature)
+      pendingSave.current={signature,requestId:crypto.randomUUID()};
+    const result=await invokeStudio("studio_save_determination",{
+      ...payload,request_id:pendingSave.current.requestId,
+    });
+    if(result.state!=="determination_saved"||!Array.isArray(result.events)||result.events.length!==changes.length)
+      throw new Error("Save outcome could not be confirmed. Refresh before making another decision.");
+    clearDraft();setPage(0);
+    setNotice(split?"Split saved atomically.":revoke?"Determination revoked.":"Recording determination saved.");
     await refresh();
   });
   const preview=snapshot?.preview;
@@ -361,21 +421,19 @@ export default function ChartsStudioPage() {
   const duplicateGroups=useMemo(()=>suggestRecordingReviewGroups(
     preview?.unresolved??[],artistAliases,registryArtists,
   ),[preview?.unresolved,artistAliases,registryArtists]);
-  const openDuplicateGroup=(rows: EvidenceRow[])=>{
-    const selectable=rows.filter(row=>Boolean(row.provider_track_id));
-    if(!selectable.length)return;
-    setBatchMode(true);setBatchRows([]);
-    const anchor=selectable.find(row=>Boolean(row.artist))??selectable[0];
-    setSelected(anchor);setRegistryQuery(anchor.title);
-    setRegistryMatches([]);setSelectedTrack(null);
-    setReviewNote("");setEvidenceUrl("");setReviewConsent(false);
-    setTab("review");
+  const openDuplicateGroup=(rows: EvidenceRow[])=>startDraft(rows);
+  const recordingList=(snapshot?.determination?.recordings??[]).filter(r=>r.state==="confirmed");
+  const draftActive=!!selected||!!editing;
+  const removedRows=editing?.appearances.filter(a=>!draftRows.some(row=>appearanceKey(row)===appearanceKey(a)))??[];
+  const toReviewAppearance=(row:EvidenceRow):ReviewedAppearance|null=>{
+    const source=preview?.source_coverage.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
+    return source?{...row,original_sha256:source.original_sha256,reuse:false}:null;
   };
   const coverage=preview?.source_coverage??[];
   const methods=snapshot?.source_methods??[];
   const unresolved=useMemo(()=>{
     const q=search.trim().toLocaleLowerCase("en");
-    return (preview?.unresolved??[]).filter(x=>
+    return [...(preview?.unresolved??[]),...(preview?.conflicts??[])].filter(x=>
       (reviewFilter==="all"||x.source_key===reviewFilter) &&
       (!q||(x.title+" "+(x.artist??"")+" "+(x.provider_track_id??"")).toLocaleLowerCase("en").includes(q)));
   },[preview,search,reviewFilter]);
@@ -421,7 +479,7 @@ export default function ChartsStudioPage() {
       </div>
       <nav aria-label="Charts Studio work areas" className="flex flex-wrap gap-2">
         {([
-          ["sources","Sources"],["review","Song Review"],
+          ["sources","Sources"],["review","Recording Review"],
           ["preview","Top 100"],["history","Source History"],
           ["freeze","Private Freeze"],
         ] as Array<[Tab,string]>).map(([id,label])=>
@@ -506,18 +564,24 @@ export default function ChartsStudioPage() {
         <WkSurface className="p-4">
           <h2 className="text-[15px] font-black text-wk-text">Review Recordings</h2>
           <p className="mt-1 text-[12px] text-wk-text-muted">
-            Find songs that may be the same recording. Compare the versions, then choose
-            which Registry recording they belong to. Your approval preserves each chart position.
-            Entries without a source ID remain on the review list.
+            Compare source appearances, confirm the recording and save its evidence together.
+            A Registry association is optional. A missing provider ID does not prevent an exact receipt review.
           </p>
-          <p className="mt-2 text-[12px] font-semibold text-wk-text">
-            {admin.can("manage_registry")?"Registry review capability available":
-              "You can inspect the queue. A manage_registry steward must approve recording links."}
-          </p>
-          <Link className="text-[12px] font-bold text-wk-brand underline" to="/admin/registry/tracks">
-            Open existing Registry track authority
-          </Link>
+          <Link className="text-[12px] font-bold text-wk-brand underline" to="/admin/registry/tracks">Open existing Registry tracks</Link>
         </WkSurface>
+        {recordingList.length>0&&<WkSurface className="space-y-2 p-4">
+          <h3 className="text-[15px] font-black text-wk-text">Saved Recordings</h3>
+          <div className="max-h-64 divide-y divide-wk-border overflow-y-auto">
+            {recordingList.filter(r=>!search.trim()||
+              (fieldValue(r,"title")+" "+fieldValue(r,"artist_display")).toLowerCase().includes(search.trim().toLowerCase()))
+              .map(r=><div key={r.recording_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="min-w-0"><p className="text-[13px] font-bold text-wk-text">{fieldValue(r,"title")}</p>
+                  <p className="text-[11px] text-wk-text-muted">{fieldValue(r,"artist_display")} · Revision {r.revision}</p></div>
+                <button type="button" disabled={!!busy||loading} className={buttonSecondary}
+                  onClick={()=>startDraft([],r)}>Review or correct</button>
+              </div>)}
+          </div>
+        </WkSurface>}
         <WkSurface className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -548,8 +612,7 @@ export default function ChartsStudioPage() {
                   </p>
                 </div>
                 <button type="button" className={buttonSecondary}
-                  disabled={!!busy||!admin.can("manage_registry")||
-                    !group.observations.some(row=>row.provider_track_id)}
+                  disabled={!!busy||loading||!admin.can("manage_charts")}
                   onClick={()=>openDuplicateGroup(group.observations as EvidenceRow[])}>
                   Review Matches
                 </button>
@@ -586,16 +649,14 @@ export default function ChartsStudioPage() {
                     <p className="text-[11px] text-wk-text-muted">{row.artist??"Artist not given"} · {SOURCE_LABEL[row.source_key]}</p>
                     <p className="mt-1 text-[11px] text-wk-warning">{row.reason.replaceAll("_"," ")}</p>
                   </div>
-                  <button type="button" className={buttonSecondary}
-                    disabled={!row.provider_track_id||!admin.can("manage_registry")}
-                    onClick={()=>{
-                      setBatchMode(false);setBatchRows([]);
-                      setSelected(row);setRegistryQuery(row.title);
-                      setRegistryMatches([]);setSelectedTrack(null);
-                      setReviewNote("");setEvidenceUrl("");setReviewConsent(false);
-                    }}>
-                    {row.provider_track_id?"Review exact identity":"No provider ID"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={buttonSecondary}
+                      disabled={!!busy||loading||!admin.can("manage_charts")}
+                      onClick={()=>startDraft([row])}>Review exact identity</button>
+                    {draftActive&&<button type="button" className={buttonSecondary}
+                      disabled={!!busy||loading||draftRows.some(a=>appearanceKey(a)===appearanceKey(row))}
+                      onClick={()=>{const a=toReviewAppearance(row);if(a)toggleRow(a,true);}}>Add to review</button>}
+                  </div>
                 </div>)}
               {unresolved.length===0 && <p className="p-5 text-[13px] text-wk-text-muted">No unresolved observations in this filter.</p>}
             </div>
@@ -610,87 +671,109 @@ export default function ChartsStudioPage() {
             </div>
           </WkSurface>
           <WkSurface className="space-y-3 p-4">
-            <h2 className="text-[15px] font-black text-wk-text">Choose The Recording</h2>
-            {!selected?<p className="text-[12px] text-wk-text-muted">
-              Choose a song from the list to compare it with a Registry recording.
-            </p>:<>
-              {batchMode && <div className="space-y-2 rounded-lg border border-wk-border p-3">
-                <p className="text-[12px] font-black text-wk-text">
-                  Choose The Songs To Link ({batchRows.length} Selected)
-                </p>
-                <p className="text-[11px] text-wk-text-muted">
-                  Select the verified matches. Choose only one position per source.
-                </p>
-                {duplicateGroups.find(group=>group.observations.some(row=>
-                  row.receipt_id===selected.receipt_id&&row.rank===selected.rank))
-                  ?.observations.map(row=>{
-                    const checked=batchRows.some(item=>item.receipt_id===row.receipt_id&&
-                      item.rank===row.rank);
-                    return <WkCheckbox key={row.receipt_id+":"+row.rank}
-                      checked={checked} disabled={!row.provider_track_id}
-                      onChange={value=>setBatchRows(old=>value?
-                        [...old.filter(item=>item.source_key!==row.source_key),row as EvidenceRow]:
-                        old.filter(item=>!(item.receipt_id===row.receipt_id&&item.rank===row.rank)))}>
-                      {SOURCE_LABEL[row.source_key as SourceKey].split(" ")[0]} #{row.rank}
-                      {" "}· {row.title} · {row.artist??"Artist not given"}
-                      {!row.provider_track_id?" (No provider ID)":""}
-                    </WkCheckbox>;
-                  })}
-              </div>}
-              <div className="rounded-lg bg-wk-surface-raised p-3">
-                <p className="font-bold text-wk-text">{selected.title}</p>
-                <p className="text-[12px] text-wk-text-muted">{selected.artist??"Artist not supplied"} · {SOURCE_LABEL[selected.source_key]} · #{selected.rank}</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-wk-text-muted">{selected.provider_track_id}</p>
+            <h2 className="text-[15px] font-black text-wk-text">Recording Determination</h2>
+            {!draftActive?<p className="text-[12px] text-wk-text-muted">Choose a song or a saved recording to review.</p>:<>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[12px] font-bold text-wk-text">{editing?"Correct revision "+editing.revision:"New determination"}</p>
+                <button type="button" className={buttonSecondary} disabled={!!busy} onClick={clearDraft}>Cancel</button>
               </div>
-              <label htmlFor="studio-registry-query" className="text-[12px] font-bold text-wk-text">Find The Recording To Keep</label>
-              <div className="flex gap-2">
-                <input id="studio-registry-query" value={registryQuery}
-                  onChange={e=>setRegistryQuery(e.target.value)} className={fieldClass}/>
-                <button type="button" className={buttonSecondary} disabled={!!busy||registryQuery.trim().length<2}
-                  onClick={()=>void lookUpTrack()}>Search</button>
-              </div>
-              <div className="max-h-52 space-y-2 overflow-y-auto">
-                {registryMatches.map(track=>
-                  <button type="button" key={track.id} onClick={()=>setSelectedTrack(track)}
-                    className={"w-full rounded-xl border p-3 text-left text-[12px] "+
-                      (selectedTrack?.id===track.id?
-                        "border-wk-brand bg-wk-brand-soft text-wk-text":
-                        "border-wk-border bg-wk-surface text-wk-text")}>
-                    <span className="block font-black">{track.title}</span>
-                    <span className="block break-all font-mono text-[10px] text-wk-text-muted">{track.id}</span>
-                    <span className="block text-[11px] text-wk-text-muted">ISRC: {track.isrc??"Not recorded"}</span>
-                  </button>)}
-              </div>
-              <label htmlFor="studio-evidence" className="text-[12px] font-bold text-wk-text">Link To Recording Evidence</label>
-              <input id="studio-evidence" type="url" className={fieldClass}
-                placeholder="https://… specific recording / release evidence"
-                value={evidenceUrl} onChange={e=>setEvidenceUrl(e.target.value)}/>
-              <label htmlFor="studio-note" className="text-[12px] font-bold text-wk-text">Why Do These Songs Match?</label>
-              <textarea id="studio-note" rows={4} className={fieldClass}
-                placeholder="Add the matching ISRC, release details, or other evidence that confirms the recording."
-                value={reviewNote} onChange={e=>setReviewNote(e.target.value)}/>
-              {batchMode &&
-                <div className="space-y-2 rounded-xl border border-wk-border bg-wk-surface-raised p-3">
-                  <h3 className="text-[12px] font-black text-wk-text">Before You Approve</h3>
-                  <p className="text-[12px] text-wk-text">
-                    {batchRows.length} chart positions will link to
-                    {" "}<strong>{selectedTrack?.title??"the Registry recording you choose"}</strong>.
-                  </p>
-                  <p className="text-[11px] text-wk-text-muted">
-                    We’ll keep every original chart position. We won’t delete tracks, change
-                    artist aliases, or publish a chart. If one link fails, accepted links stay recorded.
-                  </p>
+              {editing&&<WkCheckbox checked={revoke} disabled={!!busy} onChange={value=>{
+                setRevoke(value);setSplit(false);setReviewConsent(false);
+              }}>Revoke this recording determination</WkCheckbox>}
+              {!revoke&&<>
+                <p className="text-[12px] font-black text-wk-text">Selected appearances ({draftRows.length})</p>
+                <p className="text-[11px] text-wk-text-muted">Keep only the appearances that represent this recording. Choose only one source position per recording in the current chart.</p>
+                {draftRows.map(row=><div key={appearanceKey(row)} className="space-y-1 rounded-lg border border-wk-border p-2">
+                  <WkCheckbox checked disabled={!!busy} onChange={value=>toggleRow(row,value)}>
+                    {SOURCE_LABEL[row.source_key]} #{row.rank} · {row.title} · {row.artist??"Artist not supplied"}
+                  </WkCheckbox>
+                  {row.provider_track_id?<WkCheckbox checked={row.reuse} disabled={!!busy}
+                    onChange={value=>toggleRow({...row,reuse:value},true)}>
+                    Reuse this exact provider ID in later weeks if the source labels still agree
+                  </WkCheckbox>:<p className="text-[11px] text-wk-text-muted">Receipt-only review (no provider ID).</p>}
+                </div>)}
+                {selected&&duplicateGroups.find(group=>group.observations.some(row=>appearanceKey(row)===appearanceKey(selected)))?.observations.map(row=>{
+                  if(draftRows.some(a=>appearanceKey(a)===appearanceKey(row)))return null;
+                  const a=toReviewAppearance(row as EvidenceRow);
+                  return a?<WkCheckbox key={appearanceKey(a)} checked={false} disabled={!!busy}
+                    onChange={value=>toggleRow(a,value)}>
+                    Possible match: {SOURCE_LABEL[a.source_key]} #{a.rank} · {a.title} · {a.artist??"Artist not supplied"}
+                  </WkCheckbox>:null;
+                })}
+                {removedRows.length>0&&<div className="space-y-2 rounded-lg border border-wk-border p-3">
+                  <p className="text-[12px] text-wk-text-muted">{removedRows.length} removed appearance(s) will no longer count for this recording.</p>
+                  {removedRows.map(row=><button key={appearanceKey(row)} type="button" className={buttonSecondary}
+                    disabled={!!busy} onClick={()=>toggleRow(row,true)}>Restore {SOURCE_LABEL[row.source_key]} #{row.rank}</button>)}
+                  <WkCheckbox checked={split} disabled={!!busy} onChange={value=>{setSplit(value);setReviewConsent(false);}}>
+                    Split removed appearances into a separate recording in the same save
+                  </WkCheckbox>
+                  {split&&<>
+                    <label htmlFor="split-title" className="text-[12px] font-bold text-wk-text">Other recording title</label>
+                    <input id="split-title" className={fieldClass} value={splitTitle} onChange={e=>{setSplitTitle(e.target.value);setReviewConsent(false);}}/>
+                    <label htmlFor="split-artist" className="text-[12px] font-bold text-wk-text">Other recording Artist credit</label>
+                    <input id="split-artist" className={fieldClass} value={splitArtist} onChange={e=>{setSplitArtist(e.target.value);setReviewConsent(false);}}/>
+                  </>}
                 </div>}
-              <WkCheckbox checked={reviewConsent} onChange={setReviewConsent}>
-                {DECLARATION}
-              </WkCheckbox>
-              <button type="button" className={buttonPrimary} disabled={!!busy||!selectedTrack||
-                (batchMode&&!batchRows.length)||!reviewConsent||
-                reviewNote.trim().length<40||!evidenceUrl.startsWith("https://")}
+                <h3 className="text-[12px] font-black text-wk-text">Recording metadata</h3>
+                <p className="text-[11px] text-wk-text-muted">
+                  Leave unknown fields blank. Matching source labels retain exact receipt provenance.
+                  Other fields require the reviewed reference below. Apple results are reviewer-asserted, not canonical truth.
+                </p>
+                <button type="button" className={buttonSecondary} disabled={!!busy||!draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id)}
+                  onClick={()=>void lookupApple()}>Look up selected Apple song</button>
+                {draftFields.map(f=><div key={f.field} className="space-y-1">
+                  <label htmlFor={"determination-"+f.field} className="text-[12px] font-bold text-wk-text">{FIELD_LABELS[f.field]}</label>
+                  <input id={"determination-"+f.field} className={fieldClass} value={f.value}
+                    disabled={!!busy} onChange={e=>editField(f.field,e.target.value)}/>
+                  {f.evidence&&<p className="break-all text-[11px] text-wk-text-muted">
+                    {f.evidence.kind==="receipt_observation"?"Exact receipt observation":f.evidence.url}
+                  </p>}
+                </div>)}
+                <h3 className="text-[12px] font-black text-wk-text">Registry association (optional)</h3>
+                <p className="text-[11px] text-wk-text-muted">No new Registry Track is created by this decision.</p>
+                {selectedTrack&&<div className="space-y-1 rounded-lg border border-wk-border p-2">
+                  <p className="break-all text-[12px] font-bold text-wk-text">{selectedTrack.title} · {selectedTrack.id}</p>
+                  {admin.can("manage_registry")&&<button type="button" disabled={!!busy} className={buttonSecondary}
+                    onClick={()=>{setSelectedTrack(null);setReviewConsent(false);}}>Remove association</button>}
+                </div>}
+                {admin.can("manage_registry")&&<>
+                  <label htmlFor="studio-registry-query" className="text-[12px] font-bold text-wk-text">Find an existing Registry recording</label>
+                  <div className="flex gap-2">
+                    <input id="studio-registry-query" value={registryQuery} onChange={e=>setRegistryQuery(e.target.value)} className={fieldClass}/>
+                    <button type="button" className={buttonSecondary} disabled={!!busy||registryQuery.trim().length<2}
+                      onClick={()=>void lookUpTrack()}>Search</button>
+                  </div>
+                  <div className="max-h-52 space-y-2 overflow-y-auto">
+                    {registryMatches.map(track=><button type="button" key={track.id}
+                      disabled={!!busy} onClick={()=>{setSelectedTrack(track);setReviewConsent(false);}}
+                      className={"w-full rounded-xl border p-3 text-left text-[12px] "+(selectedTrack?.id===track.id?
+                        "border-wk-brand bg-wk-brand-soft text-wk-text":"border-wk-border bg-wk-surface text-wk-text")}>
+                      <span className="block font-black">{track.title}</span>
+                      <span className="block break-all font-mono text-[10px] text-wk-text-muted">{track.id}</span>
+                      <span className="block text-[11px] text-wk-text-muted">ISRC: {track.isrc??"Not recorded"}</span>
+                    </button>)}
+                  </div>
+                </>}
+              </>}
+              <label htmlFor="studio-evidence" className="text-[12px] font-bold text-wk-text">Link To Recording Evidence</label>
+              <input id="studio-evidence" type="url" className={fieldClass} value={evidenceUrl} disabled={!!busy}
+                onChange={e=>{setEvidenceUrl(e.target.value);setReviewConsent(false);}} placeholder="https://… specific recording evidence"/>
+              <label htmlFor="studio-note" className="text-[12px] font-bold text-wk-text">Evidence and decision</label>
+              <textarea id="studio-note" rows={4} className={fieldClass} value={reviewNote} disabled={!!busy}
+                onChange={e=>{setReviewNote(e.target.value);setReviewConsent(false);}}
+                placeholder="Explain the recording identity, any differences and the evidence for metadata not supplied in a chart receipt."/>
+              <div className="space-y-2 rounded-xl border border-wk-border bg-wk-surface-raised p-3">
+                <h3 className="text-[12px] font-black text-wk-text">Before You Approve</h3>
+                <p className="text-[12px] text-wk-text">{revoke?"Remove this determination from scoring.":split?
+                  "Save both recording revisions together.": "Save one recording and recalculate its chart contributions."}
+                  {" "}Original evidence stays intact. Nothing is published.</p>
+              </div>
+              <WkCheckbox checked={reviewConsent} disabled={!!busy} onChange={setReviewConsent}>{DECLARATION}</WkCheckbox>
+              <button type="button" className={buttonPrimary} disabled={!!busy||loading||!snapshot?.preview||
+                !reviewConsent||(!revoke&&!draftRows.length)||reviewNote.trim().length<40||!evidenceUrl.startsWith("https://")}
                 onClick={()=>void commitReview()}>
-                {batchMode?"Confirm Selected Matches":"Confirm Recording Match"}
+                {revoke?"Revoke determination":split?"Save recording split":"Save determination"}
               </button>
-              <p className="text-[11px] text-wk-text-muted">Every approved match is recorded in the Registry. This won’t change the public chart.</p>
             </>}
           </WkSurface>
         </div>
@@ -792,25 +875,26 @@ export default function ChartsStudioPage() {
           </WkSurface>
         </section>}
       {tab==="preview" && (preview?.candidates.length??0)>0 &&
-        <section aria-label="Reviewed Registry recordings" className="space-y-4">
+        <section aria-label="Reviewed recording determinations" className="space-y-4">
           <WkSurface className="overflow-hidden">
             <div className="border-b border-wk-border p-4">
               <h2 className="text-[15px] font-black text-wk-text">Confirmed Recordings</h2>
               <p className="mt-1 text-[12px] text-wk-text-muted">
-                These songs have reviewed Registry links.
+                These scores come from saved recording determinations. The ranking is private and not yet freeze-ready.
               </p>
             </div>
-            {(preview?.candidates??[]).slice(0,100).map((candidate,i)=>
-              <div key={candidate.track_id}
-                className="flex items-center gap-3 border-b border-wk-border px-4 py-3 last:border-0">
+            {(preview?.candidates??[]).slice(0,100).map((candidate,i)=>{
+              const r=recordingList.find(item=>item.recording_id===candidate.recording_id);
+              return <div key={candidate.recording_id} className="flex items-center gap-3 border-b border-wk-border px-4 py-3 last:border-0">
                 <strong className="w-7 text-[13px] tabular-nums text-wk-text">{i+1}</strong>
-                <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-wk-text">
-                  {candidate.track_id}
-                </span>
-                <strong className="text-[14px] tabular-nums text-wk-text">
-                  {candidate.score_points}
-                </strong>
-              </div>)}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-bold text-wk-text">{fieldValue(r,"title")||"Recording identity unavailable"}</p>
+                  <p className="text-[11px] text-wk-text-muted">{fieldValue(r,"artist_display")} · {candidate.source_count} sources · {candidate.track_id?"Registry associated":"No Registry association"}</p>
+                </div>
+                <strong className="text-[14px] tabular-nums text-wk-text">{candidate.score_points}</strong>
+                {r&&<button type="button" className={buttonSecondary} disabled={!!busy||loading} onClick={()=>startDraft([],r)}>Review</button>}
+              </div>;
+            })}
           </WkSurface>
         </section>}
       {tab==="history" && <section aria-label="Immutable capture receipt history" className="space-y-3">
@@ -830,75 +914,14 @@ export default function ChartsStudioPage() {
             </span>
           </WkSurface>)}
       </section>}
-      {tab==="freeze" && <section aria-label="Private chart freeze controls" className="space-y-4">
-        <WkSurface className="space-y-3 p-5">
-          <h2 className="text-[16px] font-black text-wk-text">Freeze a Private Top 100</h2>
-          <p className="text-[13px] text-wk-text-muted">
-            Only recordings verified in the Registry can enter this candidate.
-            A freeze preserves the exact scores and five original receipts. It does not publish a chart.
-          </p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-wk-surface-raised p-3">
-              <p className="text-[11px] font-bold text-wk-text-muted">Eligible Recordings</p>
-              <p className="text-[22px] font-black tabular-nums text-wk-text">
-                {gate?.eligible_count??0} / 100
-              </p>
-            </div>
-            <div className="rounded-xl bg-wk-surface-raised p-3">
-              <p className="text-[11px] font-bold text-wk-text-muted">Open Reviews</p>
-              <p className="text-[22px] font-black tabular-nums text-wk-text">{gate?.unresolved_count??0}</p>
-            </div>
-            <div className="rounded-xl bg-wk-surface-raised p-3">
-              <p className="text-[11px] font-bold text-wk-text-muted">Identity Conflicts</p>
-              <p className="text-[22px] font-black tabular-nums text-wk-text">{gate?.conflict_count??0}</p>
-            </div>
-            <div className="rounded-xl bg-wk-surface-raised p-3">
-              <p className="text-[11px] font-bold text-wk-text-muted">Private Freezes</p>
-              <p className="text-[22px] font-black tabular-nums text-wk-text">{gate?.recent_freezes?.length??0}</p>
-            </div>
-          </div>
-          <p className={"text-[12px] font-bold "+(gate?.freeze_ready?"text-wk-success":"text-wk-warning")}>
-            {gate?.freeze_ready
-              ?"The database confirms 100 eligible tracks with no conflicts."
-              :"The database is holding the freeze until enough recordings have verified Registry links."}
-          </p>
-          {gate && <p className="break-all rounded-lg border border-wk-border p-3 font-mono text-[11px] text-wk-text-muted">
-            Exact evidence digest: {gate.input_sha256}
-          </p>}
-          <WkCheckbox checked={freezeConsent} onChange={setFreezeConsent}
-            disabled={!gate?.freeze_ready||!admin.can("manage_registry")}>
-            {FREEZE_DECLARATION}
-          </WkCheckbox>
-          <button type="button" className={buttonPrimary}
-            disabled={!freezeConsent||!gate?.freeze_ready||!admin.can("manage_registry")||!!busy||loading}
-            onClick={()=>void freezeCandidate()}>
-            Freeze Exact 100-Recording Private Candidate
-          </button>
-          <p className="text-[12px] text-wk-text-muted">
-            WAKILISHA checks your Charts and Registry permissions again on the server.
-            A changed original, Registry link, or earlier freeze invalidates this confirmation.
-          </p>
-        </WkSurface>
-        <WkSurface className="p-4">
-          <h3 className="text-[14px] font-black text-wk-text">Immutable Freeze History</h3>
-          {(gate?.recent_freezes??[]).length===0
-            ?<p className="mt-3 text-[12px] text-wk-text-muted">
-              No private candidate has passed the 100-recording gate yet.
-            </p>
-            :(gate?.recent_freezes??[]).map(item=>
-              <div key={item.id} className="mt-3 border-t border-wk-border pt-3">
-                <p className="text-[12px] font-bold text-wk-text">{DATE(item.frozen_at)}. Private only.</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-wk-text-muted">
-                  Frozen candidate: {item.id}
-                </p>
-                <p className="mt-1 break-all font-mono text-[11px] text-wk-text-muted">
-                  Ranking SHA-256: {item.ranking_sha256}
-                </p>
-              </div>)}
+      {tab==="freeze" && <section aria-label="Private chart freeze controls">
+        <WkSurface className="space-y-2 p-5">
+          <h2 className="text-[16px] font-black text-wk-text">Private Freeze</h2>
+          <p className="text-[13px] text-wk-text-muted">Freezing is held until the recording-aware database ranking and material cutoff checks are verified. Saved determinations remain available for review.</p>
         </WkSurface>
       </section>}
       <footer className="border-t border-wk-border pt-4 text-[11px] text-wk-text-muted">
-        Five-source evidence is private. Identity review is performed through Registry/MIZIZI authority.
+        Five-source evidence is private. Recording determination does not require Registry admission.
         No public edition is staged, frozen or published here.
         {" "}Verified methods active: {activeCount}/5.
       </footer>
