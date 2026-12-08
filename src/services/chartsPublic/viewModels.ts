@@ -2,6 +2,7 @@ import type {
   ChartFamily,
   ChartEdition,
   ChartEditionEntry,
+  ChartSourceCoverage,
 } from "./types";
 
 // ─── Metadata for page-level source awareness ───
@@ -51,6 +52,9 @@ export interface ChartEditionViewModel {
   periodEnd: string;
   totalEntries: number;
   totalArtists: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
+  sourceCoverage?: ChartSourceCoverage[];
   newEntries: number;
   reEntries: number;
   methodology: string;
@@ -91,6 +95,9 @@ export interface ChartEntryRowViewModel {
   isPlayable: boolean;
   source: string;
   score: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
+  sourceCount?: number;
   duration?: number;
   previewUrl?: string;
   appleMusicId?: string | null;
@@ -277,6 +284,9 @@ export function toChartEntryRowViewModel(
     isPlayable: rich.isPlayable ?? Boolean(rich.previewUrl || rich.appleMusicCatalogId || rich.appleMusicId),
     source: rich.source ?? "WAKILISHA chart data",
     score: entry.score,
+    recordingGoverned: entry.recordingGoverned,
+    comparisonAvailable: entry.comparisonAvailable,
+    sourceCount: entry.sourceCount,
     duration: rich.duration,
     previewUrl: rich.previewUrl,
     appleMusicId: rich.appleMusicId ?? rich.appleMusicCatalogId ?? null,
@@ -384,10 +394,14 @@ export function toChartEditionViewModel(
     totalArtists: artists.size,
     newEntries,
     reEntries,
-    methodology:
-      `Methodology ${family.methodologyVersion ?? family.defaultScoringModel}: ranked from WAKILISHA chart source data with immutable edition partitioning and preserved source provenance.`,
-    methodologyVersion: family.methodologyVersion ?? family.defaultScoringModel,
-    eligibilityRulesVersion: family.eligibilityRulesVersion ?? family.defaultRuleset,
+    recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",
+    comparisonAvailable: edition.comparisonAvailable,
+    sourceCoverage: edition.sourceCoverage,
+    methodology: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2"
+      ? "Kenya Top 100 ranks independently reviewed recordings using weighted positions from five Kenya sources. Points measure chart presence, not combined streams. Source observation dates and native periods may differ."
+      : `Methodology ${family.methodologyVersion ?? family.defaultScoringModel}: ranked from WAKILISHA chart source data with immutable edition partitioning and preserved source provenance.`,
+    methodologyVersion: edition.methodologyVersion ?? family.methodologyVersion ?? family.defaultScoringModel,
+    eligibilityRulesVersion: edition.eligibilityRulesVersion ?? family.eligibilityRulesVersion ?? family.defaultRuleset,
     chartMode: family.chartMode ?? "data",
     periodType: family.periodType ?? "weekly",
     biggestMover: biggestMover ?? undefined,
@@ -467,7 +481,13 @@ export function toChartArchiveViewModel(
     let newCount: number | undefined;
     let droppedCount: number | undefined;
 
-    if (idx < sorted.length - 1) {
+    if (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2") {
+      // Never use Registry slugs for recording-aware comparisons.
+      if (entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === true)) {
+        newCount = entries.filter((e) => e.movement === "new" || e.movement === "re_entry").length;
+        droppedCount = newCount; // Both comparable governed editions contain exactly 100 recordings.
+      }
+    } else if (idx < sorted.length - 1 && sorted[idx + 1].scoringPolicyVersion !== "charts2-private-ordinal-determination-v2") {
       const priorEdition = sorted[idx + 1];
       const priorEntries = entriesMap[priorEdition.slug];
 
@@ -520,7 +540,7 @@ export function toChartTrackPlayerModel(entry: ChartEntryRowViewModel): ChartTra
     appleMusicId: entry.appleMusicId ?? entry.appleMusicCatalogId ?? null,
     appleMusicCatalogId: entry.appleMusicCatalogId ?? entry.appleMusicId ?? null,
     registryTrackId: entry.registryTrackId,
-    trackSlug: entry.slug,
+    trackSlug: entry.recordingGoverned && !entry.registryTrackId ? undefined : entry.slug,
     artistSlug: entry.artistSlugs?.[0],
   };
 }
@@ -569,6 +589,7 @@ export function computeMovementFromPriorEdition(
   priorRankMap: Map<string, number>,
 ): ChartEditionEntry[] {
   return currentEntries.map((entry) => {
+    if (entry.recordingGoverned) return entry;
     const priorRank = priorRankMap.get(entry.trackSlug);
     
     if (priorRank === undefined) {

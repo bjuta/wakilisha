@@ -9,6 +9,7 @@ interface AdminChartsKpiCardProps {
   positive?: boolean;
   icon?: WkIconName;
   accent?: "brand" | "success" | "warning" | "danger" | "info" | "muted";
+  compact?: boolean;
   compareDelta?: { text: string; up: boolean } | null;
 }
 
@@ -29,16 +30,17 @@ export function AdminChartsKpiCard({
   icon,
   accent = "muted",
   compareDelta,
+  compact = false,
 }: AdminChartsKpiCardProps) {
   const colors = ACCENT_MAP[accent] ?? ACCENT_MAP.muted;
   const trendClass = positive ? colors.trendUp : colors.trendDown;
 
   return (
-    <WkSurface className="p-4">
+    <WkSurface className={compact?"px-3 py-2":"p-4"}>
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-wk-text-faint">{label}</p>
-          <p className={`mt-1 text-[24px] font-black tracking-tight ${colors.text}`}>{value}
+          <p className={compact?"text-[11px] font-semibold text-wk-text-muted":"text-[11px] font-bold uppercase tracking-wider text-wk-text-faint"}>{label}</p>
+          <p className={`${compact?"text-lg font-bold tabular-nums":"mt-1 text-[24px] font-black tracking-tight"} ${colors.text}`}>{value}
             {compareDelta && (
               <span className={`ml-2 inline-flex items-center gap-0.5 text-[12px] font-bold align-middle ${
                 compareDelta.up ? "text-wk-success" : "text-wk-danger"

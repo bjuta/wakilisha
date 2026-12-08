@@ -75,7 +75,15 @@ export async function loadVerifiedAppleChartSongs(
     developerToken?: string;
     configured?: boolean;
   }>("apple-music-token", {});
-  if (error || data?.configured === false || !data?.developerToken) return result;
+  if (error) {
+    throw new Error("The Apple Music token request failed.");
+  }
+  if (data?.configured === false) {
+    throw new Error("Apple Music credentials are not configured or are invalid.");
+  }
+  if (!data?.developerToken) {
+    throw new Error("Apple Music did not return a developer token.");
+  }
 
   // Two bounded official catalogue reads, never a title-search fan-out.
   for (let start = 0; start < pending.length; start += 50) {
@@ -92,7 +100,9 @@ export async function loadVerifiedAppleChartSongs(
         headers: { Authorization: "Bearer " + data.developerToken },
         signal: controller.signal,
       });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        throw new Error("Apple catalogue returned HTTP " + response.status + ".");
+      }
       const body: { data?: CatalogSong[] } = await response.json();
       const allowed = new Map(batch);
       for (const row of body.data ?? []) {
@@ -102,8 +112,15 @@ export async function loadVerifiedAppleChartSongs(
         result[row.id] = confirmed;
         catalogCache.set(row.id, confirmed);
       }
-    } catch {
-      // Album artwork is optional. Source ranks must remain available.
+    } catch (error) {
+      if (error instanceof Error &&
+          /^Apple catalogue returned HTTP [0-9]{3}[.]$/.test(error.message)) {
+        throw error;
+      }
+      if (controller.signal.aborted) {
+        throw new Error("The Apple catalogue request was cancelled or timed out.");
+      }
+      throw new Error("The Apple catalogue response could not be read.");
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);

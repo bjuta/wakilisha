@@ -13,11 +13,14 @@ const label = value => typeof value === 'string'
 const display = units => (units / 200).toFixed(2);
 function fail(code) {throw new Error(code);}
 
-export function buildCharts2PrivateNativeReviewV1({receipts}={}) {
+export function buildCharts2PrivateNativeReviewV1({receipts,excluded=[]}={}) {
   // Reuse all existing original, period, rank, depth and five-source checks.
   const checked = scoreCharts2PrivatePreviewV1({receipts,registry_links:[]});
   if(checked.source_coverage.length !== 5 || checked.source_coverage.some(x=>x.observed_status!=='succeeded'))
     fail('charts2_native_review_requires_five_full_originals');
+  // Exclusions are the checked result of the determined scorer in the Edge broker.
+  // Keep every original receipt intact; only omit excluded rows from review leads.
+  const excludedKeys=new Set(excluded.map(a=>a.receipt_id+':'+a.rank));
   const sourceByKey = new Map(receipts.map(r=>[r.source_key,r]));
   const labelsPerSource = new Map();
   const nativePerSource = new Map();
@@ -43,7 +46,7 @@ export function buildCharts2PrivateNativeReviewV1({receipts}={}) {
         match_label, weight_points:weight,
         credit_units:weight*(200/SOURCE_DEPTH[source_key])*(SOURCE_DEPTH[source_key]-o.rank+1),
       };
-      records.push(record);
+      if(!excludedKeys.has(receipt.id+':'+o.rank))records.push(record);
       if(match_label){
         const k=source_key+'\u0000'+match_label;
         labelsPerSource.set(k,(labelsPerSource.get(k)??0)+1);

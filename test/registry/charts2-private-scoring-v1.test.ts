@@ -1,11 +1,14 @@
+import { buildEligibilityChanges, recordingDraftKey, planExistingRecordingAttachment, type ReviewedAppearance, type Preview } from "../../src/pages/admin/charts/studio/studioModel";
 import {describe,expect,it} from "vitest";
-import {inspectCharts2FrozenEditionProjectionV1} from "../../supabase/functions/_shared/charts2-publication-bridge-v1.mjs";
+import {inspectCharts2FrozenEditionProjectionV1,inspectCharts2RecordingEditionProjectionV2} from "../../supabase/functions/_shared/charts2-publication-bridge-v1.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../../supabase/functions/_shared/charts2-private-native-review-v1.mjs";
-import {suggestRecordingReviewGroups} from "../../src/services/chartsPrivate/recordingReviewSuggestions";
+import {suggestRecordingReviewGroups,buildRecordingReviewWorklist,reviewPriorityUnits,parseAppleReviewImport,matchImportedAppleSong,buildAppleBatchCards,buildAppleBatchChanges,buildUnifiedBatchCards,buildUnifiedBatchChanges,unifiedBatchEvidenceNote,capturedRecordingEvidenceUrl,discoverCrossSourceReviewLeads,discoverSavedRecordingPairs,buildRecordingConsolidation,rememberedAppearanceReason,rejectedAppearanceMatches,recordingSplitActive,recordingReviewDecisionNote} from "../../src/services/chartsPrivate/recordingReviewSuggestions";
 import { readFileSync } from "node:fs";
 import {
   CHARTS2_PRIVATE_METHODOLOGY_V1,
   scoreCharts2PrivatePreviewV1,
+  scoreCharts2DeterminedPreviewV2, CHARTS2_DETERMINATION_SCORING_POLICY_V2,
+  CHARTS2_DETERMINATION_SNAPSHOT_V1,
 } from "../../supabase/functions/_shared/charts2-private-scoring-v1.mjs";
 
 const SOURCE = [
@@ -67,7 +70,13 @@ const STUDIO_SQL=readFileSync("supabase/migrations/20261119101415_charts2_studio
 const FREEZE_SQL=readFileSync("supabase/migrations/20261119111655_charts2_private_freeze_authority_v1.sql","utf8");
 const ORIGIN_SQL=readFileSync("supabase/migrations/20261119180542_charts2_top100_origin_neutral_integrity_v1.sql","utf8");
 const STUDIO_WORKER=readFileSync("supabase/functions/charts2-capture/index.ts","utf8");
-const STUDIO_PAGE=readFileSync("src/pages/admin/charts/studio/page.tsx","utf8");
+const STUDIO_ROUTE=readFileSync("src/pages/admin/charts/studio/page.tsx","utf8");
+const STUDIO_PANEL=readFileSync("src/pages/admin/charts/studio/RecordingReviewPanel.tsx","utf8");
+const STUDIO_SHEET=readFileSync("src/pages/admin/charts/studio/RecordingReviewSheet.tsx","utf8");
+const STUDIO_BATCH=readFileSync("src/pages/admin/charts/studio/StudioBatchWorkspaces.tsx","utf8");
+const STUDIO_QUEUE=readFileSync("src/pages/admin/charts/studio/ReviewQueueNavigation.tsx","utf8");
+const STUDIO_MODEL=readFileSync("src/pages/admin/charts/studio/studioModel.ts","utf8");
+const STUDIO_PAGE=[STUDIO_ROUTE,STUDIO_PANEL,STUDIO_SHEET,STUDIO_BATCH,STUDIO_QUEUE,STUDIO_MODEL].join("\n");
 const MUSIC_ROW=readFileSync("src/components/admin/charts/StudioChartMusicRow.tsx","utf8");
 const APPLE_META=readFileSync("src/services/chartsPrivate/appleCatalogReview.ts","utf8");
 const PUBLIC_CHART_ROW=readFileSync("src/components/design-system/music/ChartRow.tsx","utf8");
@@ -87,7 +96,9 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_WORKER).toContain('await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)))');
     expect(STUDIO_WORKER).toContain('charts2_private_freeze_score_disagreement');
     expect(STUDIO_WORKER).not.toContain('mode==="studio_native_publish"');
-    expect(STUDIO_PAGE).toContain('Top 100 to Review');
+    expect(STUDIO_PAGE).toContain('Provisional Song Leads');
+    expect(STUDIO_PAGE.indexOf('aria-label="Reviewed recording determinations"'))
+      .toBeLessThan(STUDIO_PAGE.indexOf('Provisional Song Leads'));
     expect(STUDIO_PAGE).toContain('Across More Than One Chart');
     expect(STUDIO_PAGE).toContain('Apple Music Matches to Check');
     expect(STUDIO_PAGE).toContain('Show All Matches');
@@ -118,7 +129,7 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(PUBLIC_CHART_MODELS).toContain('duration: rich.duration,');
     expect(PUBLIC_CHART_MODELS).not.toContain('180 + ((entry.trackTitle.length * 7) % 120)');
     expect(STUDIO_PAGE).not.toContain('consumption_led_cultural_presence_v1 ·');
-    expect(STUDIO_PAGE).toContain('Private review only. Nothing is published from this page.');
+    expect(STUDIO_PAGE).toContain('A private review or freeze does not publish. Public release requires separate approval.');
     expect(PLAYLIST_ROW).toContain('h-full w-full object-contain');
   });
 
@@ -205,17 +216,249 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
       [{alias_slug:"mejja-genge",alias_display_name:"Mejja Genge",canonical_artist_id:UUID(99)}],
       [{id:UUID(99),display_name:"Mejja"}]);
     expect(alias.find(group=>group.title==="Mboka")?.reason).toContain("Known Artist Alias");
+    // Missing artist cannot join two independently named recordings.
+    const ambiguous = [
+      {...rows[0],title:"Same Name",artist:"Artist One"},
+      {...rows[1],title:"Same Name",artist:"Artist Two"},
+      {...rows[3],title:"Same Name",artist:null},
+    ];
+    expect(suggestRecordingReviewGroups(ambiguous)).toHaveLength(0);
+    const coverage = fullReceipts().map(r=>({source_key:r.source_key,receipt_id:r.id,
+      expected_depth:r.expected_depth,source_weight_points:({youtube_ke:30,mdundo_ke:25,apple_ke:20,audiomack_ke:15,shazam_ke:10})[r.source_key]}));
+    const observations = [
+      {...rows[2],receipt_id:UUID(1)},
+      {...rows[3],receipt_id:UUID(3)},
+      {...rows[3],receipt_id:UUID(3),rank:2,provider_track_id:"apple:other"},
+      {...rows[5],receipt_id:UUID(5)},
+      {...rows[0],receipt_id:UUID(1),rank:2,title:"Unrelated",artist:"Other"},
+    ];
+    expect(reviewPriorityUnits(observations.slice(1,3),coverage)).toBe(4000);
+    expect(reviewPriorityUnits([{...observations[0],rank:101}],coverage)).toBeNull();
+    const leads=buildRecordingReviewWorklist(observations,suggestRecordingReviewGroups(observations),
+      [{recording_id:UUID(99),title:"I'll Be Okay",artist:"Bien",score_units:6000,source_keys:["youtube_ke"]}],coverage);
+    expect(leads[0]).toMatchObject({recording_id:UUID(99),confirmed_units:6000,additional_units:5960});
+    expect(leads[0].observations.every(row=>row.source_key!=="youtube_ke")).toBe(true);
+    expect(leads.some(lead=>lead.title==="Unrelated"&&lead.additional_units===5940)).toBe(true);
+    expect(leads.some(lead=>lead.recording_id===null&&lead.possible_existing)).toBe(true);
+    expect(buildRecordingReviewWorklist(ambiguous,[],[],coverage)).toHaveLength(3);
+    expect(STUDIO_PAGE).toContain("Possible additional points:");
+    expect(STUDIO_PAGE).toContain("These estimates do not establish the final chart cutoff.");
+    const importRow={kind:"song",country:"KEN",trackId:1846452662,trackName:"Finale",artistName:"Bien & Alikiba",collectionName:"Finale - Single",trackTimeMillis:206613,releaseDate:"2026-03-25T07:00:00Z"};
+    const imported=parseAppleReviewImport(JSON.stringify({resultCount:1,results:[importRow]}));
+    const appleRow={source_key:"apple_ke",receipt_id:UUID(3),rank:9,title:"Finale",artist:null,provider_track_id:"1846452662"};
+    expect(matchImportedAppleSong(imported,appleRow,"Finale","Bien & Alikiba")).toMatchObject({durationMs:206613,releaseDate:"2026-03-25"});
+    expect(matchImportedAppleSong(imported,{...appleRow,provider_track_id:"1846452663"},"Finale", "Bien & Alikiba")).toBeNull();
+    expect(matchImportedAppleSong(imported,appleRow,"Finale","Other Artist")).toBeNull();
+    expect(matchImportedAppleSong(imported,{...appleRow,title:"Finale (Live)"},"Finale", "Bien & Alikiba")).toBeNull();
+    expect(()=>parseAppleReviewImport(JSON.stringify({resultCount:2,results:[importRow,importRow]}))).toThrow();
+    expect(()=>parseAppleReviewImport(JSON.stringify({resultCount:1,results:[{...importRow,country:"USA"}]}))).toThrow();
+    expect(STUDIO_PAGE).toContain("Fill draft from imported Apple evidence");
+    const batchCoverage=coverage.map(c=>({...c,original_sha256:fullReceipts().find(r=>r.id===c.receipt_id)!.original_sha256}));
+    const finaleRows=[appleRow,{...appleRow,source_key:"youtube_ke",receipt_id:UUID(1),rank:5,artist:"Bien & Alikiba",provider_track_id:"youtube:finale"}];
+    const cards=buildAppleBatchCards(imported,finaleRows,[],[],[],batchCoverage);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({hold:null,units:9440});
+    const selection={id:"1846452662",rowKeys:finaleRows.map(r=>r.receipt_id+":"+r.rank),reuse:false};
+    const changes=buildAppleBatchChanges(cards,[selection],batchCoverage);
+    expect(changes[0]).toMatchObject({recording_id:null,expected_event_id:null,canonical_track_id:null,state:"confirmed"});
+    expect(changes[0].appearances).toHaveLength(2);
+    expect(changes[0].assertions.find(a=>a.field==="artist_display")?.evidence.kind).toBe("receipt_observation");
+    expect(changes[0].assertions.find(a=>a.field==="duration_ms")?.evidence.kind).toBe("reviewed_reference");
+    expect(changes[0]).not.toHaveProperty("score_units");
+    expect(()=>buildAppleBatchChanges(cards,[selection,selection],batchCoverage)).toThrow();
+    expect(()=>buildAppleBatchChanges(cards,Array(11).fill(selection),batchCoverage)).toThrow();
+    expect(()=>buildAppleBatchChanges(cards,[{...selection,rowKeys:[selection.rowKeys[1]]}],batchCoverage)).toThrow();
+    expect(buildAppleBatchCards(imported,[...finaleRows,{...finaleRows[1],rank:6}],[],[],[],batchCoverage)[0].hold).not.toBeNull();
+    expect(buildAppleBatchCards(imported,finaleRows,[],[],[{title:"Finale",artist:"Bien & Alikiba"}],batchCoverage)[0].hold).not.toBeNull();
+    expect(buildAppleBatchCards(imported,[...finaleRows,{...finaleRows[1],source_key:"shazam_ke",receipt_id:UUID(5),artist:"Another artist"}],[],[],[],batchCoverage)[0].hold).not.toBeNull();
+    expect(STUDIO_PAGE).toContain("I have independently reviewed those recordings, their selected appearances and the evidence for those fields. Nothing is published.");
+    expect(STUDIO_PAGE).toContain('await invokeStudio("studio_save_determination",payload)');
+    expect(STUDIO_PAGE).toContain("Retry Same Batch");
+    const receiptRows=[{...finaleRows[1],title:"Receipt Song",artist:"Artist",rank:12,provider_track_id:"youtube:receipt-song"},{...finaleRows[1],source_key:"shazam_ke",receipt_id:UUID(5),rank:6,title:"Receipt Song",artist:"Artist",provider_track_id:null}];
+    const receiptLead={key:"receipt-test",title:"Receipt Song",reason:"Exact labels",observations:receiptRows,recording_id:null,confirmed_units:0,additional_units:0,possible_existing:false};
+    const unified=buildUnifiedBatchCards({},receiptRows,[],[receiptLead],[],batchCoverage);
+    expect(unified).toHaveLength(1);
+    expect(unified[0]).toMatchObject({hold:null,apple:null});
+    const receiptSelection={id:unified[0].id,rowKeys:receiptRows.map(r=>r.receipt_id+":"+r.rank),reuse:false,evidenceUrl:"https://example.com/recording",note:unifiedBatchEvidenceNote(unified[0],receiptRows)};
+    const receiptChange=buildUnifiedBatchChanges(unified,[receiptSelection],batchCoverage)[0];
+    expect(receiptChange.assertions.map(a=>a.field)).toEqual(["title","artist_display"]);
+    expect(receiptChange.assertions.every(a=>a.evidence.kind==="receipt_observation")).toBe(true);
+    expect(()=>buildUnifiedBatchChanges(unified,[{...receiptSelection,evidenceUrl:""}],batchCoverage)).toThrow();
+    expect(()=>buildUnifiedBatchChanges(unified,[{...receiptSelection,rowKeys:[receiptSelection.rowKeys[1]]}],batchCoverage)).toThrow();
+    expect(buildUnifiedBatchCards({},receiptRows,[],[receiptLead],[{title:"Receipt Song",artist:"Artist"}],batchCoverage)[0].hold).not.toBeNull();
+    const combined=buildUnifiedBatchCards(imported,[...finaleRows,...receiptRows],[],[receiptLead],[],batchCoverage);
+    expect(combined.filter(c=>!c.hold)).toHaveLength(2);
+    const mixed=buildUnifiedBatchChanges(combined,[{...selection,id:"apple:1846452662",evidenceUrl:"",note:""},receiptSelection],batchCoverage);
+    expect(mixed).toHaveLength(2);
+    expect(mixed[0].assertions.find(a=>a.field==="duration_ms")?.evidence.kind).toBe("reviewed_reference");
+    expect(STUDIO_PAGE).toContain("Review across all five music sources.");
+    expect(capturedRecordingEvidenceUrl({source_key:"youtube_ke",provider_track_id:"951O1nUEKOE"})).toBe("https://www.youtube.com/watch?v=951O1nUEKOE");
+    expect(capturedRecordingEvidenceUrl({source_key:"apple_ke",provider_track_id:"1846452662"})).toBe("https://itunes.apple.com/lookup?id=1846452662&country=ke");
+    expect(capturedRecordingEvidenceUrl({source_key:"audiomack_ke",provider_track_id:"artist/song/title"})).toBe("https://audiomack.com/artist/song/title");
+    for(const row of [
+      {source_key:"youtube_ke",provider_track_id:"bad?redirect=evil"},
+      {source_key:"youtube_ke",provider_track_id:"951O1nUEKOE\n"},
+      {source_key:"apple_ke",provider_track_id:"1846452662&country=us"},
+      {source_key:"audiomack_ke",provider_track_id:"104491376"},
+      {source_key:"audiomack_ke",provider_track_id:"artist/song/../x"},
+      {source_key:"shazam_ke",provider_track_id:null},
+      {source_key:"mdundo_ke",provider_track_id:"1234567"},
+      {source_key:"unknown",provider_track_id:"951O1nUEKOE"},
+    ])expect(capturedRecordingEvidenceUrl(row)).toBeNull();
+    expect(STUDIO_PAGE).toContain("Suggested recording evidence");
+    expect(STUDIO_PAGE).toContain("evidenceUrl:href,accepted:false");
+    // The second pass discovers direct cross-source leads without approving them.
+    const crossRows=[
+      {source_key:"youtube_ke",receipt_id:UUID(1),rank:1,title:"Akili",artist:"Elisha Toto",provider_track_id:"abcdefghijk"},
+      {source_key:"mdundo_ke",receipt_id:UUID(2),rank:1,title:"Akili",artist:"Elisha Toto Official",provider_track_id:"1234567"},
+      {source_key:"shazam_ke",receipt_id:UUID(5),rank:11,title:"Akilli",artist:"Elisha Toto",provider_track_id:null},
+      {source_key:"apple_ke",receipt_id:UUID(3),rank:3,title:"Akili (Live)",artist:"Elisha Toto",provider_track_id:"12345678"},
+      {source_key:"audiomack_ke",receipt_id:UUID(4),rank:2,title:"Akili",artist:"Elisha Toto",provider_track_id:"12345679"},
+      {source_key:"youtube_ke",receipt_id:UUID(1),rank:2,title:"Collab Song",artist:"Artist A & Artist B",provider_track_id:"abcdefghij1"},
+      {source_key:"audiomack_ke",receipt_id:UUID(4),rank:3,title:"Collab Song",artist:"Artist B and Artist A",provider_track_id:"12345680"},
+    ];
+    const crossCoverage=SOURCE.map(([source_key,expected_depth],i)=>({source_key,receipt_id:UUID(i+1),expected_depth,
+      source_weight_points:CHARTS2_PRIVATE_METHODOLOGY_V1.sources[source_key].weight_points}));
+    const secondPass=discoverCrossSourceReviewLeads(crossRows,[],crossCoverage);
+    expect(secondPass.some(l=>l.observations.length===5&&l.reason.includes("version")&&l.reason.includes("Similar titles"))).toBe(true);
+    expect(secondPass.some(l=>l.observations.length===2&&l.reason.includes("reordered artist credits"))).toBe(true);
+    const savedPass=discoverCrossSourceReviewLeads(crossRows,[{recording_id:UUID(999),title:"Akili",artist:"Elisha Toto",score_units:6000,source_keys:["youtube_ke"]}],crossCoverage);
+    const additions=savedPass.find(l=>l.recording_id===UUID(999));
+    expect(additions?.observations).toHaveLength(4);
+    expect(additions?.observations.some(r=>r.source_key==="youtube_ke")).toBe(false);
+    expect(additions?.confirmed_units).toBe(6000);
+    expect(savedPass.filter(l=>!l.recording_id).every(l=>l.observations.every(r=>!r.title.startsWith("Akil")))).toBe(true);
+    expect(STUDIO_PAGE).toContain("Cross-source matches to check");
+    // An earlier receipt may identify review work even when the recording has zero current points.
+    const previous={source_key:"shazam_ke",receipt_id:UUID(800),rank:19,title:"Rewor",artist:"Jeffstar",provider_track_id:null,observed_at:"2026-11-20T00:00:00Z"};
+    const next={...previous,receipt_id:UUID(801),rank:31,observed_at:"2026-11-27T00:00:00Z"};
+    const memoryCoverage=[{source_key:next.source_key,receipt_id:next.receipt_id,expected_depth:200,source_weight_points:10,observed_at:next.observed_at}];
+    const memoryRecord={recording_id:UUID(802),title:"Rewot",artist:"Jeffstar Chizi",score_units:0,source_keys:[],reviewed_appearances:[previous]};
+    const memory=discoverCrossSourceReviewLeads([next],[memoryRecord],memoryCoverage);
+    expect(memory).toHaveLength(1);
+    expect(memory[0]).toMatchObject({recording_id:UUID(802),confirmed_units:0,additional_units:1700});
+    expect(memory[0].reason).toContain("Previously reviewed source labels");
+    expect(rememberedAppearanceReason({...next,title:"Rewor (Live)"},previous,memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason({...next,artist:null},{...previous,artist:null},memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason({...next,source_key:"mdundo_ke"},previous,memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason({...next,provider_track_id:"other"},previous,memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason({...next,receipt_id:previous.receipt_id},previous,memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason(next,{...previous,observed_at:next.observed_at},memoryCoverage)).toBeNull();
+    expect(rememberedAppearanceReason({...next,title:"Changed",provider_track_id:"id"},{...previous,provider_track_id:"id"},memoryCoverage)).toContain("source labels changed");
+    const occupiedMemory=discoverCrossSourceReviewLeads([next],[{...memoryRecord,source_keys:["shazam_ke"],score_units:1000}],memoryCoverage);
+    expect(occupiedMemory[0]).toMatchObject({recording_id:UUID(802),additional_units:0});
+    expect(occupiedMemory[0].reason).toContain("Source already counted");
+    const rejected={...memoryRecord,rejected_appearances:[previous]};
+    expect(rejectedAppearanceMatches(next,previous,memoryCoverage)).toBe(true);
+    expect(rejectedAppearanceMatches({...next,title:"Rewor (Live)"},previous,memoryCoverage)).toBe(false);
+    expect(rejectedAppearanceMatches({...next,provider_track_id:"changed"},previous,memoryCoverage)).toBe(false);
+    expect(rejectedAppearanceMatches({...next,source_key:"mdundo_ke"},previous,memoryCoverage)).toBe(false);
+    expect(rejectedAppearanceMatches({...next,artist:null},{...previous,artist:null},memoryCoverage)).toBe(false);
+    expect(rejectedAppearanceMatches({...next,receipt_id:previous.receipt_id,rank:previous.rank},previous,memoryCoverage)).toBe(true);
+    expect(discoverCrossSourceReviewLeads([next],[rejected],memoryCoverage).some(lead=>lead.recording_id===rejected.recording_id)).toBe(false);
+    expect(discoverCrossSourceReviewLeads([next],[rejected,{...memoryRecord,recording_id:UUID(803)}],memoryCoverage).some(lead=>lead.recording_id===UUID(803))).toBe(true);
+    const exactRecord={...memoryRecord,title:next.title,artist:next.artist};
+    expect(buildRecordingReviewWorklist([next],[],[exactRecord],memoryCoverage).some(lead=>lead.recording_id===exactRecord.recording_id)).toBe(true);
+    expect(buildRecordingReviewWorklist([next],[],[{...exactRecord,rejected_appearances:[previous]}],memoryCoverage).some(lead=>lead.recording_id===exactRecord.recording_id)).toBe(false);
+    expect(recordingSplitActive(true,1)).toBe(true);
+    expect(recordingSplitActive(true,0)).toBe(false);
+    expect(recordingSplitActive(false,1)).toBe(false);
+    expect(recordingReviewDecisionNote("",true,3)).toContain("Selected appearances: 3.");
+    expect(recordingReviewDecisionNote("Same recording",true,3)).toContain("Reviewer note: Same recording");
+    expect(recordingReviewDecisionNote("",false,3)).toBe("");
+    expect(recordingReviewDecisionNote("Different recording",false,3)).toBe("Different recording");
+    const manualNote="Reviewed source evidence and supplied an explicit correction rationale.";
+    expect(recordingReviewDecisionNote(manualNote,true,3)).toBe(manualNote);
+    expect(STUDIO_PAGE).toContain("recordingSplitActive(splitRequested,removedRows.length)");
+    expect(STUDIO_PAGE).toContain("if(splitRequested&&!removedRows.length)");
+    expect(STUDIO_PAGE).toContain("Review Note (Optional)");
+    expect(STUDIO_SHEET).toContain('side="right"');
+    expect(STUDIO_SHEET).toContain('footer={<div');
+    expect(STUDIO_SHEET).toContain('Close and Keep Draft');
+    expect(STUDIO_SHEET).toContain('WkTabs');
+    expect(STUDIO_ROUTE).toContain('if(decision==="keep")return;');
+    const switchSelection = STUDIO_ROUTE.slice(STUDIO_ROUTE.indexOf("const startDraft=async"), STUDIO_ROUTE.indexOf("const toggleRow="));
+    expect(switchSelection.indexOf('if(decision==="keep")return;')).toBeLessThan(switchSelection.indexOf('clearDraft();setError("");'));
+    expect(switchSelection.indexOf('if(decision==="resume"){setReviewOpen(true);return;}')).toBeLessThan(switchSelection.indexOf('clearDraft();setError("");'));
+    expect(STUDIO_SHEET).toContain('if(current.key===next.key)return "resume";');
+    expect(STUDIO_SHEET).toContain('return confirmed?"open":"keep";');
+    expect(STUDIO_ROUTE).toContain('WkUploadField');
+    expect(STUDIO_ROUTE).toContain('WkSearchField');
+    expect(STUDIO_BATCH).toContain('SearchableSelect');
+    expect(STUDIO_PANEL).toContain('WkSelect');
+    expect(STUDIO_QUEUE).toContain('WkSelect');
+    expect(STUDIO_ROUTE).toContain('EditorialWorkflowRail');
+    expect(STUDIO_PANEL.indexOf('draftSuggestions.map')).toBeLessThan(STUDIO_PANEL.indexOf('Selected Source Evidence and Future Reuse'));
+    expect(STUDIO_PAGE).not.toMatch(/<select\b|<input[^>]*type="file"/);
+    expect(STUDIO_ROUTE).not.toContain('clearDraft();setPage(0)');
+    expect(STUDIO_PAGE).toContain("review_note:effectiveReviewNote");
+    expect(STUDIO_PAGE).toContain("Remember Different Recording");
+    expect(STUDIO_PAGE).toContain("rejected_appearance:refFor");
+    expect(STUDIO_PAGE).toContain("reviewed_appearances:record.appearances");
+    expect(STUDIO_PAGE).toContain("score_units:candidate?.score_units??0");
+    const savedPair=discoverSavedRecordingPairs([
+      {recording_id:UUID(990),title:"Akili",artist:"Elisha Toto",score_units:6000,source_keys:["youtube_ke"]},
+      {recording_id:UUID(991),title:"Akili",artist:"Elisha Toto Official",score_units:5000,source_keys:["mdundo_ke"]},
+    ]);
+    expect(savedPair).toHaveLength(1);
+    const receiptHash="a".repeat(64);
+    const ref={kind:"reviewed_reference",url:"https://example.com/recording",note:"Reviewed independent recording evidence."};
+    const keep={id:UUID(992),recording_id:UUID(990),state:"confirmed",canonical_track_id:null,
+      appearances:[{receipt_id:UUID(1),original_sha256:receiptHash,rank:1,reuse:true,provider_track_id:"abcdefghijk"}],
+      assertions:[{field:"title",value:"Akili",evidence:ref,status:"reviewer_asserted"},{field:"artist_display",value:"Elisha Toto",evidence:ref}]};
+    const other={id:UUID(993),recording_id:UUID(991),state:"confirmed",canonical_track_id:null,
+      appearances:[{receipt_id:UUID(2),original_sha256:receiptHash,rank:1,reuse:false,provider_track_id:null}],
+      assertions:[{field:"title",value:"Akili",evidence:ref},{field:"artist_display",value:"Elisha Toto Official",evidence:ref},
+        {field:"release_title",value:"Akili - Single",evidence:ref}]};
+    const mergeNote="Both recordings were reviewed against independent evidence and represent the same version.";
+    const merged=buildRecordingConsolidation(keep,other,ref.url,mergeNote);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({recording_id:keep.recording_id,expected_event_id:keep.id,state:"confirmed"});
+    expect(merged[0].appearances).toHaveLength(2);
+    expect(merged[0].assertions).toContainEqual({field:"release_title",value:"Akili - Single",evidence:ref});
+    expect(merged[0].assertions[0]).not.toHaveProperty("status");
+    expect(merged[1]).toMatchObject({recording_id:other.recording_id,expected_event_id:other.id,state:"revoked",appearances:[],assertions:[]});
+    expect(()=>buildRecordingConsolidation(keep,{...other,appearances:keep.appearances},ref.url,mergeNote)).toThrow(/share a source receipt/);
+    expect(()=>buildRecordingConsolidation(keep,{...other,canonical_track_id:UUID(994)},ref.url,mergeNote)).toThrow(/Registry/);
+    expect(()=>buildRecordingConsolidation(keep,keep,ref.url,mergeNote)).toThrow(/different/);
+    // Selection uses identity/receipt coordinates, not titles or the existence of any draft.
+    const anchor={receipt_id:UUID(301),rank:36};
+    expect(recordingDraftKey(null,anchor)).toBe(`appearance:${anchor.receipt_id}:36`);
+    expect(recordingDraftKey(null,{...anchor,rank:37})).not.toBe(recordingDraftKey(null,anchor));
+    expect(recordingDraftKey(keep.recording_id,anchor)).toBe(recordingDraftKey(keep.recording_id,null));
+    expect(recordingDraftKey(null,null)).toBeNull();
+    const savedAppearance:ReviewedAppearance={receipt_id:UUID(1),original_sha256:receiptHash,rank:36,reuse:true,source_key:"youtube_ke",provider_track_id:"abcdefghijk",title:"Akili",artist:"Elisha Toto"};
+    const incoming:ReviewedAppearance={...savedAppearance,receipt_id:UUID(2),rank:27,source_key:"mdundo_ke",provider_track_id:"mdundo-id",reuse:false};
+    const existing={recording_id:keep.recording_id,state:"confirmed" as const,appearances:[savedAppearance]};
+    const attachmentPreview:Pick<Preview,"unresolved"|"source_coverage"|"candidates">={
+      unresolved:[{...incoming,reason:"recording_determination_missing"}],
+      source_coverage:[{source_key:incoming.source_key,receipt_id:incoming.receipt_id,original_sha256:receiptHash} as Preview["source_coverage"][number]],candidates:[]};
+    expect(planExistingRecordingAttachment(existing,[incoming],attachmentPreview)).toEqual([savedAppearance,incoming]);
+    expect(existing.appearances).toEqual([savedAppearance]);
+    expect(()=>planExistingRecordingAttachment(existing,[incoming,incoming],attachmentPreview)).toThrow(/already has a position/);
+    expect(()=>planExistingRecordingAttachment({...existing,appearances:[incoming]},[incoming],attachmentPreview)).toThrow(/already has a position/);
+    expect(()=>planExistingRecordingAttachment(existing,[{...incoming,original_sha256:"b".repeat(64)}],attachmentPreview)).toThrow(/no longer unresolved/);
+    expect(()=>planExistingRecordingAttachment(existing,[incoming],{...attachmentPreview,unresolved:[]})).toThrow(/no longer unresolved/);
+    expect(STUDIO_PANEL).toContain("Use an Existing Recording");
+    expect(STUDIO_ROUTE).toContain("startDraft([],target,[],draftRows)");
+    expect(STUDIO_ROUTE).toContain("setDraftRows(attached??");
+    expect(STUDIO_ROUTE).toContain("const decision=await chooseRecordingDraft");
+    expect(STUDIO_ROUTE).toContain('if(decision==="resume"){setReviewOpen(true);return;}');
+    expect(STUDIO_ROUTE).not.toContain("if(selected||editing){setReviewOpen(true);return;}");
+    expect(STUDIO_PAGE).toContain("Confirm Same Recording");
     // These are leads only. Source receipts and Registry scoring remain unchanged.
     expect(score(fullReceipts()).candidates).toHaveLength(0);
     expect(STUDIO_PAGE).toContain("Review Matches");
     expect(STUDIO_PAGE).toContain("Before You Approve");
     expect(STUDIO_PAGE).toContain("Manage Artist Aliases");
-    expect(STUDIO_PAGE).toContain('await invokeStudio("studio_review_link"');
+    expect(STUDIO_PAGE).toContain('await invokeStudio("studio_save_determination"');
+    expect(STUDIO_PAGE).not.toContain('invokeStudio("studio_review_link"');
     expect(STUDIO_PAGE).toContain("Choose only one source position per recording");
-    expect(STUDIO_PAGE).toContain("setBatchMode(true);setBatchRows([]);");
-    expect(STUDIO_PAGE).toContain("old.filter(item=>item.source_key!==row.source_key)");
-    expect(STUDIO_PAGE).toContain("if(accepted>0)");
-    expect(STUDIO_PAGE).toContain("setBatchMode(false);setBatchRows([]);setSelected(null);");
+    expect(STUDIO_PAGE).toContain("recording_id:editing?.recording_id??null");
+    expect(STUDIO_PAGE).toContain("expected_event_id:editing?.id??null");
+    expect(STUDIO_PAGE).toContain("pendingSave.current.requestId");
+    expect(STUDIO_PAGE).toContain("Split removed appearances into a separate recording in the same save");
+    expect(STUDIO_PAGE).toContain("Look up selected Apple song");
     expect(STUDIO_PAGE).toContain("Artist not supplied");
     expect(STUDIO_PAGE).not.toContain('studio_bulk_publish');
   });
@@ -252,6 +495,84 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(r.source_coverage).toHaveLength(5);
     expect(r.source_coverage.find((s:any)=>s.source_key==="apple_ke")
       .native_period_authority).toBe("unknown");
+  });
+
+
+  it("scores persisted recording determinations without compulsory Registry admission",()=>{
+    const receipts=fullReceipts();
+    receipts.find(r=>r.source_key==="shazam_ke")!.observations[0].provider_track_id=null as any;
+    const row=(source:string,rank:number,recording:number,track:number|null,revision=1)=>{
+      const r=receipts.find(r=>r.source_key===source)!;
+      return {source_key:source,receipt_id:r.id,original_sha256:r.original_sha256,rank,
+        provider_track_id:r.observations[rank-1].provider_track_id,
+        state:"resolved",recording_id:UUID(recording),canonical_track_id:track===null?null:UUID(track),
+        determination_event_id:UUID(recording+10000+revision),revision,binding_kind:"receipt_review"};
+    };
+    const evaluate=(resolutions:any[],input=receipts)=>scoreCharts2DeterminedPreviewV2({
+      receipts:input,determination_snapshot:{contract:CHARTS2_DETERMINATION_SNAPSHOT_V1,resolutions},
+    });
+    const rows=SOURCE.map(([source])=>row(source,1,700,null));
+    const chartOnly=evaluate(rows);
+    expect(chartOnly.candidates).toHaveLength(1);
+    expect(chartOnly.candidates[0]).toMatchObject({recording_id:UUID(700),track_id:null,
+      score_units:20000,score_points:"100.00",source_count:5});
+    expect(chartOnly.unresolved).toHaveLength(595);
+    expect(chartOnly.freeze_ready).toBe(false);
+    expect(chartOnly.can_publish).toBe(false);
+    expect(chartOnly.scoring_policy_version).toBe(CHARTS2_DETERMINATION_SCORING_POLICY_V2);
+    expect(evaluate([...rows].reverse(),[...receipts].reverse())).toEqual(chartOnly);
+    const adopted=evaluate(SOURCE.map(([source])=>row(source,1,700,701,2)));
+    expect(adopted.candidates[0]).toMatchObject({recording_id:UUID(700),track_id:UUID(701),
+      score_units:20000,determination_revision:2});
+    const later=structuredClone(receipts);later[0].id=UUID(777);
+    const reused={...rows[0],receipt_id:later[0].id,binding_kind:"provider_reuse"};
+    expect(evaluate([reused,...rows.slice(1)],later).candidates[0].score_units).toBe(20000);
+    expect(()=>evaluate(rows,later)).toThrow("charts2_determination_observation_mismatch");
+    expect(()=>evaluate([...rows,rows[0]])).toThrow("charts2_determination_duplicate_observation");
+    expect(()=>evaluate([{...rows[0],original_sha256:"f".repeat(64)}]))
+      .toThrow("charts2_determination_observation_mismatch");
+    expect(()=>evaluate([{...rows[4],binding_kind:"provider_reuse"}]))
+      .toThrow("charts2_determination_resolution_invalid");
+    expect(()=>evaluate([rows[0],{...rows[1],revision:2}]))
+      .toThrow("charts2_determination_inconsistent_revision");
+    expect(()=>evaluate([row("youtube_ke",1,700,701),row("apple_ke",1,702,701)]))
+      .toThrow("charts2_determination_duplicate_canonical");
+    const repeated=evaluate([rows[0],row("youtube_ke",2,700,null)]);
+    expect(repeated.conflicts[0].reason).toBe("duplicate_source_recording");
+    expect(repeated.candidates[0].score_units).toBe(6000);
+    expect(evaluate(rows.slice(0,4)).candidates[0].score_units).toBe(18000);
+    const conflict={...rows[4],state:"conflict",recording_id:null,canonical_track_id:null};
+    expect(evaluate([...rows.slice(0,4),conflict]).review_status).toBe("identity_conflict");
+    expect(evaluate([]).candidates).toHaveLength(0);
+
+    const r=receipts.find(r=>r.source_key==="mdundo_ke")!;
+    const o=r.observations[1];
+    const d={event_id:UUID(999999),revision:1,state:"excluded",reason:"non_musical_sound",appearance:{source_key:r.source_key,receipt_id:r.id,original_sha256:r.original_sha256,rank:o.rank,title:o.title,artist:o.artist,provider_track_id:o.provider_track_id,reuse:false}};
+    const project=(eligibility_decisions:any[],resolutions=rows)=>scoreCharts2DeterminedPreviewV2({receipts,determination_snapshot:{contract:CHARTS2_DETERMINATION_SNAPSHOT_V1,resolutions,eligibility_decisions}});
+    const excluded=project([d]);
+    expect(excluded.candidates).toEqual(chartOnly.candidates);
+    expect(excluded.excluded).toHaveLength(1);
+    expect(excluded.unresolved).toHaveLength(594);
+    expect(excluded.unresolved.some((a:any)=>a.receipt_id===r.id&&a.rank===2)).toBe(false);
+    expect(excluded.source_coverage).toEqual(chartOnly.source_coverage);
+    expect(project([{...d,state:"reopened",reason:"reconsidered",revision:2}]).unresolved).toEqual(chartOnly.unresolved);
+    expect(()=>project([d,d])).toThrow("charts2_eligibility_duplicate_decision");
+    expect(()=>project([{...d,appearance:{...d.appearance,original_sha256:"f".repeat(64)}}])).toThrow("charts2_eligibility_observation_mismatch");
+    expect(()=>project([d],[...rows,row("mdundo_ke",2,701,null)])).toThrow("charts2_eligibility_resolution_conflict");
+    const input={receipts,excluded:excluded.excluded};
+    const raw=buildCharts2PrivateNativeReviewV1({receipts});
+    const eligible=buildCharts2PrivateNativeReviewV1(input);
+    expect(eligible.entries.flatMap((e:any)=>e.contributions).some((a:any)=>a.receipt_id===r.id&&a.native_rank===2)).toBe(false);
+    expect(raw.native_recording_ids).toEqual(eligible.native_recording_ids);
+    const det:any={contract:CHARTS2_DETERMINATION_SNAPSHOT_V1,recordings:[],eligibility_decisions:[],expected_receipts:receipts.map(r=>({receipt_id:r.id,original_sha256:r.original_sha256}))};
+    const unresolvedRow=chartOnly.unresolved.find((a:any)=>a.receipt_id===r.id&&a.rank===2)!;
+    const change=buildEligibilityChanges([unresolvedRow],chartOnly as Preview,det,"non_musical_sound","",true)[0];
+    expect(change).toMatchObject({state:"excluded",expected_event_id:null,appearance:{receipt_id:r.id,rank:2,reuse:false}});
+    expect(()=>buildEligibilityChanges([unresolvedRow],chartOnly as Preview,det,"non_musical_sound","",false)).toThrow();
+    expect(()=>buildEligibilityChanges([unresolvedRow],chartOnly as Preview,det,"other_ineligible","",true)).toThrow();
+    expect(()=>buildEligibilityChanges([unresolvedRow],excluded as Preview,{...det,eligibility_decisions:[d]},"non_musical_sound","",true)).toThrow();
+    expect(buildEligibilityChanges([excluded.excluded[0]],excluded as Preview,{...det,eligibility_decisions:[d]},"reconsidered","",true)[0]).toMatchObject({state:"reopened",expected_event_id:d.event_id});
+
   });
 
   it("credits 30/25/20/15/10 exactly for the same proven recording at rank 1",()=>{
@@ -377,7 +698,7 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_WORKER).toContain('storedWeights[name]!==policy.weight_points');
     expect(ROUTER).toContain('path: "studio", element: <AdminGuard capabilities={["manage_charts"]}><AdminChartsStudioPage /></AdminGuard>');
     expect(SHELL).toContain('path: "/admin/charts/studio"');
-    for (const action of ["studio_preview","studio_review_link","studio_track_search","verify_method","review_method"]) {
+    for (const action of ["studio_determination_preview","studio_save_determination","studio_track_search","verify_method","review_method"]) {
       expect(STUDIO_PAGE).toContain(action);
     }
     expect(STUDIO_PAGE).toContain("Collect / retry");
@@ -432,11 +753,16 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_WORKER).toContain('server.rpc("charts2_private_freeze_preflight_v1"');
     expect(STUDIO_WORKER).toContain('charts2_private_freeze_score_disagreement');
     expect(STUDIO_WORKER).toContain('await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)))');
-    expect(STUDIO_PAGE).toContain('Freeze Exact 100-Recording Private Candidate');
-    expect(STUDIO_PAGE).toContain('freeze_gate');
+    expect(STUDIO_PAGE).toContain('invokeStudio("studio_recording_freeze_preflight"');
+    expect(STUDIO_PAGE).toContain('invokeStudio("studio_recording_workflow"');
+    expect(STUDIO_PAGE).toContain('consent!=="freeze"');
+    expect(STUDIO_PAGE).toContain('consent!==action');
+    expect(STUDIO_PAGE).toContain('read.publisher_authorized!==true');
+    expect(STUDIO_WORKER).toContain('required_capability:"publish_charts"');
     expect(STUDIO_PAGE).toContain('WkCheckbox');
-    expect(STUDIO_PAGE).toContain('freezeConsent');
-    expect(STUDIO_PAGE).toContain('!gate?.freeze_ready');
+    expect(STUDIO_PAGE).not.toContain('invokeStudio("studio_freeze"');
+    expect(STUDIO_WORKER).toContain('authClient.rpc("admin_save_charts2_recording_determination_v1"');
+    expect(STUDIO_WORKER).not.toContain('server.rpc("admin_save_charts2_recording_determination_v1"');
     expect(STUDIO_PAGE).not.toContain('publish_edition');
   });
 
@@ -555,6 +881,51 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     deny(x=>{x.freeze.ranking[0].source_contributions[0].credit_units=3999;},"source_credit_invalid");
     deny(x=>{x.freeze.ranking[0].source_contributions[0].registry_provider_link_id=null;},"source_credit_invalid");
     deny(x=>{x.registryTracks[0].status="needs_review";},"registry_track_invalid");
+    // Governed recording identity is a separate offline contract. No fake Registry
+    // rows or origin gates, no new publication authority and no private evidence.
+    const v2Rows=rows.map((r,i)=>{
+      const event=ROW_UUID(6000+i),recording_id=ROW_UUID(7000+i);
+      return {position:r.position,recording_id,track_id:null,determination_event_id:event,determination_revision:1,
+        score_units:r.score_units,score_points:r.score_points,source_count:1,
+        recording:{id:event,recording_id,state:"confirmed",revision:1,canonical_track_id:null,
+          assertions:[{field:"title",value:"Reviewed song "+i,status:"source_observed",evidence:{kind:"receipt_observation"}},
+            {field:"artist_display",value:"Reviewed artist",status:"source_observed",evidence:{kind:"receipt_observation"}}]},
+        source_contributions:[{source_key:"apple_ke",receipt_id:READ_RECEIPTS[2].receipt_id,
+          original_sha256:READ_RECEIPTS[2].original_sha256,rank:r.position,depth:100,weight_points:20,
+          credit_units:r.score_units,credit_points:r.score_points,determination_event_id:event,determination_revision:1,binding_kind:"receipt_review"}]};
+    });
+    const v2Manifest={closure_policy_version:"charts2-governed-editorial-closure-v1",scoring_policy_version:"charts2-private-ordinal-determination-v2",can_publish:false,
+      methodology:{version:methodology.methodology_version,scoring_policy_version:methodology.scoring_policy_version,rule_set:methodology.rule_set},
+      receipts:READ_RECEIPTS.map((r,i)=>({...r,id:r.receipt_id,expected_depth:SOURCE[i][1],observed_depth:SOURCE[i][1],observed_status:"succeeded"})),
+      source_receipts:READ_RECEIPTS,ranking:v2Rows,all_candidates:v2Rows,
+      disclosure:{confirmed_candidates:100,conflicts:0,resolved_appearances:100,excluded_appearances:0,unresolved_appearances:500,
+        mathematical_completeness_claimed:false,bounds_are_not_identity_or_eligibility_evidence:true,rank_100_cutoff_units:40,
+        sources:SOURCE.map(([source_key,depth])=>({source_key,resolved:source_key==="apple_ke"?100:0,excluded:0,conflict:0,unresolved:source_key==="apple_ke"?0:depth}))}};
+    const v2Freeze={...freeze,scoring_policy_version:v2Manifest.scoring_policy_version,closure_manifest:v2Manifest,ranking:v2Rows};
+    const v2Fixture={freeze:v2Freeze,verifiedDigests:{freeze_id:freeze.id,input_sha256:freeze.input_sha256,ranking_sha256:freeze.ranking_sha256},programme,registryTracks:[] as {id:string;status:string;slug:string}[]};
+    const v2=inspectCharts2RecordingEditionProjectionV2(v2Fixture);
+    expect(v2.entries).toHaveLength(100);
+    expect(v2.entries[0]).toMatchObject({track_title:"Reviewed song 0",artist_name:"Reviewed artist",canonical_track_id:null,track_slug:null,score_points:"20.00"});
+    expect(v2.can_stage).toBe(false); expect(v2.can_publish).toBe(false);
+    expect(v2.coverage.reduce((n,c)=>n+c.observed_depth,0)).toBe(600);
+    expect(JSON.stringify(v2)).not.toMatch(/review_note|evidence_url|provider_track_id|original_sha256|determination_event_id|frozen_by|assertions/);
+    const rejectV2=(mutate:(x:any)=>void,reason:string)=>{
+      const f=structuredClone(v2Fixture);mutate(f);
+      expect(()=>inspectCharts2RecordingEditionProjectionV2(f)).toThrow("charts2_bridge_"+reason);
+    };
+    rejectV2(x=>{x.freeze.can_publish=true;},"recording_freeze_required");
+    rejectV2(x=>{x.verifiedDigests.ranking_sha256="c".repeat(64);},"recording_freeze_digest_missing");
+    rejectV2(x=>{x.programme.id="toprnb";},"recording_programme_invalid");
+    rejectV2(x=>{x.freeze.closure_manifest.disclosure.conflicts=1;},"recording_disclosure_invalid");
+    rejectV2(x=>{x.freeze.closure_manifest.receipts[0].observed_depth=1;},"recording_source_invalid");
+    rejectV2(x=>{x.freeze.ranking[0].source_contributions[0].credit_units++;},"recording_source_credit_invalid");
+    rejectV2(x=>{x.freeze.ranking[0].recording.assertions=[];},"recording_metadata_missing");
+    rejectV2(x=>{x.freeze.ranking[0].track_id=ROW_UUID(9000);x.freeze.ranking[0].recording.canonical_track_id=ROW_UUID(9000);},"recording_canonical_link_invalid");
+    const linked=structuredClone(v2Fixture);
+    linked.freeze.ranking[0].track_id=ROW_UUID(9000) as any;
+    linked.freeze.ranking[0].recording.canonical_track_id=ROW_UUID(9000) as any;
+    linked.registryTracks=[{id:ROW_UUID(9000),status:"active",slug:"real-registry-track"}];
+    expect(inspectCharts2RecordingEditionProjectionV2(linked).entries[0].track_slug).toBe("real-registry-track");
     // The private projection is never permission to mutate retained Chart V2 tables.
     const contract=readFileSync("supabase/functions/_shared/charts2-publication-bridge-v1.mjs","utf8");
     expect(contract).not.toMatch(/\b(?:INSERT|UPDATE|DELETE)\s+INTO\s+public\.wk_chart_/i);

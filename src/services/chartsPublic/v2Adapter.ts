@@ -3,6 +3,7 @@ import type {
   ChartEditionEntry,
   ChartFamily,
   TrackChartHistory,
+  ChartSourceCoverage,
 } from "./types";
 
 export class PublicV2ApiError extends Error {
@@ -64,6 +65,13 @@ type V2EditionSummary = {
   periodStart?: string | null;
   periodEnd?: string | null;
   entryCount?: number;
+  methodologyVersion?: string;
+  scoringPolicyVersion?: string;
+  eligibilityRulesVersion?: string;
+  comparisonAvailable?: boolean;
+  sourceCoverage?: ChartSourceCoverage[];
+  newCount?: number | null;
+  droppedCount?: number | null;
 };
 
 type V2Entry = {
@@ -79,6 +87,11 @@ type V2Entry = {
   artworkUrl: string | null;
   score?: number | null;
   sourceEntryId?: string | null;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
+  sourceCount?: number;
+  peakPosition?: number;
+  editionAppearances?: number;
 };
 
 type V2ProgramListData = { programs: V2Program[] };
@@ -255,8 +268,15 @@ function toEdition(edition: V2EditionSummary, familyId: string): ChartEdition {
     slug: edition.slug,
     label: edition.label,
     date: edition.date,
-    periodStart: edition.periodStart ?? edition.date,
-    periodEnd: edition.periodEnd ?? edition.date,
+    periodStart: edition.periodStart ?? (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" ? "" : edition.date),
+    periodEnd: edition.periodEnd ?? (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" ? "" : edition.date),
+    methodologyVersion: edition.methodologyVersion,
+    scoringPolicyVersion: edition.scoringPolicyVersion,
+    eligibilityRulesVersion: edition.eligibilityRulesVersion,
+    sourceCoverage: edition.sourceCoverage,
+    comparisonAvailable: edition.comparisonAvailable,
+    newCount: edition.newCount,
+    droppedCount: edition.droppedCount,
     status: "published",
     ingestJobId: null,
     publishedAt: null,
@@ -276,8 +296,11 @@ function toEntry(entry: V2Entry, editionSlug: string): ChartEditionEntry {
     movement: ["up", "down", "same", "new", "re_entry"].includes(entry.movement)
       ? (entry.movement as ChartEditionEntry["movement"])
       : "same",
-    peakPosition: entry.rank,
-    weeksOnChart: null,
+    peakPosition: entry.recordingGoverned ? (entry.peakPosition ?? entry.rank) : entry.rank,
+    weeksOnChart: entry.recordingGoverned ? (entry.editionAppearances ?? null) : null,
+    recordingGoverned: entry.recordingGoverned,
+    comparisonAvailable: entry.comparisonAvailable,
+    sourceCount: entry.sourceCount,
     // A Chart entry ID is not a Registry Track slug. Do not fabricate one.
     trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : "",
     trackTitle: entry.trackTitle,

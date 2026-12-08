@@ -31,6 +31,7 @@ import {
 } from "@/services/chartsPublic/chartRoutes";
 import { ShareButton } from "@/components/design-system/share/ShareSheet";
 import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
+import { ChartEditionMethodology } from "@/components/charts/ChartEditionMethodology";
 import { WkIcon } from "@/components/design-system/Icon";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { ChartRow } from "@/components/design-system/music/ChartRow";
@@ -602,7 +603,9 @@ export default function ChartEdition() {
           <h1 className="chart-hero-v2-title">{edition.publicLabel}</h1>
 
           <p className="chart-hero-v2-sub">
-            {edition.label}. {edition.totalEntries} ranked positions across {edition.totalArtists} artists, with {edition.newEntries} new entries in this edition.
+            {edition.recordingGoverned
+              ? `${edition.totalEntries} ranked recordings. ${edition.comparisonAvailable === false ? "No comparable previous edition." : `${edition.newEntries + edition.reEntries} arrivals since the previous edition.`}`
+              : `${edition.label}. ${edition.totalEntries} ranked positions across ${edition.totalArtists} artists, with ${edition.newEntries} new entries in this edition.`}
           </p>
 
           {/* Metadata pills */}
@@ -674,6 +677,7 @@ export default function ChartEdition() {
 
       {/* ═══════════════════════ CONTENT BODY ═══════════════════════ */}
       <div className="chart-page-body">
+        <ChartEditionMethodology edition={edition} />
 
         {/* ── Archive Carousel ── */}
         {archive.previous.length > 0 && (
@@ -979,6 +983,8 @@ export default function ChartEdition() {
                     artistNames={entry.artistNames}
                     artistSlugs={entry.artistSlugs}
                     movement={entry.movement}
+                    recordingGoverned={entry.recordingGoverned}
+                    comparisonAvailable={entry.comparisonAvailable}
                     movementAmount={entry.movementAmount ?? undefined}
                     previousRank={entry.previousRank}
                     weeksOnChart={entry.weeksOnChart}

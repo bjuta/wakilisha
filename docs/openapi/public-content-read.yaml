@@ -1022,6 +1022,13 @@ components:
         periodStart: { type: string, nullable: true }
         periodEnd: { type: string, nullable: true }
         entryCount: { type: integer }
+        methodologyVersion: {"type":"string"}
+        scoringPolicyVersion: {"type":"string"}
+        eligibilityRulesVersion: {"type":"string"}
+        comparisonAvailable: {"type":"boolean"}
+        newCount: {"type":"integer","nullable":true}
+        droppedCount: {"type":"integer","nullable":true}
+        sourceCoverage: {"type":"array","items":{"type":"object","properties":{"sourceKey":{"type":"string"},"weightPoints":{"type":"number"},"expectedDepth":{"type":"integer"},"observedDepth":{"type":"integer"},"observedAt":{"type":"string","format":"date-time"},"providerWeekEndingDate":{"type":"string","nullable":true},"providerUpdatedAt":{"type":"string","nullable":true},"nativePeriodAuthority":{"type":"string","nullable":true},"resolved":{"type":"integer"},"excluded":{"type":"integer"},"unresolved":{"type":"integer"}}}}
 
     ChartEntry:
       type: object
@@ -1037,6 +1044,12 @@ components:
         artworkUrl: { type: string, nullable: true }
         score: { type: number, nullable: true }
         sourceEntryId: { type: string }
+        canonicalTrackId: {"type":"string","nullable":true}
+        recordingGoverned: {"type":"boolean"}
+        comparisonAvailable: {"type":"boolean"}
+        peakPosition: {"type":"integer"}
+        editionAppearances: {"type":"integer"}
+        sourceCount: {"type":"integer"}
 
     ChartEntryRef:
       type: object

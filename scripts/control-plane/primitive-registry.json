@@ -26,6 +26,11 @@
       "id": "public:music-playback",
       "path": "src/components/design-system/music",
       "required": true
+    },
+    {
+      "id": "admin:charts-studio",
+      "path": "src/pages/admin/charts/studio",
+      "required": true
     }
   ],
   "primitives": [
@@ -93,7 +98,8 @@
         "admin:playlists",
         "admin:audio",
         "admin:lyrics",
-        "admin:video"
+        "admin:video",
+        "admin:charts-studio"
       ]
     },
     {
@@ -106,7 +112,8 @@
       "consumers": [
         "admin:audio",
         "admin:lyrics",
-        "admin:video"
+        "admin:video",
+        "admin:charts-studio"
       ]
     },
     {
@@ -121,7 +128,8 @@
         "admin:playlists",
         "admin:audio",
         "admin:lyrics",
-        "admin:video"
+        "admin:video",
+        "admin:charts-studio"
       ]
     },
     {
@@ -146,7 +154,8 @@
       "consumers": [
         "admin:audio",
         "admin:lyrics",
-        "admin:video"
+        "admin:video",
+        "admin:charts-studio"
       ]
     },
     {

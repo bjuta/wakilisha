@@ -20770,6 +20770,14 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_save_charts2_recording_determination_v1: {
+        Args: {
+          p_changes: Json
+          p_expected_receipts: Json
+          p_request_id: string
+        }
+        Returns: Json
+      }
       admin_save_registry_track_intake_enrichment: {
         Args: { p_fields: Json; p_reason?: string; p_suggestion_id: string }
         Returns: Json
@@ -21449,6 +21457,15 @@ export type Database = {
         }
         Returns: Json
       }
+      charts2_freeze_recording_candidate_v2: {
+        Args: {
+          p_ack: string
+          p_expected_input_sha256: string
+          p_expected_previous_id: string
+          p_expected_ranking_sha256: string
+        }
+        Returns: Json
+      }
       charts2_get_collector_method_v1: {
         Args: { p_source_key: string }
         Returns: {
@@ -21459,6 +21476,10 @@ export type Database = {
         }[]
       }
       charts2_private_freeze_preflight_v1: { Args: never; Returns: Json }
+      charts2_public_recording_projection_v2: {
+        Args: { p_edition_id: string }
+        Returns: Json
+      }
       charts2_record_get_method_probe_v1: {
         Args: {
           p_actor: string
@@ -21479,6 +21500,25 @@ export type Database = {
           p_period: string
           p_sha: string
           p_size: number
+        }
+        Returns: Json
+      }
+      charts2_recording_determination_snapshot_v1: {
+        Args: never
+        Returns: Json
+      }
+      charts2_recording_freeze_preflight_v2: { Args: never; Returns: Json }
+      charts2_recording_workflow_v2: {
+        Args: {
+          p_ack: string
+          p_action: string
+          p_actor: string
+          p_date: string
+          p_freeze_id: string
+          p_input: string
+          p_previous: string
+          p_ranking: string
+          p_session: string
         }
         Returns: Json
       }

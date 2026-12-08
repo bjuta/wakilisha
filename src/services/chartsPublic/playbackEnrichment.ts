@@ -93,8 +93,9 @@ export async function enrichChartEntriesWithPlaybackData(
   if (!entries.length) return entries;
 
   const next = entries.map((entry) => ({ ...entry }));
-  const bySlug = new Map(next.map((entry) => [entry.trackSlug, entry]));
-  const slugs = [...new Set(next.map((entry) => entry.trackSlug).filter(Boolean))];
+  const bySlug = new Map(next.filter((entry) => !entry.recordingGoverned).map((entry) => [entry.trackSlug, entry]));
+  const eligible = next.filter((entry) => !entry.recordingGoverned || Boolean(entry.canonicalTrackId && entry.trackSlug));
+  const slugs = [...new Set(eligible.map((entry) => entry.trackSlug).filter(Boolean))];
 
   if (slugs.length) {
     try {
@@ -117,9 +118,13 @@ export async function enrichChartEntriesWithPlaybackData(
       }
 
       for (const row of rows) {
-        const entry = bySlug.get(row.slug);
         const provider = row.id ? providerByTrackId.get(row.id) : null;
-        if (entry) applyPlaybackRow(entry, row, provider);
+        const legacyEntry = bySlug.get(row.slug);
+        if (legacyEntry) applyPlaybackRow(legacyEntry, row, provider);
+        for (const entry of eligible.filter((e) => e.recordingGoverned && e.trackSlug === row.slug)) {
+          if (!row.id || row.id !== entry.canonicalTrackId) continue;
+          applyPlaybackRow(entry, row, provider);
+        }
       }
     } catch (err) {
       console.warn("Chart playback slug enrichment failed", err);
@@ -127,6 +132,8 @@ export async function enrichChartEntriesWithPlaybackData(
   }
 
   const stillMissing = next.filter((entry) => {
+    // Title-only similarity does not prove the reviewed recording or a playback target.
+    if (entry.recordingGoverned) return false;
     const rich = entry as ChartEditionEntry & {
       previewUrl?: string;
       appleMusicCatalogId?: string | null;
