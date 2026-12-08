@@ -8,7 +8,7 @@ Status: source candidate only. No enactment, Production SQL, Edge Function deplo
 - Version 2.0 canonical text: `src/pages/terms/documents/terms-v2.0.json` (15 reviewed sections).
 - Prior Terms: preserved byte-for-byte in the existing renderer, identified by the displayed last-updated date 19 June 2026; do not invent a historical version number or acceptance.
 - Canonical route remains the prior Terms. The explicit archive selector is `/terms?version=2026-06-19`.
-- `TERMS_V2_RELEASE` is null. No effective date is established yet.
+- `TERMS_V2_RELEASE` is null. No effective date is established yet. Vite derives `__WK_TERMS_V2_ENACTED__` exclusively from that committed release record, not environment flags. Both the document renderer and receipt boundary are lazy imports guarded by that build-time constant (local development also enables document review). Inactive production output must exclude both the draft text and acceptance UI.
 - The review text's crawler-policy references need an actual published policy or an owner-reviewed conditional wording before enactment. No crawler implementation is included in this slice.
 
 ## Acceptance boundary
