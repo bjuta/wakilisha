@@ -1,0 +1,32 @@
+{
+  "proof_mode": "charts2_disposable_ci_clean_replay_v1",
+  "migration_file": "supabase/migrations/20261208193848_charts_public_disclosure_containment_v1.sql",
+  "migration_sha256": "6aece1355c00d994b800616e3c3e278c10223819225b584e9f90c4d60e54d2ed",
+  "base_main_sha": "84ba6c9b37938959a7f5242629e72ff1c86ff713",
+  "replay_candidate_head_sha": "ebafa5256c5587d067fa46c25cf326ec13ea5d7a",
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "production_mutation": false,
+  "workflow_name": "MIZIZI Slice 1 Disposable PostgreSQL Proof",
+  "workflow_run_id": 48147199175,
+  "workflow_run_url": "https://github.com/bjuta/wakilisha/actions/runs/48147199175",
+  "workflow_conclusion": "success",
+  "workflow_event": "pull_request",
+  "ci_markers": [
+    "WK_CI_NO_REMOTE_TARGET=PASS",
+    "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS",
+    "WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_DB_SECURITY=PASS",
+    "WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK=PASS",
+    "WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_SQL=PASS",
+    "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS"
+  ],
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "schema_types_sha256": "ac2eea3d85cd680101ceb562fb32950c67d23a9a549fb8acd9d9354b89941461",
+  "schema_migration_count": 289,
+  "schema_migration_head": "20261208193848",
+  "verified_at": "2026-12-08T19:54:43Z",
+  "notes": "Exact candidate replayed in unlinked disposable CI; SQL job 147764273848 independently confirms the six ordered markers and both chart containment verifiers. Operator local replay and cleanup also passed. Existing public,editorial types unchanged: RLS policies, grants and existing function body only, no signature or column changes. No new type generation, hosted Preview or Production mutation claimed."
+}
