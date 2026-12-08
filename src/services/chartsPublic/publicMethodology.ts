@@ -1,0 +1,2 @@
+export const TOP100_METHODOLOGY = "WAKILISHA ranks songs using reviewed music consumption and discovery signals in Kenya. Rankings reflect the evidence available for each edition, not total streams or every listener in the country.";
+export const TOP100_METHODOLOGY_DETAIL = "We review recording identities before ranking them. Some observations cannot be matched reliably, and reporting periods may differ.";

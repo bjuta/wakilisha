@@ -1028,7 +1028,6 @@ components:
         comparisonAvailable: {"type":"boolean"}
         newCount: {"type":"integer","nullable":true}
         droppedCount: {"type":"integer","nullable":true}
-        sourceCoverage: {"type":"array","items":{"type":"object","properties":{"sourceKey":{"type":"string"},"weightPoints":{"type":"number"},"expectedDepth":{"type":"integer"},"observedDepth":{"type":"integer"},"observedAt":{"type":"string","format":"date-time"},"providerWeekEndingDate":{"type":"string","nullable":true},"providerUpdatedAt":{"type":"string","nullable":true},"nativePeriodAuthority":{"type":"string","nullable":true},"resolved":{"type":"integer"},"excluded":{"type":"integer"},"unresolved":{"type":"integer"}}}}
 
     ChartEntry:
       type: object
@@ -1049,7 +1048,6 @@ components:
         comparisonAvailable: {"type":"boolean"}
         peakPosition: {"type":"integer"}
         editionAppearances: {"type":"integer"}
-        sourceCount: {"type":"integer"}
 
     ChartEntryRef:
       type: object

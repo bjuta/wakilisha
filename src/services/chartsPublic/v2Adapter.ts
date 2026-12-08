@@ -3,7 +3,6 @@ import type {
   ChartEditionEntry,
   ChartFamily,
   TrackChartHistory,
-  ChartSourceCoverage,
 } from "./types";
 
 export class PublicV2ApiError extends Error {
@@ -69,8 +68,6 @@ type V2EditionSummary = {
   scoringPolicyVersion?: string;
   eligibilityRulesVersion?: string;
   comparisonAvailable?: boolean;
-  sourceCoverage?: ChartSourceCoverage[];
-  historicalSnapshot?: boolean;
   publishedAt?: string | null;
   newCount?: number | null;
   droppedCount?: number | null;
@@ -91,7 +88,6 @@ type V2Entry = {
   sourceEntryId?: string | null;
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
-  sourceCount?: number;
   peakPosition?: number;
   editionAppearances?: number;
 };
@@ -275,8 +271,6 @@ function toEdition(edition: V2EditionSummary, familyId: string): ChartEdition {
     methodologyVersion: edition.methodologyVersion,
     scoringPolicyVersion: edition.scoringPolicyVersion,
     eligibilityRulesVersion: edition.eligibilityRulesVersion,
-    sourceCoverage: edition.sourceCoverage,
-    historicalSnapshot: edition.historicalSnapshot,
     comparisonAvailable: edition.comparisonAvailable,
     newCount: edition.newCount,
     droppedCount: edition.droppedCount,
@@ -303,7 +297,6 @@ function toEntry(entry: V2Entry, editionSlug: string): ChartEditionEntry {
     weeksOnChart: entry.recordingGoverned ? (entry.editionAppearances ?? null) : null,
     recordingGoverned: entry.recordingGoverned,
     comparisonAvailable: entry.comparisonAvailable,
-    sourceCount: entry.sourceCount,
     // A Chart entry ID is not a Registry Track slug. Do not fabricate one.
     trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : "",
     trackTitle: entry.trackTitle,

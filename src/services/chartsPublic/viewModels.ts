@@ -2,8 +2,8 @@ import type {
   ChartFamily,
   ChartEdition,
   ChartEditionEntry,
-  ChartSourceCoverage,
 } from "./types";
+import { TOP100_METHODOLOGY } from "./publicMethodology";
 
 // ─── Metadata for page-level source awareness ───
 
@@ -54,9 +54,6 @@ export interface ChartEditionViewModel {
   totalArtists: number;
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
-  sourceCoverage?: ChartSourceCoverage[];
-  historicalSnapshot?: boolean;
-  publishedAt?: string | null;
   newEntries: number;
   reEntries: number;
   methodology: string;
@@ -99,7 +96,6 @@ export interface ChartEntryRowViewModel {
   score: number;
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
-  sourceCount?: number;
   duration?: number;
   previewUrl?: string;
   appleMusicId?: string | null;
@@ -288,7 +284,6 @@ export function toChartEntryRowViewModel(
     score: entry.score,
     recordingGoverned: entry.recordingGoverned,
     comparisonAvailable: entry.comparisonAvailable,
-    sourceCount: entry.sourceCount,
     duration: rich.duration,
     previewUrl: rich.previewUrl,
     appleMusicId: rich.appleMusicId ?? rich.appleMusicCatalogId ?? null,
@@ -398,12 +393,9 @@ export function toChartEditionViewModel(
     reEntries,
     recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",
     comparisonAvailable: edition.comparisonAvailable,
-    sourceCoverage: edition.sourceCoverage,
-    historicalSnapshot: edition.historicalSnapshot,
-    publishedAt: edition.publishedAt,
     methodology: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2"
-      ? "Kenya Top 100 ranks independently reviewed recordings using weighted positions from five Kenya sources. Points measure chart presence, not combined streams. Source observation dates and native periods may differ."
-      : `Methodology ${family.methodologyVersion ?? family.defaultScoringModel}: ranked from WAKILISHA chart source data with immutable edition partitioning and preserved source provenance.`,
+      ? TOP100_METHODOLOGY
+      : "Rankings reflect the evidence available for the edition. Coverage and reporting periods may differ.",
     methodologyVersion: edition.methodologyVersion ?? family.methodologyVersion ?? family.defaultScoringModel,
     eligibilityRulesVersion: edition.eligibilityRulesVersion ?? family.eligibilityRulesVersion ?? family.defaultRuleset,
     chartMode: family.chartMode ?? "data",

@@ -1,7 +1,15 @@
 import { useScrollRevealElements } from "@/hooks/useScrollReveal";
 import { useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
+import TermsV2Review from "./TermsV2Review";
 
 export default function TermsPage() {
+  const [params] = useSearchParams();
+  if (import.meta.env.DEV && params.get("review") === "2.0") return <TermsV2Review />;
+  return <CurrentTermsPage />;
+}
+
+function CurrentTermsPage() {
   const heroRef = useRef<HTMLDivElement>(null);
   const heroImgRef = useRef<HTMLImageElement>(null);
 

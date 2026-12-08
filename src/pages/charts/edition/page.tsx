@@ -137,6 +137,11 @@ export default function ChartEdition() {
         const result = await getChartEdition(chartProgramSlug, editionSlug, chartMarketSlug);
         editionResult = result;
         editionMeta = result.meta;
+        if (generation !== loadGeneration.current) return;
+        if (result.data && result.data.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" && editionSlug !== result.data.slug) {
+          navigate(`/charts/${publicSlug}/${result.data.slug}`, { replace: true });
+          return;
+        }
         if (result.data) {
           const entriesResult = await getChartEditionEntries(chartProgramSlug, result.data.slug, chartMarketSlug);
           rawEntries = entriesResult.data;
@@ -543,11 +548,7 @@ export default function ChartEdition() {
     });
   };
 
-  const metaLine = meta.isStale
-    ? `Updated ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta.dataSource === "cache"
-    ? `Refreshed ${new Date(meta.fetchedAt).toLocaleString()}`
-    : `Live · ${new Date(meta.fetchedAt).toLocaleTimeString()}`;
+  const metaLine = meta.isStale ? "Showing previously retrieved information" : "";
 
   // diagnostics kept server-side only
 
@@ -1129,7 +1130,7 @@ export default function ChartEdition() {
       {/* data freshness bar */}
       <div className="chart-meta-bar">
         <div className="chart-meta-bar-inner">
-          <span className="chart-meta-bar-text">{metaLine}</span>
+          {metaLine && <span className="chart-meta-bar-text">{metaLine}</span>}
         </div>
       </div>
     </main>

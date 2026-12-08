@@ -175,12 +175,12 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
       {!edition&&<><p className="text-[13px] text-wk-text-muted">{read.fresh?"Five-source evidence passes the freshness check. Staging creates a private draft only.":stale+" This private freeze cannot be staged as a fresh edition."}</p><WkButton disabled={disabled||read.fresh!==true} onClick={()=>change("stage")}>Stage private draft</WkButton></>}
       {!edition&&read.historical_ready===true&&canPublish&&read.publisher_authorized===true&&<>
         <h3 className="text-[15px] font-black text-wk-text">Retrospective edition</h3>
-        <p className="text-[13px] text-wk-text-muted">Use the exact historical evidence above. This editorial date is not a provider week ending date. The actual collection dates and publication time will be disclosed. The later published edition remains unchanged.</p>
+        <p className="text-[13px] text-wk-text-muted">Use the exact historical evidence above. This editorial date is not a provider week ending date. The original evidence and publication history are retained for internal review. The later published edition remains unchanged.</p>
         <WkDatePicker label="Retrospective edition date" value={historicalDate} onChange={setHistoricalDate} min={read.historical_date_min??undefined} max={read.historical_date_max??undefined} disabled={disabled}/>
         <WkButton disabled={disabled||!historicalDate} onClick={()=>change("stage_history")}>Stage retrospective private draft</WkButton>
       </>}
       {edition?.status==="draft"&&read.historical_snapshot===true&&<>
-        <p className="text-[13px] text-wk-text-muted">Retrospective edition date: {edition.date}. The historical evidence dates above will remain unchanged. This will be publicly identified as a retrospective edition, not a newly collected weekly chart.</p>
+        <p className="text-[13px] text-wk-text-muted">Retrospective edition date: {edition.date}. The historical evidence dates above will remain unchanged. Publication uses the stated edition date. The original evidence and publication history remain available internally.</p>
         {read.historical_ready!==true&&<p className="text-[13px] text-wk-warning">Historical release is held: {read.historical_hold??"Qualification unavailable"}.</p>}
         <WkCheckbox checked={consent==="publish_history"} onChange={v=>setConsent(v?"publish_history":null)}>{HISTORICAL_APPROVAL} Edition date: {edition.date}.</WkCheckbox>
         <WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.historical_ready!==true||consent!=="publish_history"} onClick={()=>change("publish_history")}>Publish retrospective edition</WkButton>

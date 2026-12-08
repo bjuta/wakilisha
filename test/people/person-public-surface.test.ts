@@ -1546,8 +1546,11 @@ describe(
 
         expect(chartHighlights)
           .toContain(
-            "New in the Latest Editions",
+            "New entries and returns",
           );
+
+        expect(chartsDirectory)
+          .toContain("entries={activeEntries}");
 
         expect(mobileChartEdition)
           .toContain(
@@ -1827,7 +1830,8 @@ describe("public Chart entries without canonical Registry identity", () => {
     const seo = readFileSync("scripts/seo/prerender-metadata.mjs", "utf8");
     const chartRow = readFileSync("src/components/design-system/music/ChartRow.tsx", "utf8");
     expect(v2).toContain('trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : ""');
-    expect(runtime).toContain('const trackSlug = canonicalTrackId ? pick(row, ["track_slug"]) : ""');
+    expect(runtime).toContain('getSupabaseChartEditionEntries = getV2ChartEditionEntries');
+    expect(runtime).not.toContain('.from("wk_chart_entries_v2")');
     expect(viewModels).toContain("entry.canonicalTrackId ? (normalizedSlug || entry.trackSlug)");
     expect(seo).toContain("linkedToRegistry && artistSlug && entry.trackSlug");
     expect(chartRow).toContain("slug && registryTrackId");
@@ -2067,6 +2071,9 @@ describe("Governed public recording edition projection", () => {
     const playback = readFileSync("src/services/chartsPublic/playbackEnrichment.ts", "utf8");
     expect(edge).toContain('supabase.rpc("charts2_public_recording_projection_v2", { p_edition_id: edition.id })');
     expect(edge).toContain('if (isGovernedRecordingEdition(edition))');
+    expect(edge).toContain('return isGovernedRecordingEdition(e) ? String(e.edition_date) : String(e.edition_slug)');
+    expect(edge).not.toContain('return projection;');
+    expect(readFileSync('src/components/charts/ChartEditionMethodology.tsx','utf8')).not.toContain('sourceCoverage');
     expect(playback).toContain('row.id !== entry.canonicalTrackId');
     expect(playback).toContain('if (entry.recordingGoverned) return false;');
     for (const page of ["src/pages/charts/edition/page.tsx","src/pages/mobile/charts/edition/page.tsx"]) {
@@ -2086,8 +2093,11 @@ describe("Chart edition continuity presentation", () => {
     const family={id:"top100",label:"Kenya Top 100",publicSlug:"top100"} as Family;
     const entries=Array.from({length:100},(_,i)=>({id:String(i),rank:i+1,trackSlug:"",trackTitle:`Recording ${i+1}`,artistNames:["Reviewed credit"],artistSlugs:[],recordingGoverned:true,comparisonAvailable:true,previousRank:i+1,movement:"same",peakPosition:i+1,weeksOnChart:2,score:20} as Entry));
     const first=entries.map(e=>({...e,comparisonAvailable:false,previousRank:null,weeksOnChart:1}));
-    const firstEdition={...edition("first","2026-12-01",false),historicalSnapshot:true,publishedAt:"2026-12-16T12:00:00Z"}, steady=edition("steady","2026-12-08",true), later=edition("later","2026-12-15",true);
-    expect(toChartEditionViewModel(firstEdition,family,first)).toMatchObject({historicalSnapshot:true,publishedAt:"2026-12-16T12:00:00Z",comparisonAvailable:false});
+    const firstEdition=edition("first","2026-12-01",false), steady=edition("steady","2026-12-08",true), later=edition("later","2026-12-15",true);
+    const firstVM = toChartEditionViewModel(firstEdition,family,first);
+    expect(firstVM).toMatchObject({comparisonAvailable:false});
+    expect(firstVM).not.toHaveProperty("historicalSnapshot");
+    expect(firstVM).not.toHaveProperty("sourceCoverage");
     const changed=entries.map((e,i):Entry=>i===0?{...e,movement:"up",previousRank:4,peakPosition:1,weeksOnChart:3}:i===98?{...e,movement:"new",previousRank:null,weeksOnChart:1}:i===99?{...e,movement:"re_entry",previousRank:null,weeksOnChart:2}:e);
     const archive=toChartArchiveViewModel([firstEdition,steady,later],{first,steady:entries,later:changed});
     expect(archive.latest).toMatchObject({newCount:2,droppedCount:2,comparisonAvailable:true});
