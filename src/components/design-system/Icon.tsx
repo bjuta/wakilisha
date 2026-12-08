@@ -65,6 +65,7 @@ export type WkIconName =
   | "CloudUpload"
   | "Code"
   | "Code2"
+  | "Combine"
   | "Command"
   | "Compass"
   | "Contact"
