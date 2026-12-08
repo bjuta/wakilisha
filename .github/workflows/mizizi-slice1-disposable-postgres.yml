@@ -21,6 +21,7 @@ on:
       - "scripts/control-plane/verify-rnb18-stage1-replay-authority.sql"
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
       - "scripts/acceptance/terms-versioned-acceptance-disposable.sql"
+      - "scripts/acceptance/terms-real-auth-local.mjs"
       - "scripts/registry/agents/mizizi/runtime/**"
 
 permissions:
@@ -190,6 +191,10 @@ jobs:
       - name: Exercise genuine JWT operator bootstrap, case and competing hold RPCs
         shell: bash
         run: node scripts/acceptance/mizizi-slice1-real-jwt-operator-ci.mjs
+
+      - name: Verify real local Terms acceptance transport and account isolation
+        shell: bash
+        run: node scripts/acceptance/terms-real-auth-local.mjs
 
       - name: Destroy all disposable local Auth and database volumes
         if: always()
