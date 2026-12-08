@@ -32,20 +32,6 @@ export interface ChartFamily {
   legacySlugs?: string[];
 }
 
-export interface ChartSourceCoverage {
-  sourceKey: string;
-  weightPoints: number;
-  expectedDepth: number;
-  observedDepth: number;
-  observedAt: string;
-  providerWeekEndingDate: string | null;
-  providerUpdatedAt: string | null;
-  nativePeriodAuthority: string | null;
-  resolved: number;
-  excluded: number;
-  unresolved: number;
-}
-
 export interface ChartEdition {
   id: string;
   familyId: string;
@@ -65,8 +51,6 @@ export interface ChartEdition {
   scoringPolicyVersion?: string;
   eligibilityRulesVersion?: string;
   comparisonAvailable?: boolean;
-  sourceCoverage?: ChartSourceCoverage[];
-  historicalSnapshot?: boolean;
   newCount?: number | null;
   droppedCount?: number | null;
 }
@@ -84,7 +68,6 @@ export interface ChartEditionEntry {
   canonicalTrackId?: string | null;
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
-  sourceCount?: number;
   artistSlugs: string[];
   artistNames: string[];
   artworkUrl: string | null;

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { getChartFamilies, getChartEditionEntries } from "@/services/chartsPublic/client";
 import { buildChartEntrySearchSnippet } from "@/services/cultureContext/searchAdapters";
 
 export interface ChartSearchItem {
@@ -26,40 +27,15 @@ export function useChartSearchData() {
     const fetchData = async () => {
       setLoading(true);
       try {
-        // Get the latest published edition
-        const { data: editions, error: edErr } = await supabase
-          .from("wk_chart_editions_v2")
-          .select("id")
-          .eq("status", "published")
-          .order("edition_date", { ascending: false })
-          .limit(1);
-
+        const { data: { editions } } = await getChartFamilies();
         if (!alive) return;
-        if (edErr) {
-          console.error("Failed to fetch chart editions:", edErr.message);
-          setError(edErr.message);
-          return;
-        }
-
-        if (!editions || editions.length === 0) {
-          setData([]);
-          return;
-        }
-
-        const editionId = editions[0].id;
-
-        const { data: entries, error: entErr } = await supabase
-          .from("wk_chart_entries_v2")
-          .select("canonical_track_id, track_slug, track_title, artist_name, artwork_url, rank, movement, previous_rank")
-          .eq("edition_id", editionId)
-          .order("rank");
-
+        const latest = [...editions].sort((a,b) => b.date.localeCompare(a.date))[0];
+        if (!latest) { setData([]); return; }
+        const { data: publicEntries } = await getChartEditionEntries(latest.familyId, latest.slug);
         if (!alive) return;
-        if (entErr) {
-          console.error("Failed to fetch chart entries:", entErr.message);
-          setError(entErr.message);
-          return;
-        }
+        const entries = publicEntries.map(entry => ({canonical_track_id: entry.canonicalTrackId,
+          track_slug: entry.trackSlug, track_title: entry.trackTitle, artist_name: entry.artistNames.join(", "),
+          artwork_url: entry.artworkUrl, rank: entry.rank, movement: entry.movement, previous_rank: entry.previousRank}));
 
         // Chart display strings are never route authority. Bind actual Track UUIDs
         // to active canonical Artist credits before exposing a Recording link.

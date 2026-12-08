@@ -204,6 +204,10 @@ export default function MobileChartEdition() {
       }
 
       if (generation !== loadGeneration.current) return;
+      if (editionSlug && edResult.data.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" && editionSlug !== edResult.data.slug) {
+        navigate(`/charts/${familyPublicSlug}/${edResult.data.slug}`, { replace: true });
+        return;
+      }
       setMeta(edResult.meta);
       const { data: rawEntries } = await getChartEditionEntries(chartProgramSlug, edResult.data.slug, chartMarketSlug);
       const enrichedEntries = await enrichChartEntriesWithPlaybackData(rawEntries);
@@ -630,7 +634,6 @@ export default function MobileChartEdition() {
         <div className="py-4 border-t border-[var(--wk-border)]">
           <div className="px-5 mb-3 flex items-center justify-between">
             <div>
-              <div className="text-[9px] font-black uppercase tracking-widest text-[var(--wk-text-faint)]">Fresh arrivals</div>
               <div className="text-[15px] font-black text-[var(--wk-text)]">{edition.recordingGoverned ? "Arrivals in This Edition" : "New in This Edition"}</div>
             </div>
             <span className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--wk-brand-on)] text-[11px] font-black" style={{ background: "var(--wk-brand)" }}>

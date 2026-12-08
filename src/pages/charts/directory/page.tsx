@@ -24,6 +24,7 @@ import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { PlayableArtwork } from "@/components/design-system/music/PlayableArtwork";
 import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
+import { TOP100_METHODOLOGY } from "@/services/chartsPublic/publicMethodology";
 
 // ─── Constants ───
 
@@ -199,7 +200,7 @@ function LeaderboardRow({
             <span className="truncate text-[11px] text-[var(--wk-text-muted)] md:text-[12px]">{entry.artist}</span>
             {/* Mobile-only: weeks count inline */}
             <span className="md:hidden ml-auto shrink-0 text-[10px] text-[var(--wk-text-faint)] tabular-nums">
-              {entry.weeksOnChart}w
+              {entry.weeksOnChart}{entry.recordingGoverned ? " ed" : "w"}
             </span>
           </div>
         </div>
@@ -236,7 +237,7 @@ function LeaderboardRow({
         {/* Weeks + Peak — desktop only */}
         <div className="hidden w-16 shrink-0 flex-col items-end gap-0.5 md:flex">
           <span className="text-[11px] text-[var(--wk-text-soft)] tabular-nums">
-            {entry.weeksOnChart} wk{entry.weeksOnChart !== 1 ? "s" : ""}
+            {entry.weeksOnChart} {entry.recordingGoverned ? "ed" : "wk"}{entry.weeksOnChart !== 1 ? "s" : ""}
           </span>
           <span className="text-[10px] text-[var(--wk-text-faint)] tabular-nums">
             #{entry.peakPosition}
@@ -584,21 +585,6 @@ export default function ChartsDirectory() {
     return () => { cancelled = true; };
   }, [loadFamilyEntry, searchParams]);
 
-  // ── compute merged entries from all cached families for highlights ──
-  const mergedHighlightEntries = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: ChartEntryRowViewModel[] = [];
-    for (const key of Object.keys(cache)) {
-      const data = cache[key];
-      if (!data?.entries) continue;
-      for (const entry of data.entries) {
-        if (seen.has(entry.slug)) continue;
-        seen.add(entry.slug);
-        merged.push(entry);
-      }
-    }
-    return merged;
-  }, [cache]);
 
   // ── derived ──
   const activeFamily = useMemo(
@@ -690,13 +676,7 @@ export default function ChartsDirectory() {
   const totalEditions = families.reduce((sum, f) => sum + (f.editionCount ?? 0), 0);
   const totalEntries = families.reduce((sum, f) => sum + (f.entryCount ?? 0), 0);
 
-  const metaLine = meta?.isStale
-    ? `Cached (stale) · ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta?.dataSource === "cache"
-    ? `Cached · ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta
-    ? `Live · ${new Date(meta.fetchedAt).toLocaleTimeString()}`
-    : "";
+  const metaLine = meta?.isStale ? "Showing previously retrieved information" : "";
 
   // ── render: loading ──
   if (phase === "loading") {
@@ -910,9 +890,9 @@ export default function ChartsDirectory() {
       {/* ═══════════════════════════════════════════
           WAYS INTO THE CHARTS
           ═══════════════════════════════════════════ */}
-      {mergedHighlightEntries.length > 0 && (
+      {activeEntries.length > 0 && (
         <ChartHighlights
-          entries={mergedHighlightEntries}
+          entries={activeEntries}
           onJumpTo={handleJumpTo}
         />
       )}
@@ -1038,7 +1018,7 @@ export default function ChartsDirectory() {
               <div className="grid grid-cols-2 gap-2 md:gap-2.5">
                 <StatTile value={entryCount} label="Songs ranked" />
                 <StatTile value={sourceGroups.length} label="Chart series" />
-                <StatTile value={totalEditions} label="Past charts" />
+                <StatTile value={totalEditions} label="Published editions" />
                 <StatTile value={newEntries.length} label="New entries" />
               </div>
             </div>
@@ -1075,7 +1055,7 @@ export default function ChartsDirectory() {
               <div>
                 <div className="text-[13px] font-bold text-[var(--wk-text)] mb-1">How the charts work</div>
                 <div className="text-[12px] leading-relaxed text-[var(--wk-text-muted)] max-w-[640px]">
-                  Combined streaming data from Spotify, Apple Music, YouTube, and Boomplay. Radio airplay monitored across African countries. All tracks independently verified.
+                  {activeEdition?.recordingGoverned ? TOP100_METHODOLOGY : "Rankings reflect the evidence available for each edition. Coverage and reporting periods may differ."}
                 </div>
               </div>
             </div>
@@ -1093,11 +1073,7 @@ export default function ChartsDirectory() {
       {/* ═══════════════════════════════════════════
           FOOTER META
           ═══════════════════════════════════════════ */}
-      <div className="border-t border-[var(--wk-border)] bg-[var(--wk-bg)]">
-        <div className="wk-container px-4 py-3 md:px-6 text-center">
-          <span className="text-[11px] text-[var(--wk-text-faint)]">{metaLine}</span>
-        </div>
-      </div>
+      {metaLine && <p className="wk-container px-4 py-3 text-center text-[11px] text-[var(--wk-text-faint)]">{metaLine}</p>}
     </div>
   );
 }

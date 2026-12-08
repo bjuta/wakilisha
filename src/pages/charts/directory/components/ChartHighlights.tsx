@@ -166,7 +166,7 @@ function EnduranceCard({
           {entry.weeksOnChart}
         </span>
         <span className="mt-0.5 text-[8px] font-black uppercase tracking-[0.14em] text-[var(--wk-text-faint)]">
-          wks
+          {entry.recordingGoverned ? "editions" : "wks"}
         </span>
       </div>
     </button>
@@ -202,11 +202,9 @@ export function ChartHighlights({ entries, onJumpTo }: ChartHighlightsProps) {
         <section className="wk-container px-4 py-10 md:px-6 md:py-14">
           <div className="mb-7 flex items-end justify-between gap-4">
             <div>
-              <div className="wk-eyebrow mb-2">Fresh arrivals</div>
-              <h2 className="wk-h-section leading-none">New in the Latest Editions</h2>
+              <h2 className="wk-h-section leading-none">New entries and returns</h2>
               <p className="mt-2 max-w-[480px] text-[13px] leading-relaxed text-[var(--wk-text-muted)]">
-                Songs landing in the latest chart editions for the first time. Debuts and
-                returns that moved fast enough to break in.
+                Recordings entering or returning to the chart in the selected edition.
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -235,11 +233,9 @@ export function ChartHighlights({ entries, onJumpTo }: ChartHighlightsProps) {
         <section className="wk-container px-4 py-10 md:px-6 md:py-14">
           <div className="mb-7 flex items-end justify-between gap-4">
             <div>
-              <div className="wk-eyebrow mb-2">Built to last</div>
-              <h2 className="wk-h-section leading-none">Long-running tracks</h2>
+              <h2 className="wk-h-section leading-none">Most chart appearances</h2>
               <p className="mt-2 max-w-[480px] text-[13px] leading-relaxed text-[var(--wk-text-muted)]">
-                These tracks refuse to leave. Every chart appearance is a
-                statement, and they're making theirs loud.
+                Recordings with the most appearances among these ranked songs.
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">

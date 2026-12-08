@@ -101,7 +101,8 @@ describe(
         );
       }
 
-      expect(chartRuntime).toContain('from("wk_chart_editions_v2")');
+      expect(chartRuntime).toContain('getSupabaseChartFamilies');
+      expect(chartRuntime).not.toContain('from("wk_chart_editions_v2")');
       for (const retired of [
         "src/services/chartsIngestion/client.ts",
         "src/pages/admin/charts/ingest-health/page.tsx",
