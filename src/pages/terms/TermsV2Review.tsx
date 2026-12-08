@@ -8,7 +8,7 @@ const sections: { title: string; content: LegalBlock[] }[] = [
     "content": [
       {
         "kind": "paragraph",
-        "text": "These Terms and Conditions govern your use of WAKILISHA, including its websites, applications, charts, Music Registry, artist and people profiles, articles, research, audio, video, playlists, community features, APIs, feeds, digital products, and other services we make available (the Services). “WAKILISHA”, “we”, “us” and “our” refer to the operator identified on our legal and contact pages. “You” means the individual or organisation using the Services, including anyone acting through an employee, contractor, representative, automated system or agent on its behalf."
+        "text": "These Terms and Conditions govern your use of WAKILISHA, including its websites, applications, charts, Music Registry, artist and people profiles, articles, research, audio, video, playlists, community features, APIs, feeds, digital products, and other services we make available (the Services). “WAKILISHA”, “we”, “us” and “our” refer to WAKILISHA Creative Enterprises, the operator of the Services, based in Nairobi, Kenya. “You” means the individual or organisation using the Services, including anyone acting through an employee, contractor, representative, automated system or agent on its behalf."
       },
       {
         "kind": "paragraph",
@@ -267,14 +267,20 @@ function LegalText({text}:{text:string}) {
       : part}</Fragment>)}</>;
 }
 
-/** Local review only. The active legal version is unchanged until enactment. */
-export default function TermsV2Review() {
+/** A single text authority for review and eventual enactment. Do not pass an
+ * effective date until the approved release is bound to the acceptance ledger. */
+export function TermsV2Document({ effectiveDate }: { effectiveDate?: string }) {
   return <main className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
     <article className="mx-auto max-w-[760px] px-5 pb-20 pt-12 sm:px-8 sm:pt-20">
       <header className="border-b border-[var(--wk-divider)] pb-8">
         <h1 className="text-[clamp(32px,5vw,52px)] font-black leading-tight tracking-[-0.04em]">Terms and Conditions</h1>
-        <p className="mt-3 text-[14px] text-[var(--wk-text-muted)]">Version 2.0 · Review text · Not yet in force</p>
-        <p className="mt-3 text-[14px] leading-relaxed">The current <Link className="underline underline-offset-2" to="/terms">Terms of Service</Link> remain in force.</p>
+        {effectiveDate ? <>
+          <p className="mt-3 text-[14px] text-[var(--wk-text-muted)]">Version 2.0 · Effective <time dateTime={effectiveDate}>{effectiveDate}</time></p>
+          <p className="mt-3 text-[14px] leading-relaxed"><Link className="underline underline-offset-2" to="/terms?version=2026-06-19">Previous Terms of Service (19 June 2026)</Link></p>
+        </> : <>
+          <p className="mt-3 text-[14px] text-[var(--wk-text-muted)]">Version 2.0 · Review text · Not yet in force</p>
+          <p className="mt-3 text-[14px] leading-relaxed">The current <Link className="underline underline-offset-2" to="/terms">Terms of Service</Link> remain in force.</p>
+        </>}
       </header>
       <div className="space-y-10 pt-8">
         {sections.map((section, index) => <section key={section.title} aria-labelledby={`terms-v2-${index + 1}`}>
@@ -288,4 +294,9 @@ export default function TermsV2Review() {
       </div>
     </article>
   </main>;
+}
+
+/** Local review only. The active legal version is unchanged until enactment. */
+export default function TermsV2Review() {
+  return <TermsV2Document />;
 }
