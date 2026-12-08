@@ -1,17 +1,14 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-08T09:12:25.638252Z",
-  "typesSha256": "0377968a9ede8554e96ce40a08b350d538c821e351a0e8cdaab02e752f7583c8",
+  "generatedAt": "2026-12-08T09:49:56.952903Z",
+  "typesSha256": "ac2eea3d85cd680101ceb562fb32950c67d23a9a549fb8acd9d9354b89941461",
   "authoritativeMigrationDirectory": "supabase/migrations",
   "migrationCount": 287,
   "latestMigration": "20261208075359_charts2_recording_public_projection_v2.sql",
   "schemaSeal": {
-    "mode": "disposable_ci",
-    "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "9847216a6946ae89f0eb52684a27231ce6e4b15d",
-    "replayCandidateHeadSha": "bc9935ab1d2819e419c15541c46e2a77b64f2061",
-    "workflowRunId": 48026588329,
+    "mode": "production",
+    "sourceProjectRef": "pgzizndxdyhqmtyywjmt",
     "migrationHead": "20261208075359"
   }
 }
