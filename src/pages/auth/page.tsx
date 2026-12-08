@@ -8,7 +8,6 @@ import {
 } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
-import { TERMS_V2_RELEASE } from "@/services/legal/termsRelease";
 import { WkIcon } from "@/components/design-system/Icon";
 import { useTheme } from "@/components/design-system/theme/ThemeProvider";
 import { resendVerificationEmail } from "@/services/auth/accountVerification";
@@ -1162,7 +1161,7 @@ export default function AuthPage() {
 
           <AuthMobileTextClearing interactive className="mt-1">
             {!isRecovery && !["forgot", "magic", "verify"].includes(mode) && <button onClick={toggleMode} className="w-full text-center mb-4 text-[13px] font-semibold cursor-pointer hover:opacity-80 transition-opacity" style={{ fontFamily: "var(--wk-font-ui)", color: "var(--wk-brand)" }}>{mode === "signin" ? "Don't have an account? Sign up" : "Already have an account? Sign in"}</button>}
-            <p className="text-center leading-relaxed" style={{ fontFamily: "var(--wk-font-ui)", fontSize: "11px", color: "var(--wk-text-faint)" }}>{TERMS_V2_RELEASE ? "Review WAKILISHA’s " : "By continuing, you agree to WAKILISHA’s "}<Link to="/terms" className="font-semibold underline-offset-4 hover:underline" style={{ color: "var(--wk-text)" }}>Terms</Link> and <Link to="/privacy" className="font-semibold underline-offset-4 hover:underline" style={{ color: "var(--wk-text)" }}>Privacy Policy</Link>.{TERMS_V2_RELEASE && " You will be asked to accept the current Terms after signing in."}</p>
+            <p className="text-center leading-relaxed" style={{ fontFamily: "var(--wk-font-ui)", fontSize: "11px", color: "var(--wk-text-faint)" }}>{__WK_TERMS_V2_ENACTED__ ? "Review WAKILISHA’s " : "By continuing, you agree to WAKILISHA's "}<Link to="/terms" className="font-semibold underline-offset-4 hover:underline" style={{ color: "var(--wk-text)" }}>Terms</Link> and <Link to="/privacy" className="font-semibold underline-offset-4 hover:underline" style={{ color: "var(--wk-text)" }}>Privacy Policy</Link>.{__WK_TERMS_V2_ENACTED__ && " You will be asked to accept the current Terms after signing in."}</p>
           </AuthMobileTextClearing>
         </div>
       </section>
