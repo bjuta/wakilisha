@@ -2046,3 +2046,31 @@ describe("Viewer-aware universal navigation", () => {
     expect(you).toContain("signedIn && !messagesAccess.loading");
   });
 });
+
+
+describe("Governed public recording edition projection", () => {
+  it("preserves exact recording comparison and does not compare blank Registry slugs", async () => {
+    const { toChartArchiveViewModel, computeMovementFromPriorEdition } = await import("../../src/services/chartsPublic/viewModels");
+    type Edition = import("../../src/services/chartsPublic/types").ChartEdition;
+    type Entry = import("../../src/services/chartsPublic/types").ChartEditionEntry;
+    const ed = (slug: string, date: string) => ({ slug, date, label: "Kenya Top 100", entryCount: 100, scoringPolicyVersion: "charts2-private-ordinal-determination-v2" }) as Edition;
+    const entries = Array.from({length: 100}, (_, i) => ({id: String(i),rank:i+1,trackSlug:"",trackTitle:`Recording ${i+1}`,artistNames:["Reviewed, display credit"],artistSlugs:[],recordingGoverned:true,comparisonAvailable:true,previousRank:i<98?i+1:null,movement:i<98?"same":"new",score:20-i/5} as Entry));
+    const first = entries.map(e => ({...e,comparisonAvailable:false,movement:"same" as const,previousRank:null}));
+    const archive = toChartArchiveViewModel([ed("current","2026-12-08"),ed("prior","2026-12-01")],{current:entries,prior:first});
+    expect(archive.latest?.newCount).toBe(2);
+    expect(archive.latest?.droppedCount).toBe(2);
+    expect(archive.previous[0].newCount).toBeUndefined();
+    expect(computeMovementFromPriorEdition(entries,new Map([["",4]]))).toEqual(entries);
+  });
+  it("keeps the public projection and exact-identity playback on the existing reader", () => {
+    const edge = readFileSync("supabase/functions/public-content-read/index.ts", "utf8");
+    const playback = readFileSync("src/services/chartsPublic/playbackEnrichment.ts", "utf8");
+    expect(edge).toContain('supabase.rpc("charts2_public_recording_projection_v2", { p_edition_id: edition.id })');
+    expect(edge).toContain('if (isGovernedRecordingEdition(edition))');
+    expect(playback).toContain('row.id !== entry.canonicalTrackId');
+    expect(playback).toContain('if (entry.recordingGoverned) return false;');
+    for (const page of ["src/pages/charts/edition/page.tsx","src/pages/mobile/charts/edition/page.tsx"]) {
+      expect(readFileSync(page,"utf8")).toContain('<ChartEditionMethodology edition={edition} />');
+    }
+  });
+});

@@ -499,7 +499,31 @@ describe("Charts 2.0 restricted capture gateway v1", () => {
     expect(edge).toContain('"application/json, text/html, text/csv, application/octet-stream"');
     expect(edge).toContain('credentials:"omit"');
     expect(edge).toContain('redirect:"error"');
-    expect(edge).not.toContain("publish_charts");
+    // Only the explicitly separated release branch may invoke release authority.
+    // All capture, method review, and private preview paths remain nonpublishing.
+    const workflowStart = '  if(mode==="studio_recording_workflow") {';
+    const workflowEnd = '  if(mode==="studio_recording_freeze_preflight") {';
+    expect(edge.split(workflowStart)).toHaveLength(2);
+    expect(edge.split(workflowEnd)).toHaveLength(2);
+    const workflow = between(edge, workflowStart, workflowEnd);
+    const outsideWorkflow = edge.replace(workflow, "");
+    expect(outsideWorkflow).not.toContain("publish_charts");
+    expect(outsideWorkflow).not.toContain("charts2_recording_workflow_v2");
+    const approvalGuard = String.raw`    if(action==="publish"||action==="withdraw") {
+      const ack=action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
+      if(typeof body.edition_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.edition_date)||body.ack!==ack)throw new Reject(400,"charts2_release_approval_required");
+      const allowed=await authClient.rpc("current_user_has_capability",{required_capability:"publish_charts"});
+      if(allowed.error||allowed.data!==true)throw new Reject(403,"charts2_release_actor_denied");
+    }`;
+    const workflowCall = 'await server.rpc("charts2_recording_workflow_v2",{p_actor:verifiedActor,p_session:claim.session_id,p_action:action,';
+    expect(workflow).toContain(approvalGuard);
+    expect(workflow).toContain(workflowCall);
+    expect(workflow.split("publish_charts")).toHaveLength(2);
+    expect(workflow.split("charts2_recording_workflow_v2")).toHaveLength(2);
+    expect(workflow.indexOf(approvalGuard)).toBeLessThan(workflow.indexOf(workflowCall));
+    expect(workflow).toContain('claim?.sub!==verifiedActor||claim?.role!=="authenticated"||!uuid(claim?.session_id)');
+    expect(edge).toContain('const {user,server,authClient}=await session(req);');
+    expect(edge).toContain('return studioAction(mode,req,server,authClient,user.id);');
     expect(edge).not.toContain("chart_assert_publishable_edition");
     expect(config).toContain(["[functions.charts2-capture]", "verify_jwt = true"].join(String.fromCharCode(10)));
   });

@@ -119,8 +119,11 @@ function toEdition(row: DbRow, familySlug: string): ChartEdition {
     slug,
     label,
     date,
-    periodStart: dateOnly(row.period_start ?? row.periodStart ?? row.start_date) || date,
-    periodEnd: dateOnly(row.period_end ?? row.periodEnd ?? row.end_date) || date,
+    periodStart: dateOnly(row.period_start ?? row.periodStart ?? row.start_date) || (row.scoring_policy_version === "charts2-private-ordinal-determination-v2" ? "" : date),
+    periodEnd: dateOnly(row.period_end ?? row.periodEnd ?? row.end_date) || (row.scoring_policy_version === "charts2-private-ordinal-determination-v2" ? "" : date),
+    methodologyVersion: asString(row.methodology_version) || undefined,
+    scoringPolicyVersion: asString(row.scoring_policy_version) || undefined,
+    eligibilityRulesVersion: asString(row.eligibility_policy_version) || undefined,
     status: "published",
     ingestJobId: asString(row.ingest_job_id ?? row.ingestRunId) || null,
     publishedAt: asString(row.published_at) || null,
@@ -155,7 +158,7 @@ function toEntry(row: DbRow, editionId: string): ChartEditionEntry {
     artistSlugs: artistSlug ? [artistSlug] : [],
     artistNames: artistName ? artistName.split(",").map((name) => name.trim()).filter(Boolean) : [],
     artworkUrl: pick(row, ["artwork_url", "image_url", "cover_url"]) || null,
-    score: asNumber(row.score, 0),
+    score: asNumber(row.total_score ?? row.score, 0),
     entryPayload: row,
     source: "legacy_import",
     isPlayable: false,
@@ -235,12 +238,21 @@ export async function getSupabaseLatestChartEdition(familySlug: string): Promise
 
 export async function getSupabaseChartEdition(familySlug: string, editionSlug: string): Promise<ChartEdition | null> {
   const editions = await getSupabaseChartEditionsForFamily(familySlug);
-  return editions.find((edition) => edition.slug === editionSlug || edition.id === editionSlug) ?? null;
+  const edition = editions.find((edition) => edition.slug === editionSlug || edition.id === editionSlug) ?? null;
+  if (edition?.scoringPolicyVersion === "charts2-private-ordinal-determination-v2") {
+    const { getV2ChartEdition } = await import("./v2Adapter");
+    return getV2ChartEdition(familySlug, edition.slug);
+  }
+  return edition;
 }
 
 export async function getSupabaseChartEditionEntries(_familySlug: string, editionSlug: string): Promise<ChartEditionEntry[]> {
   const edition = await getSupabaseChartEdition(_familySlug, editionSlug);
   if (!edition) return [];
+  if (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2") {
+    const { getV2ChartEditionEntries } = await import("./v2Adapter");
+    return getV2ChartEditionEntries(_familySlug, edition.slug);
+  }
   const editionId = edition.id;
   const { data, error } = await supabase
     .from("wk_chart_entries_v2")

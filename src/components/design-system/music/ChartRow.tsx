@@ -18,6 +18,8 @@ export interface ChartRowProps {
   movementAmount?: number;
   previousRank?: number | null;
   weeksOnChart?: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   peakPosition?: number;
   isPlayable?: boolean;
   source?: string;
@@ -55,6 +57,8 @@ export function ChartRow({
   movementAmount,
   previousRank,
   weeksOnChart,
+  recordingGoverned,
+  comparisonAvailable,
   peakPosition,
   isPlayable,
   source,
@@ -318,6 +322,8 @@ export function ChartRow({
           artistNames={resolvedArtistNames}
           artistSlugs={artistSlugs}
           peakPosition={peakPosition ?? rank}
+          recordingGoverned={recordingGoverned}
+          comparisonAvailable={comparisonAvailable}
           weeksOnChart={weeksOnChart ?? 1}
           movement={movement}
           movementAmount={movementAmount}

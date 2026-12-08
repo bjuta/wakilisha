@@ -12,6 +12,8 @@ export interface ChartRowExpandedPanelProps {
   artistSlugs?: string[];
   peakPosition: number;
   weeksOnChart: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   movement?: "up" | "down" | "same" | "new" | "re_entry";
   movementAmount?: number | null;
   previousRank?: number | null;
@@ -128,6 +130,8 @@ export function ChartRowExpandedPanel({
   artistSlugs = [],
   peakPosition,
   weeksOnChart,
+  recordingGoverned,
+  comparisonAvailable,
   movement,
   movementAmount,
   previousRank,
@@ -156,7 +160,7 @@ export function ChartRowExpandedPanel({
 
   const previousPosition =
     movement === "new"
-      ? "First Week"
+      ? (recordingGoverned ? "Not in prior edition" : "First Week")
       : previousRank
         ? `#${previousRank}`
         : "Not Available";
@@ -193,7 +197,7 @@ export function ChartRowExpandedPanel({
             />
 
             <PerformanceStat
-              label="Weeks On Chart"
+              label={recordingGoverned ? "Editions Charted" : "Weeks On Chart"}
               value={`${weeksOnChart}`}
               context={
                 weeksOnChart === 1
@@ -210,7 +214,7 @@ export function ChartRowExpandedPanel({
                   movementAmount={movementAmount}
                 />
               }
-              context="Change from the previous published edition."
+              context={comparisonAvailable === false ? "No comparable previous edition." : "Change from the previous published edition."}
             />
 
             <PerformanceStat

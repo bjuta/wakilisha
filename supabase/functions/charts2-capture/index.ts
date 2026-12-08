@@ -4,7 +4,9 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 import { decodeCharts2Original, listCharts2SourceContracts, charts2YouTubeNativeWeeklyPost } from "../_shared/charts2-original-candidate.mjs";
-import {scoreCharts2PrivatePreviewV1,CHARTS2_PRIVATE_METHODOLOGY_V1} from "../_shared/charts2-private-scoring-v1.mjs";
+import {scoreCharts2PrivatePreviewV1,scoreCharts2DeterminedPreviewV2,CHARTS2_PRIVATE_METHODOLOGY_V1,CHARTS2_DETERMINATION_SNAPSHOT_V1} from "../_shared/charts2-private-scoring-v1.mjs";
+import {YOUTUBE_EXPORT_ENDPOINT,YOUTUBE_EXPORT_MODE,YOUTUBE_EXPORT_ACK,
+  YOUTUBE_EXPORT_PARSER_VERSION} from "../_shared/charts2-youtube-official-export.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../_shared/charts2-private-native-review-v1.mjs";
 
 const MAX_BYTES = 4_000_000;
@@ -91,10 +93,10 @@ async function readCappedStream(body:ReadableStream<Uint8Array>|null,limit:numbe
   return merged;
 }
 
-async function bodyBytes(source_key:string, blob:Blob) {
+async function bodyBytes(source_key:string, blob:Blob, expectedMime=MIME[source_key]) {
   if(blob.size < 1 || blob.size > MAX_BYTES)
     throw new Reject(413,"charts2_original_size_invalid");
-  if(decodeContentType(blob.type) && decodeContentType(blob.type)!==MIME[source_key])
+  if(decodeContentType(blob.type) && decodeContentType(blob.type)!==expectedMime)
     throw new Reject(415,"charts2_original_type_invalid");
   return new Uint8Array(await blob.arrayBuffer());
 }
@@ -181,7 +183,134 @@ async function requireRegistryReviewer(authClient:any) {
     throw new Reject(403,"charts2_manage_registry_required");
 }
 const TRACK_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-async function studioAction(mode:string,req:Request,server:any,authClient:any) {
+async function studioAction(mode:string,req:Request,server:any,authClient:any,verifiedActor:string) {
+  // Gate 1 private determination route; no freeze or publisher activation.
+  // Same verified user session and original-byte checks as existing Studio.
+  if(mode==="studio_recording_workflow") {
+    const body=await req.json().catch(()=>null);
+    if(!body||typeof body!=="object"||Array.isArray(body))throw new Reject(400,"charts2_workflow_request_invalid");
+    const action=body.action;
+    const fields:Record<string,string[]>={read:["action","freeze_id"],freeze:["action","input_sha256","ranking_sha256","previous_freeze_id","ack"],stage:["action","freeze_id","input_sha256","ranking_sha256"],publish:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"],withdraw:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"]};
+    if(typeof action!=="string"||!Object.prototype.hasOwnProperty.call(fields,action)||Object.keys(body).some(k=>!fields[action].includes(k)))throw new Reject(400,"charts2_workflow_request_invalid");
+    const digest=(x:unknown)=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+    const uuid=(x:unknown)=>typeof x==="string"&&TRACK_UUID.test(x);
+    if(action==="read"&&body.freeze_id!==undefined&&!uuid(body.freeze_id))throw new Reject(400,"charts2_workflow_request_invalid");
+    if(action!=="read"&&(!digest(body.input_sha256)||!digest(body.ranking_sha256)))throw new Reject(400,"charts2_workflow_request_invalid");
+    if(["stage","publish","withdraw"].includes(action)&&!uuid(body.freeze_id))throw new Reject(400,"charts2_workflow_request_invalid");
+    if(action==="publish"||action==="withdraw") {
+      const ack=action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
+      if(typeof body.edition_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.edition_date)||body.ack!==ack)throw new Reject(400,"charts2_release_approval_required");
+      const allowed=await authClient.rpc("current_user_has_capability",{required_capability:"publish_charts"});
+      if(allowed.error||allowed.data!==true)throw new Reject(403,"charts2_release_actor_denied");
+    }
+    const token=(req.headers.get("authorization")??"").slice(7);
+    // getUser in session(req) already verified this exact bearer. Decode only
+    // the session identifier and confirm the verified user, never metadata roles.
+    let claim:any;
+    try {const p=token.split(".")[1].replaceAll("-","+").replaceAll("_","/");claim=JSON.parse(atob(p.padEnd(Math.ceil(p.length/4)*4,"=")));}catch{throw new Reject(401,"charts2_workflow_session_denied");}
+    if(claim?.sub!==verifiedActor||claim?.role!=="authenticated"||!uuid(claim?.session_id))throw new Reject(401,"charts2_workflow_session_denied");
+    if(action==="freeze") {
+      if((body.previous_freeze_id!==null&&!uuid(body.previous_freeze_id))||body.ack!=="I approve freezing this exact 100-recording private chart candidate under Governed Editorial Closure v1. It will not publish.")throw new Reject(400,"charts2_freeze_explicit_approval_required");
+      // Reuse the same preflight function, including original Storage hashes and SQL/JS parity.
+      const checked:any=await studioAction("studio_recording_freeze_preflight",new Request(req.url,{method:"POST",body:"{}"}),server,authClient,verifiedActor);
+      if(checked.gate?.input_sha256!==body.input_sha256||checked.gate?.ranking_sha256!==body.ranking_sha256||checked.server_verified_originals!==5)throw new Reject(409,"charts2_freeze_stale_snapshot");
+    }
+    const outcome=await server.rpc("charts2_recording_workflow_v2",{p_actor:verifiedActor,p_session:claim.session_id,p_action:action,p_freeze_id:body.freeze_id??null,p_input:body.input_sha256??null,p_ranking:body.ranking_sha256??null,p_previous:body.previous_freeze_id??null,p_date:body.edition_date??null,p_ack:body.ack??null});
+    if(outcome.error||!outcome.data){const code=outcome.error?.message;throw new Reject(outcome.error?.code==="42501"?403:409,typeof code==="string"&&/^charts2_[a-z_]+$/.test(code)?code:"charts2_workflow_failed");}
+    return {state:"private_recording_workflow",result:outcome.data,can_publish:false};
+  }
+  if(mode==="studio_recording_freeze_preflight") {
+    await requireRegistryReviewer(authClient);
+    const supplied=await req.json().catch(()=>null);
+    if(!supplied||typeof supplied!=="object"||Array.isArray(supplied)||Object.keys(supplied).length!==0)
+      throw new Reject(400,"charts2_freeze_preflight_bad_request");
+    const read=await server.rpc("charts2_recording_freeze_preflight_v2");
+    const gate=read.data;
+    if(read.error||gate?.contract!=="charts2-recording-freeze-preflight/v2"||gate.writer_enabled!==false||gate.can_publish!==false)
+      throw new Reject(503,"charts2_recording_freeze_preflight_unavailable");
+    const m=gate.manifest;
+    if(m?.closure_policy_version!=="charts2-governed-editorial-closure-v1"||m.scoring_policy_version!=="charts2-private-ordinal-determination-v2"||m.can_publish!==false||
+       !/^[a-f0-9]{64}$/.test(gate.input_sha256??"")||!/^[a-f0-9]{64}$/.test(gate.ranking_sha256??"")||
+       !Array.isArray(m.receipts)||m.receipts.length!==5||!Array.isArray(m.ranking)||m.ranking.length!==100||!Array.isArray(m.all_candidates))
+      throw new Reject(409,"charts2_recording_freeze_material_invalid");
+    await Promise.all(m.receipts.map((r:any)=>verifyPrivateOriginal(server,r)));
+    let preview;
+    try {preview=scoreCharts2DeterminedPreviewV2({receipts:m.receipts,determination_snapshot:m.determination_snapshot});}
+    catch {throw new Reject(409,"charts2_recording_freeze_score_invalid");}
+    // JSON object key ordering from Postgres is not JS property ordering.
+    function ordered(v:any):any {
+      if(Array.isArray(v))return v.map(ordered);
+      if(v!==null&&typeof v==="object")return Object.fromEntries(Object.keys(v).sort().map(k=>[k,ordered(v[k])]));
+      return v;
+    }
+    const same=(a:any,b:any)=>JSON.stringify(ordered(a))===JSON.stringify(ordered(b));
+    const recs=new Map(m.determination_snapshot.recordings.map((r:any)=>[r.recording_id,r]));
+    const d=m.disclosure;
+    if(preview.conflicts.length!==0||preview.candidates.length<100||m.all_candidates.length!==preview.candidates.length||
+       !same(m.ranking,m.all_candidates.slice(0,100))||m.all_candidates.some((r:any,i:number)=>{
+         const {position,recording,...score}=r;
+         return position!==i+1||!same(recording,recs.get(r.recording_id))||!same(score,preview.candidates[i]);
+       })||d?.confirmed_candidates!==preview.candidates.length||d?.conflicts!==0||
+       d?.excluded_appearances!==preview.excluded.length||d?.unresolved_appearances!==preview.unresolved.length||
+       d?.resolved_appearances!==preview.candidates.reduce((n:number,r:any)=>n+r.source_count,0)||d?.mathematical_completeness_claimed!==false)
+      throw new Reject(409,"charts2_recording_freeze_score_disagreement");
+    return {state:"private_recording_freeze_preflight",gate,server_verified_originals:5,freeze_ready:false,can_publish:false};
+  }
+  if(mode==="studio_determination_preview") {
+    const read=await server.rpc("charts2_recording_determination_snapshot_v1");
+    const snapshot=read.data;
+    if(read.error||snapshot?.contract!=="charts2-private-studio/v1"||
+       snapshot.determination_snapshot?.contract!==CHARTS2_DETERMINATION_SNAPSHOT_V1)
+      throw new Reject(503,"charts2_determination_snapshot_unavailable");
+    const receipts=snapshot.receipts??[];
+    const determination=snapshot.determination_snapshot;
+    if(!Array.isArray(receipts)||receipts.length!==5)
+      return {state:"incomplete_source_set",receipt_count:receipts.length,
+        determination,source_methods:snapshot.source_methods,history:snapshot.history??[],can_publish:false,freeze_ready:false};
+    await Promise.all(receipts.map((r:any)=>verifyPrivateOriginal(server,r)));
+    const locked=CHARTS2_PRIVATE_METHODOLOGY_V1;
+    const weights=snapshot.methodology?.rule_set?.weights;
+    if(snapshot.methodology?.version!==locked.version||
+       !weights||Object.keys(weights).length!==Object.keys(locked.sources).length||
+       Object.entries(locked.sources).some(([name,policy])=>weights[name]!==policy.weight_points))
+      throw new Reject(409,"charts2_studio_methodology_mismatch");
+    let preview;
+    try {
+      preview=scoreCharts2DeterminedPreviewV2({receipts,determination_snapshot:determination});
+    } catch {throw new Reject(409,"charts2_determination_score_snapshot_invalid");}
+    let native_review=null;
+    try {native_review=buildCharts2PrivateNativeReviewV1({receipts,excluded:preview.excluded});}
+    catch {native_review=null;}
+    return {state:"private_determination_review",preview,native_review,determination,
+      source_methods:snapshot.source_methods,history:snapshot.history??[],read_at:snapshot.read_at,server_verified_originals:receipts.length,
+      freeze_ready:false,can_publish:false};
+  }
+  if(mode==="studio_save_determination") {
+    const raw=await readCappedStream(req.body,300000);
+    let supplied;
+    try {supplied=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));}
+    catch {throw new Reject(400,"charts2_determination_bad_request");}
+    if(!supplied||typeof supplied!=="object"||Array.isArray(supplied)||
+       Object.keys(supplied).some(k=>!["request_id","expected_receipts","changes"].includes(k))||
+       !TRACK_UUID.test(supplied.request_id??"")||!Array.isArray(supplied.expected_receipts)||
+       !Array.isArray(supplied.changes))
+      throw new Reject(400,"charts2_determination_bad_request");
+    // SQL validates immutable coordinates, current receipt CAS, field evidence
+    // and actor authority. Never write via service_role or accept client scores.
+    const outcome=await authClient.rpc("admin_save_charts2_recording_determination_v1",{
+      p_request_id:supplied.request_id,p_expected_receipts:supplied.expected_receipts,
+      p_changes:supplied.changes,
+    });
+    if(outcome.error||!outcome.data) {
+      const message=outcome.error?.message??"";
+      const code=outcome.error?.code??"";
+      const known=/^charts2_determination_[a-z_]+$/.test(message)?message:
+        "charts2_determination_save_rejected";
+      throw new Reject(code==="42501"?403:code==="PT409"||known.endsWith("_conflict")?409:422,known);
+    }
+    // Persisted receipt first; a later preview failure never implies rollback.
+    return {state:"determination_saved",...outcome.data,can_publish:false,freeze_ready:false};
+  }
   if(mode==="studio_preview") {
     const snapshot=await studioSnapshot(server);
     const receipts=snapshot.receipts??[];
@@ -409,11 +538,13 @@ async function handle(req:Request) {
   const {user,server,authClient}=await session(req);
   const url=new URL(req.url);
   const mode=url.searchParams.get("mode")??"upload";
-  if(["studio_preview","studio_track_search","studio_review_link","studio_freeze"].includes(mode))
-    return studioAction(mode,req,server,authClient);
+  if(["studio_preview","studio_track_search","studio_review_link","studio_freeze",
+      "studio_determination_preview","studio_save_determination","studio_recording_freeze_preflight","studio_recording_workflow"].includes(mode))
+    return studioAction(mode,req,server,authClient,user.id);
   let key:string, endpoint:string, target_period_key:string|null=null;
   let contentType:string, bytes:Uint8Array, methodRevision:number|null=null;
-  let captureMode:"research_original_upload"|"service_original";
+  let captureMode:"research_original_upload"|"service_original"|typeof YOUTUBE_EXPORT_MODE;
+  let exportAcknowledgement:string|null=null,declaredExportSha:string|null=null;
 
   if(mode==="verify_method") {
     // Signed-in, capability-gated first-party probe; never auto-admits any
@@ -529,7 +660,7 @@ async function handle(req:Request) {
     return outcome.data;
   }
 
-  if(mode==="upload") {
+  if(mode==="upload"||mode==="upload_official_youtube_export") {
     const declared=Number(req.headers.get("content-length")??0);
     if(Number.isFinite(declared)&&declared>MAX_REQUEST_BYTES)
       throw new Reject(413,"charts2_request_too_large");
@@ -541,15 +672,32 @@ async function handle(req:Request) {
     });
     key=sourceKey(form.get("source_key"));
     endpoint=String(form.get("source_endpoint")??"");
-    expectedUrl(key,endpoint);
     const file=form.get("original");
     if(!(file instanceof File))
       throw new Reject(400,"charts2_original_required");
-    contentType=MIME[key];
-    bytes=await bodyBytes(key,file);
     const period=form.get("target_period_key");
     target_period_key=period===null?null:String(period);
-    captureMode="research_original_upload";
+    if(mode==="upload_official_youtube_export"){
+      const names=Array.from(form.keys());
+      const allowed=["source_key","source_endpoint","original","target_period_key","original_sha256","acknowledgement"];
+      const ack=form.get("acknowledgement"),sha=form.get("original_sha256");
+      if(names.length!==allowed.length||new Set(names).size!==names.length||
+         !allowed.every(name=>names.includes(name))||
+         key!=="youtube_ke"||endpoint!==YOUTUBE_EXPORT_ENDPOINT||
+         typeof period!=="string"||ack!==YOUTUBE_EXPORT_ACK||
+         typeof sha!=="string"||!/^[a-f0-9]{64}$/.test(sha))
+        throw new Reject(422,"charts2_youtube_export_attestation_required");
+      exportAcknowledgement=ack;
+      declaredExportSha=sha;
+      contentType="text/csv";
+      bytes=await bodyBytes(key,file,contentType);
+      captureMode=YOUTUBE_EXPORT_MODE;
+    }else{
+      expectedUrl(key,endpoint);
+      contentType=MIME[key];
+      bytes=await bodyBytes(key,file);
+      captureMode="research_original_upload";
+    }
   } else if(mode==="collect") {
     const supplied=await req.json().catch(()=>null);
     key=sourceKey(supplied?.source_key);
@@ -587,10 +735,21 @@ async function handle(req:Request) {
   }
 
   const observedAt=new Date().toISOString();
-  const candidate=await decodeCharts2Original({
-    source_key:key,original_bytes:bytes,endpoint,observed_at:observedAt,
-    target_period_key,
-  });
+  let candidate;
+  try {
+    candidate=await decodeCharts2Original({
+      source_key:key,original_bytes:bytes,endpoint,observed_at:observedAt,
+      target_period_key,capture_mode:captureMode,
+      operator_export_acknowledgement:exportAcknowledgement,
+    });
+  } catch(error) {
+    if(captureMode===YOUTUBE_EXPORT_MODE&&error instanceof Error&&
+       /^charts2_(youtube_export_|original_|youtube_target_period_missing)/.test(error.message))
+      throw new Reject(422,error.message);
+    throw error;
+  }
+  if(captureMode===YOUTUBE_EXPORT_MODE&&candidate.payload_sha256!==declaredExportSha)
+    throw new Reject(409,"charts2_youtube_export_digest_mismatch");
   // This is evidence-only, never a score admission.
   if(candidate.can_score!==false||candidate.can_publish!==false||
      candidate.evidence_only!==true||candidate.source_access_authorized!==false)
@@ -605,27 +764,39 @@ async function handle(req:Request) {
     original_content_type:contentType,
     expected_depth:candidate.declared_depth,
     observations:candidate.rows,
-    parser_version:"charts2-source-parsers-v1",
+    parser_version:captureMode===YOUTUBE_EXPORT_MODE
+      ?YOUTUBE_EXPORT_PARSER_VERSION:"charts2-source-parsers-v1",
     provider_updated_at:candidate.provider_updated_at,
     provider_week_ending_date:candidate.provider_week_ending_date,
-    native_period_authority:candidate.provider_week_ending_date
-      ?"provider_declared_end_date":"unknown",
+    native_period_authority:captureMode===YOUTUBE_EXPORT_MODE
+      ?candidate.native_period_authority
+      :candidate.provider_week_ending_date?"provider_declared_end_date":"unknown",
+    ...(captureMode===YOUTUBE_EXPORT_MODE
+      ?{operator_export_acknowledgement:exportAcknowledgement}:{}),
     method_revision:methodRevision,captured_by:user.id,
     verification_state:"server_sha256_storage_readback",
   };
   const write=await server.rpc("charts2_commit_verified_original_v1",{
     p_capture:payload,
   });
-  if(write.error||!write.data)
+  if(write.error||!write.data){
+    if(captureMode===YOUTUBE_EXPORT_MODE&&write.error?.code==="PT409")
+      throw new Reject(409,"charts2_youtube_export_original_period_conflict");
+    if(captureMode===YOUTUBE_EXPORT_MODE&&write.error?.code==="42501")
+      throw new Reject(403,"charts2_youtube_export_actor_not_authorized");
+    if(captureMode===YOUTUBE_EXPORT_MODE&&write.error?.code==="23514")
+      throw new Reject(422,"charts2_youtube_export_receipt_unqualified");
     throw new Reject(503,"charts2_verified_receipt_commit_failed");
+  }
   return {
     status:candidate.status,source_key:key,market:"KE",
     receipt_id:write.data,observed_depth:candidate.observed_depth,
     declared_depth:candidate.declared_depth,
     original_sha256:candidate.payload_sha256,
     unresolved_identity_count:candidate.unresolved_identity_count,
-    source_method_state:captureMode==="research_original_upload"
-      ?"research_not_admitted":"collector_admitted",
+    source_method_state:captureMode===YOUTUBE_EXPORT_MODE
+      ?"official_export_not_collector_admitted"
+      :captureMode==="research_original_upload"?"research_not_admitted":"collector_admitted",
     can_score:false,can_publish:false,
   };
 }

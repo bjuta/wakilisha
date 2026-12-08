@@ -12,6 +12,9 @@ import { Sheet } from "@/components/design-system/primitives/Sheet";
 import { Modal } from "@/components/design-system/primitives/Modal";
 import { WkDatePicker } from "@/components/design-system/primitives/DateTimePicker";
 import { WkIcon } from "@/components/design-system/Icon";
+import { ReviewQueueNavigation, type ReviewQueue } from "@/pages/admin/charts/studio/ReviewQueueNavigation";
+import { chooseRecordingDraft, RecordingReviewSheet, type RecordingReviewView } from "@/pages/admin/charts/studio/RecordingReviewSheet";
+import { WakilishaDialogProvider } from "@/components/design-system/primitives/DialogProvider";
 import { initializeViewportIntegrityObserver } from "@/lib/viewport/viewportIntegrity";
 
 // Render genuine production components in the isolated browser acceptance.
@@ -25,6 +28,40 @@ const ArtistDiscographyDrawer = lazy(() =>
   import("@/components/admin/registry/artist-discography/ArtistDiscographyIntakeDrawer")
     .then(({ ArtistDiscographyIntakeDrawer }) => ({ default: ArtistDiscographyIntakeDrawer }))
 );
+
+// Actual Charts review composition, isolated from any determination write.
+function ChartsReviewFixture() {
+  const [queue,setQueue]=useState<ReviewQueue>("matches");
+  const [open,setOpen]=useState(false);
+  const [target,setTarget]=useState<{key:string;title:string}|null>(null);
+  const [view,setView]=useState<RecordingReviewView>("appearances");
+  const [role,setRole]=useState("primary");
+  const [note,setNote]=useState("");
+  const [accepted,setAccepted]=useState(false);
+  const reset=()=>{setRole("primary");setNote("");setAccepted(false);setView("appearances");};
+  const openTarget=async(next:{key:string;title:string})=>{
+    const decision=await chooseRecordingDraft(target,next);
+    if(decision==="keep")return;
+    if(decision==="open"){reset();setTarget(next);}
+    setOpen(true);
+  };
+  return <WakilishaDialogProvider>
+    <ReviewQueueNavigation value={queue} onChange={setQueue} counts={{matches:50,additions:0,priority:386,bulk:279,duplicates:0,saved:88,appearances:431,eligibility:431,excluded:0}}/>
+    <button type="button" className="wk-button wk-button-primary" onClick={()=>void openTarget({key:"appearance:fixture:36",title:"Editorial Recording Fixture"})}>Open Charts Review Fixture</button>
+    <button type="button" className="wk-button wk-button-secondary" onClick={()=>void openTarget({key:"appearance:fixture:37",title:"Second Recording Fixture"})}>Open Second Charts Recording</button>
+    <RecordingReviewSheet open={open} busy={false} saving={false} onClose={()=>setOpen(false)}
+      onDiscard={()=>{setOpen(false);setTarget(null);reset();}}
+      view={view} onViewChange={setView} title={target?.title??"Recording Fixture"} artist="Fixture Artist"
+      selectedCount={3} possiblePoints={7170} revision={2}
+      appearances={<div className="space-y-3">{Array.from({length:24},(_,i)=><div key={i} className="rounded-lg border border-wk-border p-3">Appearance {i+1}</div>)}</div>}
+      details={<p>Recording details fixture</p>}
+      credits={<WkSelect ariaLabel="Fixture Artist Role" value={role} onChange={setRole} options={[{value:"primary",label:"Primary"},{value:"featured",label:"Featured"}]}/>}
+      evidence={<label className="block space-y-2 text-wk-text">Fixture Review Note<input className="wk-input w-full" aria-label="Fixture Review Note" value={note} onChange={e=>setNote(e.target.value)}/></label>}
+      advanced={<p>Advanced fixture</p>} approval={<p>Evidence remains private.</p>}
+      footer={<><WkCheckbox checked={accepted} onChange={setAccepted}><span>Fixture reviewed</span></WkCheckbox>
+        <button type="button" className="wk-button wk-button-primary" disabled={!accepted} onClick={()=>setOpen(false)}>Save Recording Fixture</button></>}/>
+  </WakilishaDialogProvider>;
+}
 
 function InteractionFixture() {
   const [open, setOpen] = useState(false);
@@ -283,6 +320,7 @@ function InteractionFixture() {
           </button>
         </div>
       </Sheet>
+      <ChartsReviewFixture />
     </main>
   );
 }

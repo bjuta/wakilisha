@@ -476,7 +476,7 @@ begin
       'public.charts2_private_freeze_preflight_v1()','EXECUTE')
     or has_function_privilege('authenticated',
       'public.charts2_private_freeze_preflight_v1()','EXECUTE')
-    or not has_function_privilege('authenticated',
+    or has_function_privilege('authenticated',
       'public.charts2_freeze_private_candidate_v1(text,uuid,text)','EXECUTE')
     or has_function_privilege('anon',
       'public.charts2_freeze_private_candidate_v1(text,uuid,text)','EXECUTE')
@@ -634,6 +634,29 @@ $charts2_freeze_actual_100$;
 
 -- Charts 2.0 origin-neutrality uses the retained Chart V2 integrity RPC.
 -- All three draft rows are disposable, in this verifier's outer transaction.
+-- First prove the real installed guard denies direct legacy/new Top 100 inserts.
+do $charts2_direct_write_denial$
+begin
+  begin
+    insert into public.wk_chart_editions_v2(id,program_id,status)
+    values('charts2-ci-bypass-draft','top100','draft');
+    raise exception 'charts2_ci_direct_draft_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm is distinct from 'charts2_draft_direct_write_denied' then raise; end if;
+  end;
+  begin
+    insert into public.wk_chart_editions_v2(id,program_id,status)
+    values('charts2-ci-bypass-published','top100','published');
+    raise exception 'charts2_ci_direct_publication_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm is distinct from 'charts2_draft_direct_write_denied' then raise; end if;
+  end;
+  raise notice 'WK_CHARTS2_CI_DIRECT_TOP100_INSERT_DENIAL=PASS';
+end $charts2_direct_write_denial$;
+-- Historical legacy-report fixtures predate the new guard. Seed ONLY these
+-- draft headers under the enclosing disposable transaction, then immediately
+-- restore the guard BEFORE reading reports or exercising the new workflow.
+alter table public.wk_chart_editions_v2 disable trigger charts2_recording_draft_guard_v2;
 insert into public.wk_chart_editions_v2
 (id,program_id,edition_slug,edition_label,entry_count,status,
  methodology_version,scoring_policy_version,chart_size)
@@ -644,6 +667,7 @@ values
  'weighted_streaming_v1','legacy_policy',100),
 ('charts2-ci-origin-rnb','toprnb','ci-origin-rnb','CI RnB origin',1,'draft',
  'consumption_led_cultural_presence_v1','charts2-private-ordinal-v1',20);
+alter table public.wk_chart_editions_v2 enable trigger charts2_recording_draft_guard_v2;
 
 insert into public.wk_chart_entries_v2
 (id,edition_id,rank,track_title,artist_slug,artist_name,total_score)
@@ -685,5 +709,575 @@ begin
 end
 $charts2_origin_neutral_acceptance$;
 
+
+-- Cumulative Gate 3: the browser cannot execute private writers. The service
+-- gateway is the only workflow transport. This is the same existing verifier.
+SAVEPOINT wk_projection_fixture;
+-- Rollback-only synthetic rows. Run only inside caller's outer transaction.
+-- Synthetic older edition is seeded with a transaction-local owner fixture; it is
+-- not evidence of a real prior release. The fresh publication goes through the actual workflow.
+CREATE FUNCTION pg_temp.wk_projection_fixture_freeze(p_actor uuid,p_obs timestamptz,p_variant integer,p_prior uuid DEFAULT NULL)
+RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $fixture$
+DECLARE r jsonb; receipts jsonb; sources jsonb; ranks jsonb; manifest jsonb; fid uuid; native_day date;
+BEGIN
+ native_day:=(p_obs AT TIME ZONE 'UTC')::date-((extract(isodow from p_obs AT TIME ZONE 'UTC')::int+3)%7);
+ IF native_day=(p_obs AT TIME ZONE 'UTC')::date THEN native_day:=native_day-7; END IF;
+ SELECT jsonb_agg(jsonb_build_object('source_key',src,'receipt_id',gen_random_uuid(),'observed_at',p_obs,
+    'provider_week_ending_date',CASE WHEN src='youtube_ke' THEN to_jsonb(native_day) ELSE 'null'::jsonb END,
+    'provider_updated_at',null,'native_period_authority',CASE WHEN src='youtube_ke' THEN 'provider_native' ELSE 'unknown' END) ORDER BY src)
+ INTO r FROM unnest(ARRAY['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke']) x(src);
+ SELECT jsonb_agg(jsonb_build_object('id',v->>'receipt_id','expected_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END,'observed_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END) ORDER BY v->>'source_key'),
+ jsonb_agg(jsonb_build_object('source_key',v->>'source_key','resolved',CASE WHEN v->>'source_key'='apple_ke' THEN 100 ELSE 0 END,'excluded',0,'unresolved',CASE WHEN v->>'source_key'='apple_ke' THEN 0 WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END) ORDER BY v->>'source_key') INTO receipts,sources FROM jsonb_array_elements(r) x(v);
+ WITH identity_at_rank AS (SELECT n,CASE WHEN p_variant=1 AND n=1 THEN 2 WHEN p_variant=1 AND n=2 THEN 1 WHEN p_variant=1 AND n=99 THEN 101 WHEN p_variant=1 AND n=100 THEN 102 ELSE n END rid FROM generate_series(1,100) x(n))
+ SELECT jsonb_agg(jsonb_build_object('position',n,'recording_id',md5('wk-local-projection-synthetic-'||rid)::uuid,'track_id',null,'score_units',(101-n)*40,'source_count',1,
+ 'recording',jsonb_build_object('recording_id',md5('wk-local-projection-synthetic-'||rid)::uuid,'assertions',jsonb_build_array(jsonb_build_object('field','title','value','Synthetic recording '||rid),jsonb_build_object('field','artist_display','value','Synthetic, reviewed artist credit')))) ORDER BY n) INTO ranks FROM identity_at_rank;
+ manifest:=jsonb_build_object('closure_policy_version','charts2-governed-editorial-closure-v1','can_publish',false,'source_receipts',r,'ranking',ranks,'receipts',receipts,
+ 'methodology',jsonb_build_object('rule_set',jsonb_build_object('weights',jsonb_build_object('youtube_ke',30,'mdundo_ke',25,'apple_ke',20,'audiomack_ke',15,'shazam_ke',10))),
+ 'disclosure',jsonb_build_object('conflicts',0,'unresolved_appearances',500,'sources',sources));
+ INSERT INTO platform_private.charts2_private_freezes_v1(methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest,previous_freeze_id)
+ VALUES('consumption_led_cultural_presence_v1','charts2-private-ordinal-determination-v2',encode(extensions.digest(manifest::text,'sha256'),'hex'),encode(extensions.digest(ranks::text,'sha256'),'hex'),r,ranks,500,p_actor,manifest,p_prior) RETURNING id INTO fid;
+ RETURN fid;
+END $fixture$;
+
+DO $proof$
+DECLARE owner_id uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid(); other_id uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid();
+ f platform_private.charts2_private_freezes_v1%rowtype; prior_f platform_private.charts2_private_freezes_v1%rowtype;
+ current_id uuid; prior_id uuid; eid text; prior_eid text; result jsonb; p jsonb; report jsonb; tbl text; edition_day date; old_obs timestamptz; obs timestamptz:=transaction_timestamp()-interval '1 minute';
+BEGIN
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE program_id='top100' AND status IN ('published','withdrawn')) THEN RAISE EXCEPTION 'projection_fixture_expected_empty_top100'; END IF;
+ IF has_function_privilege('anon','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR has_function_privilege('authenticated','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR NOT has_function_privilege('service_role','public.charts2_public_recording_projection_v2(text)','EXECUTE') THEN RAISE EXCEPTION 'projection_acl_invalid'; END IF;
+ INSERT INTO auth.users(id) VALUES(owner_id),(other_id);
+ INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES(owner_session,owner_id,transaction_timestamp(),transaction_timestamp()),(other_session,other_id,transaction_timestamp(),transaction_timestamp());
+ INSERT INTO public.user_role_assignments(user_id,role_key,status) VALUES(owner_id,'super_admin','active'),(owner_id,'chart_editor_global','active'),(other_id,'chart_editor_global','active');
+ current_id:=pg_temp.wk_projection_fixture_freeze(owner_id,obs,1);
+ SELECT * INTO STRICT f FROM platform_private.charts2_private_freezes_v1 WHERE id=current_id;
+ eid:=platform_private.charts2_public_edition_id_v2(current_id);
+ IF eid LIKE '%'||current_id::text||'%' OR eid NOT LIKE 'charts2-recording-%' THEN RAISE EXCEPTION 'projection_public_identifier_invalid'; END IF;
+ PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);PERFORM set_config('request.jwt.claim.sub','',true);
+ EXECUTE 'SET LOCAL ROLE service_role';
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'stage',current_id,f.input_sha256,f.ranking_sha256,NULL,NULL,NULL);
+ IF result->>'id' IS DISTINCT FROM eid OR result->>'status' IS DISTINCT FROM 'draft' OR public.charts2_public_recording_projection_v2(eid) IS NOT NULL THEN RAISE EXCEPTION 'projection_draft_hold_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ SELECT edition_date INTO STRICT edition_day FROM public.wk_chart_editions_v2 WHERE id=eid;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(other_id,other_session,'publish',current_id,f.input_sha256,f.ranking_sha256,NULL,edition_day,'I approve publishing this exact Kenya Top 100 edition.');
+  RAISE EXCEPTION 'projection_expected_inaugural_denial';
+ EXCEPTION WHEN insufficient_privilege THEN IF SQLERRM IS DISTINCT FROM 'charts2_inaugural_accountable_approval_required' THEN RAISE;END IF;END;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'publish',current_id,f.input_sha256,f.ranking_sha256,NULL,edition_day,'I approve publishing this exact Kenya Top 100 edition.');
+ IF result->>'status' IS DISTINCT FROM 'published' THEN RAISE EXCEPTION 'projection_publish_invalid'; END IF;
+ p:=public.charts2_public_recording_projection_v2(eid);
+ IF p#>'{edition,comparisonAvailable}' IS DISTINCT FROM 'false'::jsonb OR jsonb_array_length(p->'entries') IS DISTINCT FROM 100 OR jsonb_array_length(p#>'{edition,sourceCoverage}') IS DISTINCT FROM 5
+ OR p#>>'{entries,0,trackTitle}' IS DISTINCT FROM 'Synthetic recording 2' OR p#>>'{entries,0,artistNames,0}' IS DISTINCT FROM 'Synthetic, reviewed artist credit'
+ OR p#>'{entries,0,score}' IS DISTINCT FROM '20'::jsonb OR p#>'{entries,0,previousRank}' IS DISTINCT FROM 'null'::jsonb
+ OR p#>'{edition,periodStart}' IS DISTINCT FROM 'null'::jsonb OR p#>'{edition,periodEnd}' IS DISTINCT FROM 'null'::jsonb
+ OR p::text LIKE '%'||f.id::text||'%' OR p::text LIKE '%'||f.input_sha256||'%' OR p::text LIKE '%'||f.ranking_sha256||'%' OR p::text LIKE '%'||(f.ranking#>>'{0,recording_id}')||'%'
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(f.source_receipts) x(r) WHERE p::text LIKE '%'||(r->>'receipt_id')||'%')
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(p->'entries') x(e) WHERE e->>'trackSlug'<>'' OR e->'canonicalTrackId' IS DISTINCT FROM 'null'::jsonb OR jsonb_array_length(e->'artistSlugs')<>0 OR e->'comparisonAvailable' IS DISTINCT FROM 'false'::jsonb)
+ THEN RAISE EXCEPTION 'projection_first_public_read_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ -- Real Data API roles must see only safe public rows. No private freeze/receipt/digest in the published raw row.
+ PERFORM set_config('request.jwt.claims','{"role":"anon"}',true);
+ PERFORM set_config('request.jwt.claim.sub','',true);
+ EXECUTE 'SET LOCAL ROLE anon';
+ IF NOT EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 e WHERE e.id=eid AND NOT (e.rule_set_snapshot ?| ARRAY['freeze_id','input_sha256','ranking_sha256'])) THEN RAISE EXCEPTION 'projection_raw_row_privacy_invalid'; END IF;
+ IF has_table_privilege('anon','public.admin_audit_events','SELECT') THEN
+  IF EXISTS(SELECT 1 FROM public.admin_audit_events WHERE target_record_id=eid) THEN RAISE EXCEPTION 'projection_audit_privacy_invalid'; END IF;
+ END IF;
+ BEGIN PERFORM public.charts2_public_recording_projection_v2(eid);RAISE EXCEPTION 'projection_expected_anon_rpc_denial';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ EXECUTE 'RESET ROLE';
+ PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
+ PERFORM set_config('request.jwt.claim.sub','',true);
+ report:=public.chart_get_edition_integrity_report(eid);
+ IF report->>'releaseAuthority' IS DISTINCT FROM 'recording_workflow_v2' OR report->>'releaseStatus' IS DISTINCT FROM 'published' OR report->'publishable' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'projection_generic_report_invalid';END IF;
+ -- Statement-level protection is tested under actual API role, with FK-safe individual tables.
+ FOREACH tbl IN ARRAY ARRAY['wk_chart_entries_v2','wk_chart_source_coverage_v2','admin_audit_events'] LOOP
+  EXECUTE 'SET LOCAL ROLE service_role';
+  BEGIN EXECUTE format('TRUNCATE TABLE public.%I',tbl); RAISE EXCEPTION 'projection_expected_truncate_denial';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  EXECUTE 'RESET ROLE';
+ END LOOP;
+ -- A historic prior projection fixture is seeded using the owner-only exact stage and
+ -- release marker, not the fresh release authority. It is synthetic comparison evidence only.
+ old_obs:=obs-interval '14 days'; prior_id:=pg_temp.wk_projection_fixture_freeze(owner_id,old_obs,0);
+ SELECT * INTO STRICT prior_f FROM platform_private.charts2_private_freezes_v1 WHERE id=prior_id;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',owner_id,'role','authenticated','session_id',owner_session)::text,true);PERFORM set_config('request.jwt.claim.sub',owner_id::text,true);
+ EXECUTE 'SET LOCAL ROLE postgres';
+ prior_eid:=platform_private.charts2_stage_recording_draft_v2(prior_id,prior_f.input_sha256,prior_f.ranking_sha256);
+ -- Only this synthetic historical row uses the fixture marker. The row-level guard remains active.
+ -- The exact publication-integrity trigger is identified by its function, not a guessed name.
+ FOR tbl IN SELECT tgname FROM pg_catalog.pg_trigger WHERE tgrelid='public.wk_chart_editions_v2'::regclass AND tgfoid='public.wk_chart_editions_publish_integrity_guard()'::regprocedure AND NOT tgisinternal LOOP
+   EXECUTE format('ALTER TABLE public.wk_chart_editions_v2 DISABLE TRIGGER %I',tbl);
+ END LOOP;
+ PERFORM set_config('wakilisha.charts2_release_id',prior_eid,true);
+ UPDATE public.wk_chart_editions_v2 SET status='published',edition_label='Kenya Top 100',published_at=clock_timestamp(),published_by=owner_id::text,updated_at=clock_timestamp() WHERE id=prior_eid;
+ PERFORM set_config('wakilisha.charts2_release_id','',true);
+ FOR tbl IN SELECT tgname FROM pg_catalog.pg_trigger WHERE tgrelid='public.wk_chart_editions_v2'::regclass AND tgfoid='public.wk_chart_editions_publish_integrity_guard()'::regprocedure AND NOT tgisinternal LOOP
+   EXECUTE format('ALTER TABLE public.wk_chart_editions_v2 ENABLE TRIGGER %I',tbl);
+ END LOOP;
+ PERFORM set_config('wakilisha.charts2_release_audit_id',prior_eid,true);
+ INSERT INTO public.admin_audit_events(actor_user_id,event_type,target_table,target_record_id,message,metadata) VALUES(owner_id,'charts2_recording_published_v2','wk_chart_editions_v2',prior_eid,'Synthetic rollback-only comparison fixture',jsonb_build_object('freeze_id',prior_id,'input_sha256',prior_f.input_sha256,'ranking_sha256',prior_f.ranking_sha256,'edition_date',(old_obs AT TIME ZONE 'Africa/Nairobi')::date,'approval','I approve publishing this exact Kenya Top 100 edition.'));
+ PERFORM set_config('wakilisha.charts2_release_audit_id','',true);
+ EXECUTE 'RESET ROLE';
+ PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);PERFORM set_config('request.jwt.claim.sub','',true);
+ EXECUTE 'SET LOCAL ROLE service_role';
+ p:=public.charts2_public_recording_projection_v2(eid);
+ IF p#>'{edition,comparisonAvailable}' IS DISTINCT FROM 'true'::jsonb OR p#>>'{entries,0,movement}' IS DISTINCT FROM 'up' OR p#>'{entries,0,previousRank}' IS DISTINCT FROM '2'::jsonb
+ OR p#>>'{entries,1,movement}' IS DISTINCT FROM 'down' OR p#>'{entries,1,previousRank}' IS DISTINCT FROM '1'::jsonb
+ OR p#>>'{entries,2,movement}' IS DISTINCT FROM 'same' OR p#>>'{entries,98,movement}' IS DISTINCT FROM 'new' OR p#>'{entries,98,previousRank}' IS DISTINCT FROM 'null'::jsonb
+ OR p#>'{edition,newCount}' IS DISTINCT FROM '2'::jsonb OR p#>'{edition,droppedCount}' IS DISTINCT FROM '2'::jsonb OR p#>'{entries,0,editionAppearances}' IS DISTINCT FROM '2'::jsonb THEN RAISE EXCEPTION 'projection_prior_comparison_invalid'; END IF;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'withdraw',current_id,f.input_sha256,f.ranking_sha256,NULL,edition_day,'I approve withdrawing this exact Kenya Top 100 edition.');
+ IF result->>'status' IS DISTINCT FROM 'withdrawn' OR public.charts2_public_recording_projection_v2(eid) IS NOT NULL THEN RAISE EXCEPTION 'projection_withdrawal_invalid';END IF;
+ EXECUTE 'RESET ROLE';
+ RAISE NOTICE 'WK_GATE3_PUBLIC_PROJECTION_ROLLBACK=PASS (synthetic first release, exact movement, privacy, withdrawal)';
+END $proof$;
+
+ROLLBACK TO SAVEPOINT wk_projection_fixture;
+RELEASE SAVEPOINT wk_projection_fixture;
+
+do $charts2_recording_release_acl$
+declare sig text; role_name text;
+begin
+  if not has_function_privilege('service_role','public.charts2_recording_workflow_v2(uuid,uuid,text,uuid,text,text,uuid,date,text)','EXECUTE')
+     or not has_function_privilege('service_role','public.charts2_recording_freeze_preflight_v2()','EXECUTE') then
+    raise exception 'charts2_ci_service_workflow_missing';
+  end if;
+  foreach role_name in array array['anon','authenticated'] loop
+    foreach sig in array array['public.charts2_recording_workflow_v2(uuid,uuid,text,uuid,text,text,uuid,date,text)',
+        'public.charts2_recording_freeze_preflight_v2()'] loop
+      if has_function_privilege(role_name,sig,'EXECUTE') then raise exception 'charts2_ci_workflow_exposed'; end if;
+    end loop;
+  end loop;
+  foreach role_name in array array['anon','authenticated','service_role'] loop
+    foreach sig in array array['public.charts2_freeze_private_candidate_v1(text,uuid,text)',
+      'public.charts2_freeze_recording_candidate_v2(text,text,uuid,text)',
+      'platform_private.charts2_compute_recording_freeze_v2(jsonb)',
+      'platform_private.charts2_stage_recording_draft_v2(uuid,text,text)',
+      'platform_private.charts2_assert_recording_draft_v2(text)',
+      'platform_private.charts2_assert_release_fresh_v2(uuid,timestamp with time zone)',
+      'platform_private.charts2_release_recording_edition_v2(text,text,text,date,text,text)',
+      'platform_private.charts2_release_audit_guard_v2()'] loop
+      if has_function_privilege(role_name,sig,'EXECUTE') then raise exception 'charts2_ci_private_writer_exposed'; end if;
+    end loop;
+  end loop;
+  if (select count(*) from pg_catalog.pg_trigger where tgrelid in
+      ('public.wk_chart_editions_v2'::regclass,'public.wk_chart_entries_v2'::regclass,'public.wk_chart_source_coverage_v2'::regclass)
+       and tgname='charts2_recording_draft_guard_v2' and tgenabled='O' and not tgisinternal)<>3
+     or not exists(select 1 from pg_catalog.pg_trigger where tgrelid='public.admin_audit_events'::regclass
+       and tgname='charts2_release_audit_guard_v2' and tgenabled='O' and not tgisinternal)
+  then raise exception 'charts2_ci_release_guard_missing'; end if;
+  raise notice 'WK_CHARTS2_CI_RECORDING_WORKFLOW_ACL=PASS';
+end $charts2_recording_release_acl$;
+
+-- Build a fully synthetic 100-recording snapshot from the existing synthetic
+-- five-source reader. No actual historical rows or provider bytes are copied.
+-- The current SQL authority computes the immutable candidate, not the fixture.
+do $charts2_release_fixture_setup$
+declare
+  s jsonb; receipts jsonb; apple jsonb; recs jsonb:='[]'::jsonb; resolutions jsonb:='[]'::jsonb;
+  expected jsonb; r_id uuid; ev_id uuid; i integer; title text; actor uuid:=gen_random_uuid();
+  sid uuid:=gen_random_uuid(); fid uuid; candidate jsonb; material jsonb;
+  obs timestamptz:=transaction_timestamp()-interval '8 days'; native_day date;
+begin
+  s:=public.charts2_studio_private_snapshot_v1();
+  native_day:=(obs AT TIME ZONE 'UTC')::date-((extract(isodow from obs AT TIME ZONE 'UTC')::int+3)%7);
+  if native_day=(obs AT TIME ZONE 'UTC')::date then native_day:=native_day-7;end if;
+  select jsonb_agg(v||jsonb_build_object('observed_at',obs,'original_verified_at',obs+interval '1 minute',
+    'provider_week_ending_date',case when v->>'source_key'='youtube_ke' then to_jsonb(native_day) else 'null'::jsonb end,
+    'provider_updated_at',null) order by (v->>'source_key') collate "C") into receipts
+    from jsonb_array_elements(s->'receipts') x(v);
+  select v into strict apple from jsonb_array_elements(receipts) x(v) where v->>'source_key'='apple_ke';
+  select jsonb_agg(jsonb_build_object('receipt_id',v->>'id','original_sha256',v->>'original_sha256') order by (v->>'source_key') collate "C") into expected
+    from jsonb_array_elements(receipts) x(v);
+  for i in 1..100 loop
+    r_id:=gen_random_uuid(); ev_id:=gen_random_uuid(); title:='Fixture Track '||i;
+    recs:=recs||jsonb_build_array(jsonb_build_object('recording_id',r_id,'id',ev_id,'revision',1,'state','confirmed','canonical_track_id',null,
+      'assertions',jsonb_build_array(jsonb_build_object('field','title','value',title),jsonb_build_object('field','artist_display','value','Fixture Artist'))));
+    resolutions:=resolutions||jsonb_build_array(jsonb_build_object('source_key','apple_ke','receipt_id',apple->>'id','original_sha256',apple->>'original_sha256',
+      'rank',i,'provider_track_id',apple->'observations'->(i-1)->>'provider_track_id','state','resolved','recording_id',r_id,'canonical_track_id',null,
+      'determination_event_id',ev_id,'revision',1,'binding_kind','receipt_review'));
+  end loop;
+  s:=s||jsonb_build_object('receipts',receipts,'registry_links','[]'::jsonb,'determination_snapshot',jsonb_build_object(
+    'contract','charts2-recording-determination-snapshot/v1','recordings',recs,'resolutions',resolutions,
+    'eligibility_decisions','[]'::jsonb,'expected_receipts',expected));
+  candidate:=platform_private.charts2_compute_recording_freeze_v2(s); material:=candidate->'manifest';
+  if jsonb_array_length(material->'ranking') is distinct from 100
+     or material#>>'{disclosure,confirmed_candidates}' is distinct from '100'
+     or material#>>'{disclosure,resolved_appearances}' is distinct from '100'
+     or material#>>'{disclosure,unresolved_appearances}' is distinct from '500'
+     or material#>>'{disclosure,conflicts}' is distinct from '0'
+     or material#>>'{ranking,0,score_units}' is distinct from '4000'
+     or material#>>'{ranking,99,score_units}' is distinct from '40'
+     or candidate->>'input_sha256' is distinct from encode(extensions.digest(material::text,'sha256'),'hex')
+     or candidate->>'ranking_sha256' is distinct from encode(extensions.digest((material->'ranking')::text,'sha256'),'hex')
+  then raise exception 'charts2_ci_recording_rank_failed';end if;
+  insert into auth.users(id) values(actor);
+  insert into public.user_role_assignments(user_id,role_key,status) values(actor,'chart_editor_global','active'),(actor,'registry_editor','active'),(actor,'super_admin','active');
+  -- Emulated disposable auth session, not a genuine JWT or actual founder approval.
+  insert into auth.sessions(id,user_id,created_at,updated_at) values(sid,actor,transaction_timestamp(),transaction_timestamp());
+  insert into platform_private.charts2_private_freezes_v1(methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest)
+    values('consumption_led_cultural_presence_v1','charts2-private-ordinal-determination-v2',candidate->>'input_sha256',candidate->>'ranking_sha256',material->'source_receipts',material->'ranking',500,actor,material)
+    returning id into fid;
+  perform set_config('charts2.ci_actor',actor::text,true);
+  perform set_config('charts2.ci_session',sid::text,true);
+  perform set_config('charts2.ci_freeze',fid::text,true);
+  raise notice 'WK_CHARTS2_CI_RECORDING_FREEZE_100=PASS (synthetic snapshot)';
+end $charts2_release_fixture_setup$;
+
+DO $charts2_ci_release$
+DECLARE f platform_private.charts2_private_freezes_v1%rowtype; m jsonb; recs jsonb; obs timestamptz:=transaction_timestamp(); native_day date; synthetic uuid; bad_id uuid; ih text; bad_hash text; result jsonb; e_id text; expected_e_id text; roles text; n int; edition_day date;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM auth.sessions WHERE id=current_setting('charts2.ci_session')::uuid::uuid AND user_id=current_setting('charts2.ci_actor')::uuid::uuid) THEN RAISE EXCEPTION 'fixture_session_missing'; END IF;
+ SELECT * INTO STRICT f FROM platform_private.charts2_private_freezes_v1 WHERE id=current_setting('charts2.ci_freeze')::uuid;
+ IF NOT has_function_privilege('service_role','public.charts2_recording_workflow_v2(uuid,uuid,text,uuid,text,text,uuid,date,text)','EXECUTE') OR has_function_privilege('authenticated','public.charts2_recording_workflow_v2(uuid,uuid,text,uuid,text,text,uuid,date,text)','EXECUTE') OR has_function_privilege('anon','public.charts2_recording_workflow_v2(uuid,uuid,text,uuid,text,text,uuid,date,text)','EXECUTE') THEN RAISE EXCEPTION 'fixture_acl_invalid'; END IF;
+ -- The server gateway is restricted to service_role. The synthetic session ID is used in this rolled-back fixture, not a real REST call.
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('role','service_role')::text,true); PERFORM set_config('request.jwt.claim.sub','',true);
+ EXECUTE 'SET LOCAL ROLE service_role';
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'read',f.id,NULL,NULL,NULL,NULL,NULL);
+ IF result#>>'{freeze,id}' IS DISTINCT FROM f.id::text OR result->'fresh' IS DISTINCT FROM 'false'::jsonb OR result->>'hold' IS DISTINCT FROM 'charts2_release_stale_receipt' THEN RAISE EXCEPTION 'fixture_historical_read_invalid'; END IF;
+ IF auth.jwt()->>'role' IS DISTINCT FROM 'service_role' THEN RAISE EXCEPTION 'fixture_claim_restore_invalid'; END IF;
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,'00000000-0000-4000-8000-000000000000','read',NULL,NULL,NULL,NULL,NULL,NULL); RAISE EXCEPTION 'fixture_expected_session_denial';
+ EXCEPTION WHEN insufficient_privilege THEN IF SQLERRM IS DISTINCT FROM 'charts2_workflow_session_denied' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'stage',f.id,f.input_sha256,f.ranking_sha256,NULL,NULL,NULL); RAISE EXCEPTION 'fixture_expected_historical_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_stale_receipt' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'publish',f.id,f.input_sha256,f.ranking_sha256,NULL,(clock_timestamp() AT TIME ZONE 'UTC')::date,'I approve publishing this exact Kenya Top 100 edition.'); RAISE EXCEPTION 'fixture_expected_release_hold';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_stale_receipt' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ -- Synthetic fresh-date manifest copies, never committed. The bad copy has one explicitly stale known provider update.
+ native_day:=(obs AT TIME ZONE 'UTC')::date-((extract(isodow from obs AT TIME ZONE 'UTC')::int+3)%7);
+ IF native_day=(obs AT TIME ZONE 'UTC')::date THEN native_day:=native_day-7; END IF;
+ SELECT jsonb_agg(r||jsonb_build_object('observed_at',obs,'provider_week_ending_date',CASE WHEN r->>'source_key'='youtube_ke' THEN to_jsonb(native_day) ELSE 'null'::jsonb END,'provider_updated_at',CASE WHEN r->>'source_key'='apple_ke' THEN to_jsonb(obs-interval '8 days') WHEN r->>'provider_updated_at' IS NOT NULL THEN to_jsonb(obs) ELSE 'null'::jsonb END) ORDER BY r->>'source_key') INTO recs FROM jsonb_array_elements(f.source_receipts) x(r);
+ m:=jsonb_set(f.closure_manifest,'{source_receipts}',recs); bad_hash:=encode(extensions.digest(m::text,'sha256'),'hex');
+ INSERT INTO platform_private.charts2_private_freezes_v1(methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest,previous_freeze_id) VALUES(f.methodology_version,f.scoring_policy_version,bad_hash,f.ranking_sha256,recs,f.ranking,f.unresolved_observations,current_setting('charts2.ci_actor')::uuid,m,f.id) RETURNING id INTO bad_id;
+ SELECT jsonb_agg(r||CASE WHEN r->>'source_key'='apple_ke' THEN jsonb_build_object('provider_updated_at',obs) ELSE '{}'::jsonb END ORDER BY r->>'source_key') INTO recs FROM jsonb_array_elements(recs) x(r);
+ m:=jsonb_set(f.closure_manifest,'{source_receipts}',recs); ih:=encode(extensions.digest(m::text,'sha256'),'hex');
+ INSERT INTO platform_private.charts2_private_freezes_v1(methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest,previous_freeze_id) VALUES(f.methodology_version,f.scoring_policy_version,ih,f.ranking_sha256,recs,f.ranking,f.unresolved_observations,current_setting('charts2.ci_actor')::uuid,m,bad_id) RETURNING id INTO synthetic;
+ expected_e_id:=platform_private.charts2_public_edition_id_v2(synthetic);
+ EXECUTE 'SET LOCAL ROLE service_role';
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'stage',bad_id,bad_hash,f.ranking_sha256,NULL,NULL,NULL); RAISE EXCEPTION 'fixture_expected_provider_update_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_provider_update_stale' THEN RAISE; END IF; END;
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'stage',synthetic,ih,f.ranking_sha256,NULL,NULL,NULL); e_id:=result->>'id';
+ IF result->>'status' IS DISTINCT FROM 'draft' OR e_id IS DISTINCT FROM expected_e_id THEN RAISE EXCEPTION 'fixture_stage_result_invalid'; END IF;
+ IF public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'stage',synthetic,ih,f.ranking_sha256,NULL,NULL,NULL) IS DISTINCT FROM result THEN RAISE EXCEPTION 'fixture_stage_replay_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ IF (SELECT count(*) FROM public.wk_chart_entries_v2 WHERE edition_id=e_id)<>100 OR (SELECT count(*) FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id)<>5 THEN RAISE EXCEPTION 'fixture_stage_count_invalid'; END IF;
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=platform_private.charts2_public_edition_id_v2(f.id) OR id=platform_private.charts2_public_edition_id_v2(bad_id)) THEN RAISE EXCEPTION 'fixture_unapproved_draft'; END IF;
+ EXECUTE 'SET LOCAL ROLE anon';
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_entries_v2 WHERE edition_id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id) THEN RAISE EXCEPTION 'fixture_draft_visible'; END IF;
+ EXECUTE 'RESET ROLE';
+ SELECT edition_date INTO STRICT edition_day FROM public.wk_chart_editions_v2 WHERE id=e_id;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'publish',synthetic,ih,f.ranking_sha256,NULL,edition_day,'incorrect'); RAISE EXCEPTION 'fixture_expected_approval_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_approval_required' THEN RAISE; END IF; END;
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'publish',synthetic,ih,f.ranking_sha256,NULL,edition_day,'I approve publishing this exact Kenya Top 100 edition.');
+ IF result->>'status' IS DISTINCT FROM 'published' OR result->'idempotent' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'fixture_publish_result_invalid'; END IF;
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'publish',synthetic,ih,f.ranking_sha256,NULL,edition_day,'I approve publishing this exact Kenya Top 100 edition.');
+ IF result->'idempotent' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'fixture_publish_replay_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ EXECUTE 'SET LOCAL ROLE anon';
+ IF (SELECT count(*) FROM public.wk_chart_editions_v2 WHERE id=e_id)<>1 OR (SELECT count(*) FROM public.wk_chart_entries_v2 WHERE edition_id=e_id)<>100 OR (SELECT count(*) FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id)<>5 THEN RAISE EXCEPTION 'fixture_public_read_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ EXECUTE 'SET LOCAL ROLE service_role';
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'withdraw',synthetic,ih,f.ranking_sha256,NULL,edition_day,'I approve withdrawing this exact Kenya Top 100 edition.');
+ IF result->>'status' IS DISTINCT FROM 'withdrawn' OR result->'idempotent' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'fixture_withdraw_result_invalid'; END IF;
+ result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'withdraw',synthetic,ih,f.ranking_sha256,NULL,edition_day,'I approve withdrawing this exact Kenya Top 100 edition.');
+ IF result->'idempotent' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'fixture_withdraw_replay_invalid'; END IF;
+ -- Service role cannot manufacture a chart-specific audit receipt, even with the same marker.
+ PERFORM set_config('wakilisha.charts2_release_audit_id',e_id,true);
+ BEGIN
+  INSERT INTO public.admin_audit_events(actor_user_id,event_type,target_table,target_record_id,metadata) VALUES(current_setting('charts2.ci_actor')::uuid,'charts2_recording_withdrawn_v2','wk_chart_editions_v2',e_id,'{}'); RAISE EXCEPTION 'fixture_expected_audit_forge_denial';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ PERFORM set_config('wakilisha.charts2_release_audit_id','',true);
+ EXECUTE 'RESET ROLE';
+ IF (SELECT count(*) FROM public.admin_audit_events WHERE target_record_id=e_id AND event_type IN ('charts2_recording_published_v2','charts2_recording_withdrawn_v2') AND actor_user_id=current_setting('charts2.ci_actor')::uuid::uuid)<>2 THEN RAISE EXCEPTION 'fixture_release_audit_invalid'; END IF;
+ BEGIN
+  DELETE FROM public.admin_audit_events WHERE target_record_id=e_id AND event_type='charts2_recording_withdrawn_v2'; RAISE EXCEPTION 'fixture_expected_audit_denial';
+ EXCEPTION WHEN insufficient_privilege THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_audit_immutable' THEN RAISE; END IF; END;
+ EXECUTE 'SET LOCAL ROLE anon';
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_entries_v2 WHERE edition_id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id) THEN RAISE EXCEPTION 'fixture_withdrawn_visible'; END IF;
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('role','anon')::text,true); PERFORM set_config('request.jwt.claim.sub','',true);
+ IF has_table_privilege('anon','public.admin_audit_events','SELECT') THEN
+  IF EXISTS(SELECT 1 FROM public.admin_audit_events WHERE target_record_id=e_id) THEN RAISE EXCEPTION 'fixture_audit_visible'; END IF;
+ END IF;
+ EXECUTE 'RESET ROLE';
+END $charts2_ci_release$;
+\echo WK_CHARTS2_CI_RECORDING_STAGE_PUBLISH_WITHDRAW=PASS
+
 rollback;
 \echo WK_CHARTS2_LOCAL_PRIVATE_EVIDENCE_ROLLBACK=PASS
+
+
+-- Gate 1: actual persistence and private SQL projection, synthetic local
+-- receipts only. No authentic provider capture or real JWT claimed here.
+begin;
+do $determination$
+declare
+  actor uuid:=gen_random_uuid();
+  outsider uuid:=gen_random_uuid();
+  spec record;
+  receipt_id uuid;
+  receipts jsonb:='[]'::jsonb;
+  appearances jsonb:='[]'::jsonb;
+  assertions jsonb;
+  changes jsonb;
+  snapshot jsonb;
+  result jsonb;
+  replay jsonb;
+  request_id uuid:=gen_random_uuid();
+  recording uuid;
+  event_id uuid;
+  split_event uuid;
+  split_recording uuid;
+  split_appearance jsonb;
+  apple_appearance jsonb;
+  evidence jsonb;
+  canonical uuid:=gen_random_uuid();
+  sample_sha text;
+  sample_rows jsonb;
+  n integer;
+begin
+  if not exists(select 1 from pg_class where oid='platform_private.charts2_recording_determination_events_v1'::regclass and relrowsecurity)
+     or has_table_privilege('authenticated','platform_private.charts2_recording_determination_events_v1','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     or has_table_privilege('service_role','platform_private.charts2_recording_determination_events_v1','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+     or has_function_privilege('anon','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or has_function_privilege('service_role','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or not has_function_privilege('authenticated','public.admin_save_charts2_recording_determination_v1(uuid,jsonb,jsonb)','EXECUTE')
+     or has_function_privilege('authenticated','public.charts2_recording_determination_snapshot_v1()','EXECUTE')
+     or not has_function_privilege('service_role','public.charts2_recording_determination_snapshot_v1()','EXECUTE')
+  then raise exception 'charts2_determination_acl_failure';end if;
+  if exists(select 1 from platform_private.charts2_recording_determination_events_v1)
+     or exists(select 1 from platform_private.charts2_capture_receipts_v1)
+  then raise exception 'charts2_determination_verifier_requires_empty_disposable_db';end if;
+  insert into auth.users(id) values(actor),(outsider);
+  insert into public.user_role_assignments(user_id,role_key,status)
+    values(actor,'chart_editor_global','active');
+
+  for spec in select * from (values
+    ('apple_ke','a',100,'text/html','.html','https://music.apple.com/ke/playlist/top-100-kenya/pl.0b36ea82865d4adeb9d1d62207aab172'),
+    ('audiomack_ke','b',100,'text/html','.html','https://audiomack.com/geo-charts/playlist/kenya'),
+    ('mdundo_ke','c',100,'text/html','.html','https://play.mdundo.com/top-charts/ke'),
+    ('shazam_ke','d',200,'text/csv','.csv','https://www.shazam.com/services/charts/csv/top-200/kenya'),
+    ('youtube_ke','e',100,'application/json','.json','https://charts.youtube.com/youtubei/v1/browse?alt=json')
+  ) v(source_key,sha_letter,depth,mime,extension,endpoint) order by source_key loop
+    sample_sha:=repeat(spec.sha_letter,64);
+    select jsonb_agg(jsonb_build_object('rank',i,'title','Fixture Recording '||i,
+      'artist','Fixture Artist','provider_track_id',case when spec.source_key='shazam_ke' then null else 'wk-fixture:'||spec.source_key||':'||i end) order by i)
+    into sample_rows from generate_series(1,spec.depth) i;
+    insert into platform_private.charts2_capture_receipts_v1(
+      source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+      original_byte_length,original_sha256,original_verified_at,original_content_type,
+      expected_depth,observed_depth,observations,parser_version,method_revision,
+      native_period_authority,provider_week_ending_date,created_at)
+    values(spec.source_key,spec.endpoint,'service_original','2026-11-19T10:00:00Z',
+      spec.source_key||'/'||left(sample_sha,2)||'/'||sample_sha||spec.extension,
+      1024,sample_sha,'2026-11-19T10:01:00Z',spec.mime,spec.depth,spec.depth,
+      sample_rows,'charts2-fixture-only',1,
+      case when spec.source_key='youtube_ke' then 'provider_declared_end_date' else 'unknown' end,
+      case when spec.source_key='youtube_ke' then '2026-11-12'::date else null end,
+      '2026-11-19T10:01:00Z')
+    returning id into receipt_id;
+    receipts:=receipts||jsonb_build_array(jsonb_build_object('receipt_id',receipt_id,'original_sha256',sample_sha));
+    appearances:=appearances||jsonb_build_array(jsonb_build_object('receipt_id',receipt_id,
+      'original_sha256',sample_sha,'rank',1,'reuse',spec.source_key<>'shazam_ke'));
+  end loop;
+  apple_appearance:=appearances->0;
+  -- Use the Shazam title/Artist observation for display fields; no invented ID.
+  evidence:=(appearances->3)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  assertions:=jsonb_build_array(
+    jsonb_build_object('field','title','value','Fixture Recording 1','evidence',evidence),
+    jsonb_build_object('field','artist_display','value','Fixture Artist','evidence',evidence),
+    jsonb_build_object('field','duration_ms','value',123000,'evidence',jsonb_build_object(
+      'kind','reviewed_reference','url','https://example.org/fixture-recording',
+      'note','Synthetic reviewed reference, not an observed provider field.')));
+  changes:=jsonb_build_array(jsonb_build_object(
+    'recording_id',null,'expected_event_id',null,'canonical_track_id',null,'state','confirmed',
+    'appearances',appearances,'assertions',assertions,
+    'review_note','Synthetic exact version identity for local rollback-only verification.',
+    'evidence_url','https://example.org/fixture-recording'));
+  perform set_config('request.jwt.claim.sub',outsider::text,true);
+  perform set_config('request.jwt.claim.role','authenticated',true);
+  execute 'set local role authenticated';
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+    raise exception 'charts2_unprivileged_determination_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm<>'charts2_determination_not_authorized' then raise;end if;
+  end;
+  execute 'reset role';
+  perform set_config('request.jwt.claim.sub',actor::text,true);
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+  replay:=public.admin_save_charts2_recording_determination_v1(request_id,receipts,changes);
+  if replay->'events' is distinct from result->'events' or replay->>'idempotent_replay'<>'true'
+  then raise exception 'charts2_determination_idempotency_failed';end if;
+  recording:=(result->'events'->0->>'recording_id')::uuid;
+  event_id:=(result->'events'->0->>'event_id')::uuid;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+    raise exception 'charts2_duplicate_determination_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_appearance_conflict' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),'[]'::jsonb,changes);
+    raise exception 'charts2_stale_receipts_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_stale_receipts' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array(jsonb_set(changes->0,'{assertions,0,value}','"invented title"'::jsonb)));
+    raise exception 'charts2_invented_source_title_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_field_value_not_observed' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array(jsonb_set(changes->0,'{appearances,0,original_sha256}',to_jsonb(repeat('9',64)))));
+    raise exception 'charts2_wrong_receipt_hash_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_receipt_mismatch' then raise;end if;
+  end;
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+      jsonb_build_array((changes->0)||jsonb_build_object('recording_id',recording,'expected_event_id',gen_random_uuid())));
+    raise exception 'charts2_stale_revision_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_determination_stale_revision' then raise;end if;
+  end;
+  execute 'reset role';
+  execute 'set local role service_role';
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  execute 'reset role';
+  if jsonb_array_length(snapshot->'determination_snapshot'->'resolutions')<>5
+     or exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'state'<>'resolved' or x.v->>'recording_id'<>recording::text
+          or x.v->>'canonical_track_id' is not null)
+     or (select count(*) from platform_private.charts2_recording_determination_events_v1)<>1
+     or snapshot->'determination_snapshot'->'recordings'->0->'assertions'->2->>'status'<>'reviewer_asserted'
+  then raise exception 'charts2_determination_persisted_projection_failure';end if;
+  -- Optional actual SQL-output-to-JS check uses only synthetic data.
+  perform set_config('charts2.determination_fixture_snapshot',snapshot::text,true);
+  begin
+    update platform_private.charts2_recording_determination_events_v1 set review_note='attempted rewrite' where id=event_id;
+    raise exception 'charts2_determination_rewrite_allowed';
+  exception when others then
+    if sqlerrm<>'charts2_evidence_is_immutable' then raise;end if;
+  end;
+
+  -- Next week's exact Apple ID, unchanged labels. No new determination.
+  insert into platform_private.charts2_capture_receipts_v1(
+    source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+    original_byte_length,original_sha256,original_verified_at,original_content_type,
+    expected_depth,observed_depth,observations,parser_version,method_revision,
+    native_period_authority,provider_week_ending_date,created_at)
+  select source_key,source_endpoint,capture_mode,'2026-11-26T10:00:00Z',
+    'apple_ke/ff/'||repeat('f',64)||'.html',original_byte_length,repeat('f',64),
+    '2026-11-26T10:01:00Z',original_content_type,expected_depth,observed_depth,observations,
+    parser_version,method_revision,native_period_authority,provider_week_ending_date,'2026-11-26T10:01:00Z'
+  from platform_private.charts2_capture_receipts_v1 where source_key='apple_ke'
+  returning id into receipt_id;
+  receipts:=jsonb_set(receipts,'{0}',jsonb_build_object('receipt_id',receipt_id,'original_sha256',repeat('f',64)));
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='apple_ke' and x.v->>'receipt_id'=receipt_id::text
+      and x.v->>'binding_kind'='provider_reuse' and x.v->>'recording_id'=recording::text)
+  then raise exception 'charts2_determination_reuse_failed';end if;
+
+  -- A changed label must HOLD reuse even with the same native ID.
+  insert into platform_private.charts2_capture_receipts_v1(
+    source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+    original_byte_length,original_sha256,original_verified_at,original_content_type,
+    expected_depth,observed_depth,observations,parser_version,method_revision,
+    native_period_authority,provider_week_ending_date,created_at)
+  select source_key,source_endpoint,capture_mode,'2026-12-03T10:00:00Z',
+    'apple_ke/99/'||repeat('9',64)||'.html',original_byte_length,repeat('9',64),
+    '2026-12-03T10:01:00Z',original_content_type,expected_depth,observed_depth,
+    jsonb_set(observations,'{0,title}','"Fixture Different Version"'::jsonb),
+    parser_version,method_revision,native_period_authority,provider_week_ending_date,'2026-12-03T10:01:00Z'
+  from platform_private.charts2_capture_receipts_v1 where id=receipt_id
+  returning id into receipt_id;
+  receipts:=jsonb_set(receipts,'{0}',jsonb_build_object('receipt_id',receipt_id,'original_sha256',repeat('9',64)));
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='apple_ke' and x.v->>'state'='conflict' and x.v->>'recording_id' is null)
+  then raise exception 'charts2_determination_changed_label_not_held';end if;
+
+  -- Atomic split: move one exact no-ID source appearance from old to new
+  -- recording. Each revision has its own display assertions and provenance.
+  split_appearance:=appearances->3;
+  evidence:=(appearances->1)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+    jsonb_build_array(
+      (changes->0)||jsonb_build_object('recording_id',recording,'expected_event_id',event_id,
+        'appearances',appearances-3,'assertions',jsonb_set(jsonb_set(assertions,'{0,evidence}',evidence),'{1,evidence}',evidence)),
+      (changes->0)||jsonb_build_object('appearances',jsonb_build_array(split_appearance),'assertions',assertions)
+    ));
+  execute 'reset role';
+  select (v->>'recording_id')::uuid,(v->>'event_id')::uuid into split_recording,split_event
+    from jsonb_array_elements(result->'events') x(v) where v->>'recording_id'<>recording::text;
+  select (v->>'event_id')::uuid into event_id from jsonb_array_elements(result->'events') x(v) where v->>'recording_id'=recording::text;
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if split_recording is null or not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='shazam_ke' and x.v->>'recording_id'=split_recording::text)
+  then raise exception 'charts2_determination_atomic_split_failed';end if;
+  -- Registry association is optional and separately permissioned; it changes
+  -- the existing stable recording's revision, never inserts a Registry Track.
+  -- This Track exists only as an explicit verifier fixture.
+  insert into public.registry_tracks(id,slug,title,normalized_title,isrc,status)
+  values(canonical,'wk-charts2-determination-fixture','Fixture Recording 1',
+    'fixture recording 1','ZZAAA2600001','active');
+  evidence:=(appearances->1)-'reuse'||jsonb_build_object('kind','receipt_observation');
+  changes:=jsonb_build_array((changes->0)||jsonb_build_object('recording_id',recording,
+    'expected_event_id',event_id,'canonical_track_id',canonical,'appearances',appearances-3,
+    'assertions',jsonb_set(jsonb_set(assertions,'{0,evidence}',evidence),'{1,evidence}',evidence)));
+  execute 'set local role authenticated';
+  begin
+    perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+    raise exception 'charts2_registry_association_without_authority_allowed';
+  exception when insufficient_privilege then
+    if sqlerrm<>'charts2_determination_registry_authority_required' then raise;end if;
+  end;
+  execute 'reset role';
+  insert into public.user_role_assignments(user_id,role_key,status)
+    values(actor,'registry_editor','active');
+  execute 'set local role authenticated';
+  result:=public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,changes);
+  execute 'reset role';
+  if result->'events'->0->>'recording_id' is distinct from recording::text
+     or result->'events'->0->>'revision' is distinct from '3'
+  then raise exception 'charts2_determination_registry_adoption_identity_changed';end if;
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if not exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'recording_id'=recording::text and x.v->>'canonical_track_id'=canonical::text)
+     or exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+       where x.v->>'recording_id'=recording::text and x.v->>'canonical_track_id' is distinct from canonical::text)
+  then raise exception 'charts2_determination_registry_adoption_projection_failed';end if;
+  -- Revoke the independently split recording; the original fixture remains.
+  execute 'set local role authenticated';
+  perform public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),receipts,
+    jsonb_build_array((changes->0)||jsonb_build_object('recording_id',split_recording,'expected_event_id',split_event,
+      'canonical_track_id',null,'state','revoked','appearances','[]'::jsonb,'assertions','[]'::jsonb)));
+  execute 'reset role';
+  snapshot:=public.charts2_recording_determination_snapshot_v1();
+  if exists(select 1 from jsonb_array_elements(snapshot->'determination_snapshot'->'resolutions') x(v)
+    where x.v->>'source_key'='shazam_ke')
+  then raise exception 'charts2_determination_revocation_not_applied';end if;
+  if (select count(*) from platform_private.charts2_recording_determination_events_v1)<>5
+  then raise exception 'charts2_determination_revision_count_wrong';end if;
+  raise notice 'WK_CHARTS2_DETERMINATION_SQL_PERSISTENCE=PASS (synthetic rollback-only, role emulation)';
+end
+$determination$;
+\if :{?charts2_determination_fixture_output}
+\pset format unaligned
+\pset tuples_only on
+select 'WK_CHARTS2_DETERMINATION_FIXTURE_JSON='||current_setting('charts2.determination_fixture_snapshot');
+\endif
+rollback;
+\echo WK_CHARTS2_DETERMINATION_ROLLBACK=PASS

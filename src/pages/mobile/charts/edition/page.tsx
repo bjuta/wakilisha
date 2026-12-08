@@ -28,6 +28,7 @@ import {
   getCanonicalChartPathFromSlugs,
 } from "@/services/chartsPublic/chartRoutes";
 import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
+import { ChartEditionMethodology } from "@/components/charts/ChartEditionMethodology";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
 import { enrichChartEntriesWithPlaybackData } from "@/services/chartsPublic/playbackEnrichment";
@@ -562,8 +563,8 @@ export default function MobileChartEdition() {
       <div className="grid grid-cols-3 gap-px border-y border-[var(--wk-border)]" style={{ background: "var(--wk-border)" }}>
         {[
           { label: "Positions", value: edition.totalEntries },
-          { label: "Artists", value: edition.totalArtists },
-          { label: "New", value: edition.newEntries },
+          { label: edition.recordingGoverned ? "Artist credits" : "Artists", value: edition.totalArtists },
+          { label: edition.recordingGoverned ? "Arrivals" : "New", value: edition.comparisonAvailable === false ? "N/A" : edition.newEntries + (edition.recordingGoverned ? edition.reEntries : 0) },
         ].map((s) => (
           <div key={s.label} className="bg-[var(--wk-surface)] px-3 py-3.5 text-center">
             <div className="text-[20px] font-black tabular-nums text-[var(--wk-brand)]">{s.value}</div>
@@ -571,6 +572,8 @@ export default function MobileChartEdition() {
           </div>
         ))}
       </div>
+
+      <ChartEditionMethodology edition={edition} />
 
       {/* ══ ARCHIVE CAROUSEL ════════════════════════════════════════════ */}
       {archive && (archive.previous.length > 0 || archive.latest) && (
@@ -740,6 +743,8 @@ export default function MobileChartEdition() {
                   artistNames={entry.artistNames}
                   artistSlugs={entry.artistSlugs}
                   movement={entry.movement}
+                  recordingGoverned={entry.recordingGoverned}
+                  comparisonAvailable={entry.comparisonAvailable}
                   movementAmount={entry.movementAmount ?? undefined}
                   previousRank={entry.previousRank}
                   weeksOnChart={entry.weeksOnChart}
