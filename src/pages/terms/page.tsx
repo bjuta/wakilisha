@@ -1,16 +1,19 @@
 import { useScrollRevealElements } from "@/hooks/useScrollReveal";
-import { useEffect, useRef } from "react";
+import { lazy, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import TermsV2Review, { TermsV2Document } from "./TermsV2Review";
 import { TERMS_V2_RELEASE } from "@/services/legal/termsRelease";
+
+const TermsV2Document = import.meta.env.DEV || __WK_TERMS_V2_ENACTED__
+  ? lazy(() => import("./TermsV2Review").then(module => ({ default: module.TermsV2Document })))
+  : null;
 
 export default function TermsPage() {
   const [params] = useSearchParams();
   // Keep the existing legal text available by its actual published date.
   // The canonical route remains on this text until a separately accepted enactment.
   if (params.get("version") === "2026-06-19") return <PreviousTermsPage />;
-  if (import.meta.env.DEV && params.get("review") === "2.0") return <TermsV2Review />;
-  if (TERMS_V2_RELEASE) return <TermsV2Document effectiveDate={TERMS_V2_RELEASE.effectiveDate} />;
+  if (import.meta.env.DEV && TermsV2Document && params.get("review") === "2.0") return <TermsV2Document />;
+  if (__WK_TERMS_V2_ENACTED__ && TERMS_V2_RELEASE && TermsV2Document) return <TermsV2Document effectiveDate={TERMS_V2_RELEASE.effectiveDate} />;
   return <PreviousTermsPage />;
 }
 
