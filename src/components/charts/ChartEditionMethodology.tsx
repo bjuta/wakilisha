@@ -16,6 +16,7 @@ export function ChartEditionMethodology({edition}:{edition:ChartEditionViewModel
   return <section aria-label="Chart methodology and sources" className="border-b border-[var(--wk-divider)] px-4 py-5 sm:px-6">
     <h2 className="text-[14px] font-bold text-[var(--wk-text)]">How this chart is ranked</h2>
     <p className="mt-2 text-[13px] leading-relaxed text-[var(--wk-text-muted)]">{edition.methodology}</p>
+    {edition.historicalSnapshot===true&&<p className="mt-2 text-[13px] font-semibold leading-relaxed text-[var(--wk-text)]">Retrospective edition dated {edition.date}. Published {observationTime(edition.publishedAt??null)} EAT. The original source collection dates below are retained; this is not a claim that each provider measured the week ending on the edition date.</p>}
     {edition.comparisonAvailable===false && <p className="mt-2 text-[12px] text-[var(--wk-text-muted)]">Rank changes are not shown because there is no comparable previous edition.</p>}
     <WkDisclosure summary="Source coverage and observation dates" triggerClassName="mt-3 min-h-11 text-left text-[13px] font-semibold text-[var(--wk-text)]" contentClassName="mt-2">
       {edition.sourceCoverage?.length===5 ? <div className="divide-y divide-[var(--wk-divider)]">

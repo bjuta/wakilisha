@@ -12,6 +12,7 @@ import { WkSelect } from "@/components/design-system/primitives/Select";
 import { WkSearchField } from "@/components/design-system/primitives/Field";
 import { WkUploadField } from "@/components/design-system/primitives/UploadField";
 import { WkButton } from "@/components/design-system/primitives/Button";
+import { WkDatePicker } from "@/components/design-system/primitives/DateTimePicker";
 import { WkStateBadge } from "@/components/design-system/primitives/StateBadge";
 import { chooseRecordingDraft, type RecordingReviewView } from "./RecordingReviewSheet";
 import { RecordingReviewPanel } from "./RecordingReviewPanel";
@@ -74,9 +75,10 @@ type ReleaseDisclosure = {confirmed_candidates:number;resolved_appearances:numbe
 type ReleaseReceipt = {source_key:SourceKey;observed_at:string;provider_updated_at:string|null;provider_week_ending_date:string|null};
 type ExactRelease = {input_sha256:string;ranking_sha256:string;ranking:ReleaseRank[];disclosure:ReleaseDisclosure;source_receipts:ReleaseReceipt[]};
 type PrivateFrozenEdition = ExactRelease & {id:string;public_edition_id:string;frozen_at:string;previous_freeze_id:string|null};
-type WorkflowRead = {freeze:PrivateFrozenEdition|null;edition?:{id:string;date:string;status:"draft"|"published"|"withdrawn"}|null;fresh?:boolean;hold?:string|null;can_publish:false;release_controls_enabled?:boolean;publisher_authorized?:boolean;recent_freezes?:Array<{id:string;frozen_at:string;date:string|null;status:string|null}>};
+type WorkflowRead = {historical_ready?:boolean;historical_hold?:string|null;historical_snapshot?:boolean;historical_date_min?:string|null;historical_date_max?:string|null;freeze:PrivateFrozenEdition|null;edition?:{id:string;date:string;status:"draft"|"published"|"withdrawn"}|null;fresh?:boolean;hold?:string|null;can_publish:false;release_controls_enabled?:boolean;publisher_authorized?:boolean;recent_freezes?:Array<{id:string;frozen_at:string;date:string|null;status:string|null}>};
 const FREEZE_APPROVAL="I approve freezing this exact 100-recording private chart candidate under Governed Editorial Closure v1. It will not publish.";
 const PUBLISH_APPROVAL="I approve publishing this exact Kenya Top 100 edition.";
+const HISTORICAL_APPROVAL="I approve publishing this exact retrospective Kenya Top 100 edition using the disclosed historical evidence dates.";
 const WITHDRAW_APPROVAL="I approve withdrawing this exact Kenya Top 100 edition.";
 const RELEASE_DIGEST=/^[a-f0-9]{64}$/;
 const RELEASE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -87,8 +89,9 @@ function assertExactRelease(value:ExactRelease) {
 function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blocked:boolean;busy:string;canReview:boolean;canPublish:boolean;operate:(key:string,fn:()=>Promise<void>)=>Promise<void>}) {
   const [read,setRead]=useState<WorkflowRead|null>(null);
   const [candidate,setCandidate]=useState<(ExactRelease & {previous:string|null})|null>(null);
-  const [consent,setConsent]=useState<"freeze"|"publish"|"withdraw"|null>(null);
+  const [consent,setConsent]=useState<"freeze"|"publish"|"publish_history"|"withdraw"|null>(null);
   const [selection,setSelection]=useState("");
+  const [historicalDate,setHistoricalDate]=useState("");
   const disabled=blocked||!!busy;
   const getRead=async(id?:string)=>{
     const response=await invokeStudio("studio_recording_workflow",{action:"read",...(id?{freeze_id:id}:{})});
@@ -96,7 +99,7 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
     if(response.state!=="private_recording_workflow"||!result||result.can_publish!==false)throw new Error("Private edition readback is unavailable.");
     if(result.freeze){assertExactRelease(result.freeze);if(!RELEASE_UUID.test(result.freeze.id)||!/^charts2-recording-[a-f0-9]{64}$/.test(result.freeze.public_edition_id)||(id&&result.freeze.id!==id))throw new Error("Private edition readback differs.");}
     if(result.edition&&(!result.freeze||result.edition.id!==result.freeze.public_edition_id||!/^\d{4}-\d{2}-\d{2}$/.test(result.edition.date)||!["draft","published","withdrawn"].includes(result.edition.status)))throw new Error("Edition readback differs.");
-    setRead(result);setSelection(result.freeze?.id??"");return result;
+    setRead(result);setSelection(result.freeze?.id??"");setHistoricalDate(result.edition?.date??"");return result;
   };
   const loadFreeze=(id?:string)=>void operate("read-private-freeze",async()=>{setConsent(null);setCandidate(null);setRead(null);await getRead(id);});
   const reviewCurrent=()=>void operate("review-private-candidate",async()=>{
@@ -117,16 +120,17 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
     if(!RELEASE_UUID.test(response.result?.id??"")||response.result.input_sha256!==candidate.input_sha256||response.result.ranking_sha256!==candidate.ranking_sha256||response.result.can_publish!==false)throw new Error("Freeze readback differs. Read the latest private freeze before retrying.");
     setCandidate(null);setRead(null);await getRead(response.result.id);
   });
-  const change=(action:"stage"|"publish"|"withdraw")=>void operate("edition-"+action,async()=>{
+  const change=(action:"stage"|"stage_history"|"publish"|"publish_history"|"withdraw")=>void operate("edition-"+action,async()=>{
     const frozen=read?.freeze,edition=read?.edition;
     if(!frozen||candidate||blocked)throw new Error("Read the exact frozen edition first.");
     if(action==="stage"&&(read?.fresh!==true||edition))throw new Error("A fresh unstaged private freeze is required.");
-    if(action!=="stage"&&(!edition||!canPublish||read?.release_controls_enabled!==true||read.publisher_authorized!==true||consent!==action||(action==="publish"?(edition.status!=="draft"||read.fresh!==true):edition.status!=="published")))throw new Error("Review and approve the exact edition first.");
+    if(action==="stage_history"&&(edition||!canPublish||read?.publisher_authorized!==true||read.historical_ready!==true||!/^\d{4}-\d{2}-\d{2}$/.test(historicalDate)))throw new Error("Choose the retrospective edition date first.");
+    if(action!=="stage"&&action!=="stage_history"&&(!edition||!canPublish||read?.release_controls_enabled!==true||read.publisher_authorized!==true||consent!==action||(action==="publish"?(edition.status!=="draft"||read.fresh!==true||read.historical_snapshot===true):action==="publish_history"?(edition.status!=="draft"||read.historical_snapshot!==true||read.historical_ready!==true):edition.status!=="published")))throw new Error("Review and approve the exact edition first.");
     setConsent(null);
-    const response=await invokeStudio("studio_recording_workflow",{action,freeze_id:frozen.id,input_sha256:frozen.input_sha256,ranking_sha256:frozen.ranking_sha256,...(action!=="stage"&&edition?{edition_date:edition.date,ack:action==="publish"?PUBLISH_APPROVAL:WITHDRAW_APPROVAL}:{})});
-    const status=action==="stage"?"draft":action==="publish"?"published":"withdrawn";
+    const response=await invokeStudio("studio_recording_workflow",{action,freeze_id:frozen.id,input_sha256:frozen.input_sha256,ranking_sha256:frozen.ranking_sha256,...(action==="stage_history"?{edition_date:historicalDate}:action!=="stage"&&edition?{edition_date:edition.date,ack:action==="publish_history"?HISTORICAL_APPROVAL:action==="publish"?PUBLISH_APPROVAL:WITHDRAW_APPROVAL}:{})});
+    const status=action==="stage"||action==="stage_history"?"draft":action==="publish"||action==="publish_history"?"published":"withdrawn";
     if(response.result?.id!==frozen.public_edition_id||response.result.status!==status)throw new Error("Edition write readback differs. Read the frozen edition before retrying.");
-    setRead(null);const updated=await getRead(frozen.id);if(updated.edition?.status!==status)throw new Error("Edition readback differs. Refresh before another action.");
+    setRead(null);const updated=await getRead(frozen.id);if(updated.edition?.status!==status||((action==="stage_history"||action==="publish_history")&&updated.historical_snapshot!==true))throw new Error("Edition readback differs. Refresh before another action.");
   });
   const exact=candidate??read?.freeze;
   const edition=read?.edition;
@@ -168,8 +172,20 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
       <WkButton disabled={disabled||!canReview||consent!=="freeze"} onClick={freeze}>Freeze exact private candidate</WkButton>
     </WkSurface>}
     {!candidate&&read?.freeze&&<WkSurface className="space-y-3 p-4">
-      {!edition&&<><p className="text-[13px] text-wk-text-muted">{read.fresh?"Five-source evidence passes the freshness check. Staging creates a private draft only.":stale+" This private freeze cannot be staged for publication."}</p><WkButton disabled={disabled||read.fresh!==true} onClick={()=>change("stage")}>Stage private draft</WkButton></>}
-      {edition?.status==="draft"&&<><p className="text-[13px] text-wk-text-muted">Draft date: {edition.date}. {read.fresh?"Review the exact 100 recordings above. Publication makes this edition public.":stale}</p><WkCheckbox checked={consent==="publish"} onChange={v=>setConsent(v?"publish":null)}>I approve publishing this exact Kenya Top 100 edition on the stated edition date, with the disclosed uncertainty.</WkCheckbox><WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.fresh!==true||consent!=="publish"} onClick={()=>change("publish")}>Publish exact edition</WkButton></>}
+      {!edition&&<><p className="text-[13px] text-wk-text-muted">{read.fresh?"Five-source evidence passes the freshness check. Staging creates a private draft only.":stale+" This private freeze cannot be staged as a fresh edition."}</p><WkButton disabled={disabled||read.fresh!==true} onClick={()=>change("stage")}>Stage private draft</WkButton></>}
+      {!edition&&read.historical_ready===true&&canPublish&&read.publisher_authorized===true&&<>
+        <h3 className="text-[15px] font-black text-wk-text">Retrospective edition</h3>
+        <p className="text-[13px] text-wk-text-muted">Use the exact historical evidence above. This editorial date is not a provider week ending date. The actual collection dates and publication time will be disclosed. The later published edition remains unchanged.</p>
+        <WkDatePicker label="Retrospective edition date" value={historicalDate} onChange={setHistoricalDate} min={read.historical_date_min??undefined} max={read.historical_date_max??undefined} disabled={disabled}/>
+        <WkButton disabled={disabled||!historicalDate} onClick={()=>change("stage_history")}>Stage retrospective private draft</WkButton>
+      </>}
+      {edition?.status==="draft"&&read.historical_snapshot===true&&<>
+        <p className="text-[13px] text-wk-text-muted">Retrospective edition date: {edition.date}. The historical evidence dates above will remain unchanged. This will be publicly identified as a retrospective edition, not a newly collected weekly chart.</p>
+        {read.historical_ready!==true&&<p className="text-[13px] text-wk-warning">Historical release is held: {read.historical_hold??"Qualification unavailable"}.</p>}
+        <WkCheckbox checked={consent==="publish_history"} onChange={v=>setConsent(v?"publish_history":null)}>{HISTORICAL_APPROVAL} Edition date: {edition.date}.</WkCheckbox>
+        <WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.historical_ready!==true||consent!=="publish_history"} onClick={()=>change("publish_history")}>Publish retrospective edition</WkButton>
+      </>}
+      {edition?.status==="draft"&&read.historical_snapshot!==true&&<><p className="text-[13px] text-wk-text-muted">Draft date: {edition.date}. {read.fresh?"Review the exact 100 recordings above. Publication makes this edition public.":stale}</p><WkCheckbox checked={consent==="publish"} onChange={v=>setConsent(v?"publish":null)}>I approve publishing this exact Kenya Top 100 edition on the stated edition date, with the disclosed uncertainty.</WkCheckbox><WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.fresh!==true||consent!=="publish"} onClick={()=>change("publish")}>Publish exact edition</WkButton></>}
       {edition?.status==="published"&&<><p className="text-[13px] text-wk-text-muted">This edition is published. Withdrawal hides it from public chart readers and preserves its recorded ranking. Withdrawal cannot be undone by republishing the same edition.</p><WkCheckbox checked={consent==="withdraw"} onChange={v=>setConsent(v?"withdraw":null)}>I approve withdrawing this exact Kenya Top 100 edition.</WkCheckbox><WkButton variant="ghost" disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||consent!=="withdraw"} onClick={()=>change("withdraw")}>Withdraw exact edition</WkButton></>}
       {edition?.status==="withdrawn"&&<p className="text-[13px] text-wk-text-muted">This edition was withdrawn. Its immutable ranking is retained. Prepare a subsequent qualified edition to recover public operation.</p>}
     </WkSurface>}

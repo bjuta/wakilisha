@@ -55,6 +55,8 @@ export interface ChartEditionViewModel {
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
   sourceCoverage?: ChartSourceCoverage[];
+  historicalSnapshot?: boolean;
+  publishedAt?: string | null;
   newEntries: number;
   reEntries: number;
   methodology: string;
@@ -397,6 +399,8 @@ export function toChartEditionViewModel(
     recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",
     comparisonAvailable: edition.comparisonAvailable,
     sourceCoverage: edition.sourceCoverage,
+    historicalSnapshot: edition.historicalSnapshot,
+    publishedAt: edition.publishedAt,
     methodology: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2"
       ? "Kenya Top 100 ranks independently reviewed recordings using weighted positions from five Kenya sources. Points measure chart presence, not combined streams. Source observation dates and native periods may differ."
       : `Methodology ${family.methodologyVersion ?? family.defaultScoringModel}: ranked from WAKILISHA chart source data with immutable edition partitioning and preserved source provenance.`,
