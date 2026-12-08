@@ -2,16 +2,7 @@ import { supabase } from "@/lib/supabase";
 import document from "@/pages/terms/documents/terms-v2.0.json";
 import documentBytes from "@/pages/terms/documents/terms-v2.0.json?raw";
 
-export type TermsRelease = {
-  version: "2.0";
-  documentSha256: string;
-  effectiveAt: string;
-  effectiveDate: string;
-};
-
-// Deliberately inactive. Set only from the accepted enactment record, and
-// bind the same version, digest, operator and effective instant in SQL.
-export const TERMS_V2_RELEASE: TermsRelease | null = null;
+import type { TermsRelease } from "./termsRelease";
 
 export type TermsReceipt = {
   user_id: string;
