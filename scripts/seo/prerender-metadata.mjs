@@ -49,6 +49,13 @@ const STATIC_ROUTES = {
     ogType: "website",
     kind: "collection",
   },
+  "/charts/methodology": {
+    title: "Chart methodology",
+    description: "Understand what the WAKILISHA Kenya Top 100 measures, how rankings are determined and how to interpret chart history.",
+    robots: "index, follow",
+    ogType: "website",
+    kind: "utility",
+  },
   "/charts": {
     title: "African music charts",
     description: "Explore WAKILISHA charts across African music scenes, markets, artists, tracks, and releases.",

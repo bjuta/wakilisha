@@ -6,7 +6,7 @@ import { PlayableArtwork } from "@/components/design-system/music/PlayableArtwor
 import { ChartMovement } from "@/components/design-system/music/ChartMovement";
 import { ChartRowExpandedPanel } from "@/components/design-system/music/ChartRowExpandedPanel";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
-import { trackUrl } from "@/utils/trackUrl";
+import { getChartRecordingPath } from "@/components/charts/ChartRecordingLink";
 
 export interface ChartRowProps {
   rank: number;
@@ -79,6 +79,7 @@ export function ChartRow({
   const { currentTrack, isPlaying, playTrack } = usePlayer();
   const [isExpanded, setIsExpanded] = useState(false);
 
+  const recordingPath = getChartRecordingPath(registryTrackId, slug, artistSlugs);
   const trackId = slug || `${title}-${artist}`.toLowerCase().replace(/\s+/g, "-");
   const isCurrentTrack = currentTrack?.id === trackId;
   const isTop3 = rank <= 3;
@@ -90,7 +91,7 @@ export function ChartRow({
     e.stopPropagation();
     if (!playable) return;
     if (onPlay) { onPlay(); return; }
-    const track = { id: trackId, registryTrackId, title, artist, artworkUrl, isPlayable: playable, source, previewUrl, trackSlug: slug };
+    const track = { id: trackId, registryTrackId, title, artist, artworkUrl, isPlayable: playable, source, previewUrl, trackSlug: recordingPath ? slug : undefined };
     playTrack(track, [track], playSource);
   };
 
@@ -196,9 +197,9 @@ export function ChartRow({
         {/* Info */}
         <div className="min-w-0 flex-1">
           <div className="mb-0.5 flex min-w-0 items-start gap-2">
-            {slug && registryTrackId && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(registryTrackId) ? (
+            {recordingPath ? (
               <Link
-                to={trackUrl(slug, artistSlugs)}
+                to={recordingPath}
                 onClick={(e) => e.stopPropagation()}
                 className="min-w-0 flex-1 line-clamp-2 text-[14px] font-bold leading-tight text-[var(--wk-text)] hover:underline md:line-clamp-1"
               >

@@ -190,7 +190,8 @@ const directLazyImports = [
  *
  * The current authority is therefore 73 direct lazy imports.
  */
-const expectedDirectLazyImportCount = 73;
+// Engineering Software adds one shared methodology page.
+const expectedDirectLazyImportCount = 74;
 
 if (
   directLazyImports.length !==
@@ -276,6 +277,7 @@ for (const requiredModule of [
   "../pages/posts/detail/page",
   "../pages/music/page",
   "../pages/charts/edition/page",
+  "../pages/charts/methodology/page",
   "../pages/magazine/article/page",
   "../pages/mobile/magazine/article/page",
   "../pages/releases/detail/page",
@@ -466,7 +468,8 @@ const routePaths = [
  * Video paths, and the two public Video paths reproduces the exact 143-path
  * preserved pre-M1 sequence.
  */
-const expectedRoutePathCount = 161;
+const expectedRoutePathCount = 162;
+const publicChartMethodologyPath = "/charts/methodology";
 const publicAudioIndexPath = "/audio";
 const publicAudioPath = "/audio/:slug";
 const publicShowIndexPath = "/shows";
@@ -530,6 +533,7 @@ for (const retiredTrackIdentityPath of [
 }
 
 for (const [routePath, label] of [
+  [publicChartMethodologyPath, "Chart Methodology"],
   [publicAudioIndexPath, "Audio Directory"],
   [publicAudioPath, "Standalone Audio"],
   [publicShowIndexPath, "Show Directory"],
@@ -570,6 +574,7 @@ if (
 
 const preM1RoutePaths = routePaths.filter(
   (routePath) =>
+    routePath !== publicChartMethodologyPath &&
     routePath !== publicAudioIndexPath &&
     routePath !== publicAudioPath &&
     routePath !== publicShowIndexPath &&

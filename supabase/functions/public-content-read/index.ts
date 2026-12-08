@@ -824,8 +824,11 @@ function isGovernedRecordingEdition(e: any) {
 function publicEditionSlug(e: any) {
   return isGovernedRecordingEdition(e) ? String(e.edition_date) : String(e.edition_slug);
 }
+function publicEditionLabel(e: any) {
+  return isGovernedRecordingEdition(e) ? "Kenya Top 100" : String(e.edition_label || "");
+}
 function buildEditionSummary(e: any) {
-  return { id: publicEditionSlug(e), slug: publicEditionSlug(e), label: String(e.edition_label), date: String(e.edition_date), periodStart: e.period_start || null, periodEnd: e.period_end || null, entryCount: e.entry_count || 0,
+  return { id: publicEditionSlug(e), slug: publicEditionSlug(e), label: publicEditionLabel(e), date: String(e.edition_date), periodStart: e.period_start || null, periodEnd: e.period_end || null, entryCount: e.entry_count || 0,
     ...(isGovernedRecordingEdition(e) ? {methodologyVersion:e.methodology_version,scoringPolicyVersion:e.scoring_policy_version,eligibilityRulesVersion:e.eligibility_policy_version} : {}) };
 }
 function buildEntryItem(e: any) {
@@ -2769,9 +2772,9 @@ Deno.serve(async (req) => {
         : { data: [] };
       const editionIds = [...new Set((chartEntriesList ?? []).map((e: any) => String(e.edition_id)).filter(Boolean))];
       let editionMetaBySlug = new Map<string, { editionLabel: string; familySlug: string; slug: string; date: string }>();
-      if (editionIds.length > 0) { const { data: editionRows } = await supabase.from("wk_chart_editions_v2").select("id, edition_slug, edition_label, edition_date, program_id").in("id", editionIds).eq("status", "published"); const programIds = [...new Set((editionRows ?? []).map((e: any) => String(e.program_id)).filter(Boolean))]; if (programIds.length > 0) { const { data: programRows } = await supabase.from("wk_chart_programs_v2").select("id, public_slug").in("id", programIds); const publicSlugByProgram = new Map((programRows ?? []).map((p: any) => [String(p.id), String(p.public_slug)])); for (const ed of (editionRows ?? [])) { editionMetaBySlug.set(String(ed.id), { editionLabel: String(ed.edition_label || publicEditionSlug(ed)), familySlug: publicSlugByProgram.get(String(ed.program_id)) || "", slug: publicEditionSlug(ed), date: String(ed.edition_date) }); } } }
+      if (editionIds.length > 0) { const { data: editionRows } = await supabase.from("wk_chart_editions_v2").select("id, edition_slug, edition_label, edition_date, program_id").in("id", editionIds).eq("status", "published"); const programIds = [...new Set((editionRows ?? []).map((e: any) => String(e.program_id)).filter(Boolean))]; if (programIds.length > 0) { const { data: programRows } = await supabase.from("wk_chart_programs_v2").select("id, public_slug").in("id", programIds); const publicSlugByProgram = new Map((programRows ?? []).map((p: any) => [String(p.id), String(p.public_slug)])); for (const ed of (editionRows ?? [])) { editionMetaBySlug.set(String(ed.id), { editionLabel: publicEditionLabel(ed) || publicEditionSlug(ed), familySlug: publicSlugByProgram.get(String(ed.program_id)) || "", slug: publicEditionSlug(ed), date: String(ed.edition_date) }); } } }
       let editionLabelsAll: string[] = [];
-      if (chartEntriesList && chartEntriesList.length > 0) { const editionIdsArr = [...new Set((chartEntriesList as any[]).map((e: any) => String(e.edition_id)).filter(Boolean))]; if (editionIdsArr.length > 0) { const { data: editionRowsRaw } = await supabase.from("wk_chart_editions_v2").select("id, edition_label").in("id", editionIdsArr); const elm2 = new Map((editionRowsRaw ?? []).map((e: any) => [String(e.id), String(e.edition_label || "")])); editionLabelsAll = [...new Set((chartEntriesList as any[]).map((e: any) => elm2.get(String(e.edition_id)) || "").filter(Boolean))]; } }
+      if (chartEntriesList && chartEntriesList.length > 0) { const editionIdsArr = [...new Set((chartEntriesList as any[]).map((e: any) => String(e.edition_id)).filter(Boolean))]; if (editionIdsArr.length > 0) { const { data: editionRowsRaw } = await supabase.from("wk_chart_editions_v2").select("id, program_id, edition_label").in("id", editionIdsArr); const elm2 = new Map((editionRowsRaw ?? []).map((e: any) => [String(e.id), publicEditionLabel(e)])); editionLabelsAll = [...new Set((chartEntriesList as any[]).map((e: any) => elm2.get(String(e.edition_id)) || "").filter(Boolean))]; } }
       const { data: historyEntries } = publishedChartIds.length > 0
         ? await supabase.from("wk_chart_entries_v2").select("rank, edition_id, movement, release_date").eq("canonical_track_id", trackId).in("edition_id", publishedChartIds).order("rank", { ascending: true })
         : { data: [] };

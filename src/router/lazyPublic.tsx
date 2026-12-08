@@ -101,6 +101,10 @@ export const ChartsDirectory = lazy(
   () => import("../pages/charts/directory/page"),
 );
 
+export const ChartMethodologyPage = lazy(
+  () => import("../pages/charts/methodology/page"),
+);
+
 export const ChartEdition = lazy(
   () => import("../pages/charts/edition/page"),
 );

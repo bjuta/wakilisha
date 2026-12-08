@@ -1053,7 +1053,7 @@ export default function ChartsDirectory() {
                 <i className="ri-shield-check-line text-lg" />
               </div>
               <div>
-                <div className="text-[13px] font-bold text-[var(--wk-text)] mb-1">How the charts work</div>
+                <Link to="/charts/methodology" className="block text-[13px] font-bold text-[var(--wk-text)] mb-1 hover:underline">How the charts work</Link>
                 <div className="text-[12px] leading-relaxed text-[var(--wk-text-muted)] max-w-[640px]">
                   {activeEdition?.recordingGoverned ? TOP100_METHODOLOGY : "Rankings reflect the evidence available for each edition. Coverage and reporting periods may differ."}
                 </div>

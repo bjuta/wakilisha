@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { WkIcon } from "@/components/design-system/Icon";
 import { supabase } from "@/lib/supabase";
+import { getChartFamilies, getChartEditionEntries } from "@/services/chartsPublic/client";
 import type { BriefingSectionItem, BriefingContentSection } from "@/services/briefingService";
 import {
   EMAIL_BRIEFING_TEMPLATE_PROFILES,
@@ -259,23 +260,20 @@ async function searchReleases(query: string): Promise<SearchResult[]> {
 }
 
 async function searchCharts(query: string): Promise<SearchResult[]> {
-  const { data: editions } = await supabase.from("wk_chart_editions_v2").select("id, slug").eq("status", "published").order("edition_date", { ascending: false }).limit(1);
-  if (!editions || editions.length === 0) return [];
-  const editionId = editions[0].id;
-  const editionSlug = editions[0].slug;
-  const q = query.trim();
-  let request = supabase.from("wk_chart_entries_v2").select("id, track_slug, track_title, artist_name, artwork_url, rank, movement, previous_rank").eq("edition_id", editionId).order("rank").limit(40);
-  if (q) request = request.or(`track_title.ilike.%${q}%,artist_name.ilike.%${q}%`);
-  const { data } = await request;
-  return (data ?? []).map((e: any) => {
-    const movementAmount = e.previous_rank != null && e.previous_rank > 0 ? Math.abs(e.previous_rank - e.rank) : 0;
-    return {
-      id: e.id, slug: e.track_slug ?? "", type: "charts" as PickerEntityType,
-      title: e.track_title ?? "", subtitle: e.artist_name ?? "",
-      imageUrl: e.artwork_url ?? undefined, meta: `#${e.rank} · ${e.movement ?? "same"}`,
-      raw: { slug: e.track_slug ?? "", track_title: e.track_title ?? "", artist_name: e.artist_name ?? "", rank: e.rank ?? 0, movement: e.movement ?? "same", movementAmount, artwork_url: e.artwork_url ?? undefined, edition_slug: editionSlug },
-    };
-  });
+  const { data: { editions } } = await getChartFamilies();
+  const latest = [...editions].sort((a,b) => b.date.localeCompare(a.date))[0];
+  if (!latest) return [];
+  const { data: entries } = await getChartEditionEntries(latest.familyId, latest.slug);
+  const q = query.trim().toLocaleLowerCase();
+  const editionPath = `${latest.familyId}/${latest.slug}`;
+  return entries.filter(e => !q || `${e.trackTitle} ${e.artistNames.join(", ")}`.toLocaleLowerCase().includes(q)).slice(0,40).map(e => ({
+    id: e.id, slug: e.id, type: "charts" as PickerEntityType,
+    title: e.trackTitle, subtitle: e.artistNames.join(", "),
+    imageUrl: e.artworkUrl ?? undefined, meta: `#${e.rank} · ${e.movement}`,
+    raw: { slug: e.id, track_title: e.trackTitle, artist_name: e.artistNames.join(", "), rank: e.rank,
+      movement: e.movement, movementAmount: e.previousRank && e.previousRank > 0 ? Math.abs(e.previousRank-e.rank) : undefined,
+      artwork_url: e.artworkUrl ?? undefined, edition_slug: editionPath },
+  }));
 }
 
 async function searchGuides(query: string): Promise<SearchResult[]> {
