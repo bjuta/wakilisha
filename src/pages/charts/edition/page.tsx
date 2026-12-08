@@ -659,7 +659,6 @@ export default function ChartEdition() {
 
       {/* ═══════════════════════ CONTENT BODY ═══════════════════════ */}
       <div className="chart-page-body">
-        <ChartEditionMethodology edition={edition} />
 
         {/* ── Archive Carousel ── */}
         {archive.previous.length > 0 && (
@@ -1092,6 +1091,8 @@ export default function ChartEdition() {
           onJumpTo={handleJumpTo}
           familyLabel={familyLabel}
         />
+
+        <ChartEditionMethodology edition={edition} />
 
         {/* ── Newsletter ── */}
         <section className="chart-reveal">

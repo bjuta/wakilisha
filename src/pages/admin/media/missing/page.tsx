@@ -145,16 +145,6 @@ const ENTITY_DEFS: EntityQueryDef[] = [
     missingRole: "artwork",
     priority: "low",
   },
-  {
-    table: "wk_chart_entries_v2",
-    fkColumn: "artwork_image_id",
-    urlColumn: "artwork_url",
-    slugColumn: "slug",
-    labelColumn: "title",
-    entityType: "chart_v2",
-    missingRole: "artwork",
-    priority: "low",
-  },
 ];
 
 export default function AdminMissingImagesPage() {

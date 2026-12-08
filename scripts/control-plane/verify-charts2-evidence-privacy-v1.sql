@@ -740,13 +740,13 @@ BEGIN
 END $fixture$;
 
 DO $proof$
-DECLARE owner_id uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid(); other_id uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid();
+DECLARE owner_id uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid(); other_id uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid(); reader_id uuid:=gen_random_uuid();
  f platform_private.charts2_private_freezes_v1%rowtype; prior_f platform_private.charts2_private_freezes_v1%rowtype;
  current_id uuid; prior_id uuid; duplicate_id uuid; duplicate_f platform_private.charts2_private_freezes_v1%rowtype; eid text; prior_eid text; result jsonb; p jsonb; report jsonb; tbl text; edition_day date; old_obs timestamptz; obs timestamptz:=transaction_timestamp()-interval '1 minute';
 BEGIN
  IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE program_id='top100' AND status IN ('published','withdrawn')) THEN RAISE EXCEPTION 'projection_fixture_expected_empty_top100'; END IF;
  IF has_function_privilege('anon','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR has_function_privilege('authenticated','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR NOT has_function_privilege('service_role','public.charts2_public_recording_projection_v2(text)','EXECUTE') THEN RAISE EXCEPTION 'projection_acl_invalid'; END IF;
- INSERT INTO auth.users(id) VALUES(owner_id),(other_id);
+ INSERT INTO auth.users(id) VALUES(owner_id),(other_id),(reader_id);
  INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES(owner_session,owner_id,transaction_timestamp(),transaction_timestamp()),(other_session,other_id,transaction_timestamp(),transaction_timestamp());
  INSERT INTO public.user_role_assignments(user_id,role_key,status) VALUES(owner_id,'super_admin','active'),(owner_id,'chart_editor_global','active'),(other_id,'chart_editor_global','active');
  current_id:=pg_temp.wk_projection_fixture_freeze(owner_id,obs,1);
@@ -780,12 +780,26 @@ BEGIN
  PERFORM set_config('request.jwt.claims','{"role":"anon"}',true);
  PERFORM set_config('request.jwt.claim.sub','',true);
  EXECUTE 'SET LOCAL ROLE anon';
- IF NOT EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 e WHERE e.id=eid AND NOT (e.rule_set_snapshot ?| ARRAY['freeze_id','input_sha256','ranking_sha256'])) THEN RAISE EXCEPTION 'projection_raw_row_privacy_invalid'; END IF;
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=eid) OR EXISTS(SELECT 1 FROM public.wk_chart_entries_v2 WHERE edition_id=eid) OR EXISTS(SELECT 1 FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid) THEN RAISE EXCEPTION 'projection_raw_row_privacy_invalid'; END IF;
  IF has_table_privilege('anon','public.admin_audit_events','SELECT') THEN
   IF EXISTS(SELECT 1 FROM public.admin_audit_events WHERE target_record_id=eid) THEN RAISE EXCEPTION 'projection_audit_privacy_invalid'; END IF;
  END IF;
  BEGIN PERFORM public.charts2_public_recording_projection_v2(eid);RAISE EXCEPTION 'projection_expected_anon_rpc_denial';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  EXECUTE 'RESET ROLE';
+ -- A normal registered reader may not use either the direct tables or the report.
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',reader_id)::text,true);
+ PERFORM set_config('request.jwt.claim.sub',reader_id::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=eid) OR EXISTS(SELECT 1 FROM public.wk_chart_entries_v2 WHERE edition_id=eid) OR EXISTS(SELECT 1 FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid) THEN RAISE EXCEPTION 'projection_raw_row_privacy_invalid'; END IF;
+ IF public.chart_get_edition_integrity_report(eid) IS NOT NULL THEN RAISE EXCEPTION 'projection_ordinary_report_leak'; END IF;
+ EXECUTE 'RESET ROLE';
+ -- The existing chart editor (not the founder) retains the authorized review reads.
+ PERFORM set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',other_id,'session_id',other_session)::text,true);
+ PERFORM set_config('request.jwt.claim.sub',other_id::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ IF (SELECT count(*) FROM public.wk_chart_editions_v2 WHERE id=eid)<>1 OR (SELECT count(*) FROM public.wk_chart_entries_v2 WHERE edition_id=eid)<>100 OR (SELECT count(*) FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid)<>5 OR public.chart_get_edition_integrity_report(eid) IS NULL THEN RAISE EXCEPTION 'projection_authorized_editor_read_invalid'; END IF;
+ EXECUTE 'RESET ROLE';
+ RAISE NOTICE 'WK_CHART_DISCLOSURE_FIXTURE_ROLES=PASS';
  PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
  PERFORM set_config('request.jwt.claim.sub','',true);
  report:=public.chart_get_edition_integrity_report(eid);
@@ -994,7 +1008,7 @@ BEGIN
  IF result->'idempotent' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'fixture_publish_replay_invalid'; END IF;
  EXECUTE 'RESET ROLE';
  EXECUTE 'SET LOCAL ROLE anon';
- IF (SELECT count(*) FROM public.wk_chart_editions_v2 WHERE id=e_id)<>1 OR (SELECT count(*) FROM public.wk_chart_entries_v2 WHERE edition_id=e_id)<>100 OR (SELECT count(*) FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id)<>5 THEN RAISE EXCEPTION 'fixture_public_read_invalid'; END IF;
+ IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_entries_v2 WHERE edition_id=e_id) OR EXISTS(SELECT 1 FROM public.wk_chart_source_coverage_v2 WHERE edition_id=e_id) THEN RAISE EXCEPTION 'fixture_public_read_invalid'; END IF;
  EXECUTE 'RESET ROLE';
  EXECUTE 'SET LOCAL ROLE service_role';
  result:=public.charts2_recording_workflow_v2(current_setting('charts2.ci_actor')::uuid,current_setting('charts2.ci_session')::uuid,'withdraw',synthetic,ih,f.ranking_sha256,NULL,edition_day,'I approve withdrawing this exact Kenya Top 100 edition.');

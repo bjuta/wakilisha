@@ -5,7 +5,7 @@ import { visibleWakilishaNavigation } from "@/components/navigation/wakilishaNav
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
+import { ChartRecordingLink, getChartRecordingPath } from "@/components/charts/ChartRecordingLink";
 import {
   describe,
   expect,
@@ -1834,7 +1834,23 @@ describe("public Chart entries without canonical Registry identity", () => {
     expect(runtime).not.toContain('.from("wk_chart_entries_v2")');
     expect(viewModels).toContain("entry.canonicalTrackId ? (normalizedSlug || entry.trackSlug)");
     expect(seo).toContain("linkedToRegistry && artistSlug && entry.trackSlug");
-    expect(chartRow).toContain("slug && registryTrackId");
+    expect(chartRow).toContain("getChartRecordingPath(registryTrackId, slug, artistSlugs)");
+    const expanded = readFileSync("src/components/design-system/music/ChartRowExpandedPanel.tsx", "utf8");
+    expect(expanded).toContain("getChartRecordingPath(registryTrackId, slug, artistSlugs)");
+    expect(expanded).toContain("{recordingPath && (");
+    expect(expanded).toContain("to={recordingPath}");
+    expect(expanded).not.toContain("to={trackUrl(");
+    expect(getChartRecordingPath(null, "chart-entry-2026-12-08-013", [])).toBeNull();
+    expect(getChartRecordingPath("11111111-1111-4111-8111-111111111111", "example-song", [])).toBeNull();
+    expect(getChartRecordingPath("11111111-1111-4111-8111-111111111111", "example-song", ["african-artist"])).toBe("/tracks/african-artist/example-song");
+    const disclosure = readFileSync("src/components/charts/ChartEditionMethodology.tsx", "utf8");
+    expect(disclosure).toContain("defaultExpanded={false}");
+    expect(disclosure).toContain('to="/charts/methodology"');
+    expect(router).toContain('path: "/charts/methodology"');
+    for (const pagePath of ["src/pages/charts/edition/page.tsx", "src/pages/mobile/charts/edition/page.tsx"]) {
+      const page = readFileSync(pagePath, "utf8");
+      expect(page.indexOf("<ChartEditionMethodology edition={edition} />")).toBeGreaterThan(page.lastIndexOf("<ChartRow"));
+    }
 
     for (const path of [
       "src/pages/charts/directory/page.tsx",

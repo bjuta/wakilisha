@@ -5,6 +5,12 @@ import { trackUrl } from "@/utils/trackUrl";
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export function getChartRecordingPath(registryTrackId: string | null | undefined, slug: string | undefined, artistSlugs: string[] = []): string | null {
+  if (!registryTrackId || !CANONICAL_UUID.test(registryTrackId) || !slug?.trim() || !artistSlugs[0]?.trim()) return null;
+  const path = trackUrl(slug, artistSlugs);
+  return /^\/tracks\/[a-z0-9-]+\/[a-z0-9-]+$/.test(path) ? path : null;
+}
+
 type ChartRecordingLinkProps = {
   registryTrackId?: string | null;
   slug: string;
@@ -29,14 +35,10 @@ export function ChartRecordingLink({
   onClick,
   inline = false,
 }: ChartRecordingLinkProps) {
-  if (
-    typeof registryTrackId === "string" &&
-    CANONICAL_UUID.test(registryTrackId) &&
-    typeof slug === "string" &&
-    slug.trim().length > 0
-  ) {
+  const path = getChartRecordingPath(registryTrackId, slug, artistSlugs);
+  if (path) {
     return (
-      <Link to={trackUrl(slug, artistSlugs)} className={className} onClick={onClick}>
+      <Link to={path} className={className} onClick={onClick}>
         {children}
       </Link>
     );

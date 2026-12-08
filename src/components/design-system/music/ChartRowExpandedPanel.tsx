@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ChartMovement } from "@/components/design-system/music/ChartMovement";
 import { Link } from "react-router-dom";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
-import { trackUrl } from "@/utils/trackUrl";
+import { getChartRecordingPath } from "@/components/charts/ChartRecordingLink";
 
 export interface ChartRowExpandedPanelProps {
   rank: number;
@@ -79,6 +79,7 @@ export function ChartRowExpandedPanel({
   genre,
   onDiscuss,
 }: ChartRowExpandedPanelProps) {
+  const recordingPath = getChartRecordingPath(registryTrackId, slug, artistSlugs);
   const isAtBestPosition =
     peakPosition === rank;
 
@@ -218,11 +219,9 @@ export function ChartRowExpandedPanel({
                 compact
               />
             ) : null}
-            {slug && (
+            {recordingPath && (
               <Link
-                to={trackUrl(
-                  slug,
-                  artistSlugs)}
+                to={recordingPath}
                 onClick={(event) =>
                   event.stopPropagation()
                 }

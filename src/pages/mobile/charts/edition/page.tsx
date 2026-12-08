@@ -529,7 +529,6 @@ export default function MobileChartEdition() {
         ))}
       </div>
 
-      <ChartEditionMethodology edition={edition} />
 
       {/* ══ ARCHIVE CAROUSEL ════════════════════════════════════════════ */}
       {archive && (archive.previous.length > 0 || archive.latest) && (
@@ -747,11 +746,12 @@ export default function MobileChartEdition() {
         </div>
       )}
 
+      <ChartEditionMethodology edition={edition} />
+
       {/* ══ META ════════════════════════════════════════════════════════ */}
       <div className="border-t border-[var(--wk-border)] px-5 py-3 flex items-center justify-between gap-3">
         <span className="text-[10px] text-[var(--wk-text-faint)]">
-          {meta?.isStale ? "Cached (stale)" : meta?.dataSource === "cache" ? "From cache" : "Live data"}
-          {meta ? ` · ${new Date(meta.fetchedAt).toLocaleTimeString()}` : ""}
+          {meta?.isStale ? "Showing previously retrieved information" : ""}
         </span>
         <ChartRefreshButton onRefresh={load} size="sm" />
       </div>
