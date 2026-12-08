@@ -10,6 +10,8 @@ import "./design-system/wakilisha.viewport-integrity.css";
 import { ThemeProvider } from "./components/design-system/theme/ThemeProvider";
 import { AccentProvider } from "./components/design-system/theme/AccentProvider";
 import { PlayerProvider } from "./context/PlayerContext";
+import { TermsAcceptanceBoundary } from "./components/auth/TermsAcceptanceBoundary";
+import { TERMS_V2_RELEASE } from "./services/legal/termsRelease";
 import { RecoveryRedirectGuard } from "./components/auth/RecoveryRedirectGuard";
 import { PageTitle } from "./components/seo/PageTitle";
 import ScrollRestoration from "./components/base/ScrollRestoration";
@@ -38,7 +40,7 @@ function App() {
                     </div>
                   }
                 >
-                  <AppRoutes />
+                  {TERMS_V2_RELEASE ? <TermsAcceptanceBoundary release={TERMS_V2_RELEASE}><AppRoutes /></TermsAcceptanceBoundary> : <AppRoutes />}
                 </Suspense>
               </div>
             </PlayerProvider>
