@@ -1,9 +1,8 @@
-import type { ReactNode } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-interface WkButtonProps {
+interface WkButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "className" | "type"> {
   children: ReactNode;
   variant?: "primary" | "ghost" | "soft";
-  onClick?: () => void;
   className?: string;
   disabled?: boolean;
   type?: "button" | "submit" | "reset";
@@ -16,6 +15,7 @@ export function WkButton({
   className = "",
   disabled,
   type = "button",
+  ...buttonProps
 }: WkButtonProps) {
   const variantClass = {
     primary: "wk-button wk-button-primary",
@@ -25,6 +25,7 @@ export function WkButton({
 
   return (
     <button
+      {...buttonProps}
       data-wk-button
       type={type}
       onClick={onClick}

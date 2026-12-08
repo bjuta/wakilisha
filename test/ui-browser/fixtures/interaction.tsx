@@ -38,7 +38,8 @@ function ChartsReviewFixture() {
   const [role,setRole]=useState("primary");
   const [note,setNote]=useState("");
   const [accepted,setAccepted]=useState(false);
-  const reset=()=>{setRole("primary");setNote("");setAccepted(false);setView("appearances");};
+  const [selectedAppearances,setSelectedAppearances]=useState<number[]>([]);
+  const reset=()=>{setRole("primary");setNote("");setAccepted(false);setSelectedAppearances([]);setView("appearances");};
   const openTarget=async(next:{key:string;title:string})=>{
     const decision=await chooseRecordingDraft(target,next);
     if(decision==="keep")return;
@@ -52,8 +53,8 @@ function ChartsReviewFixture() {
     <RecordingReviewSheet open={open} busy={false} saving={false} onClose={()=>setOpen(false)}
       onDiscard={()=>{setOpen(false);setTarget(null);reset();}}
       view={view} onViewChange={setView} title={target?.title??"Recording Fixture"} artist="Fixture Artist"
-      selectedCount={3} possiblePoints={7170} revision={2}
-      appearances={<div className="space-y-3">{Array.from({length:24},(_,i)=><div key={i} className="rounded-lg border border-wk-border p-3">Appearance {i+1}</div>)}</div>}
+      selectedCount={3+selectedAppearances.length} possiblePoints={7170} revision={2}
+      appearances={<div className="space-y-3">{Array.from({length:24},(_,i)=><div key={i} className="rounded-lg border border-wk-border p-3"><WkCheckbox checked={selectedAppearances.includes(i)} onChange={checked=>setSelectedAppearances(old=>checked?[...old,i]:old.filter(x=>x!==i))}>Appearance {i+1}</WkCheckbox></div>)}</div>}
       details={<p>Recording details fixture</p>}
       credits={<WkSelect ariaLabel="Fixture Artist Role" value={role} onChange={setRole} options={[{value:"primary",label:"Primary"},{value:"featured",label:"Featured"}]}/>}
       evidence={<label className="block space-y-2 text-wk-text">Fixture Review Note<input className="wk-input w-full" aria-label="Fixture Review Note" value={note} onChange={e=>setNote(e.target.value)}/></label>}

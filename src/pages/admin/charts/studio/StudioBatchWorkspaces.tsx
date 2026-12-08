@@ -1,3 +1,4 @@
+import { WkButton } from "@/components/design-system/primitives/Button";
 import { useState } from "react";
 import { Sheet } from "@/components/design-system/primitives/Sheet";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
@@ -9,7 +10,7 @@ import { buildRecordingConsolidation, discoverSavedRecordingPairs, buildUnifiedB
   reviewPriorityUnits, validBatchEvidenceUrl, unifiedBatchEvidenceNote, capturedRecordingEvidenceUrl,
   APPLE_BATCH_LIMIT, type UnifiedBatchCard } from "@/services/chartsPrivate/recordingReviewSuggestions";
 import { type Recording, type Coverage, type SourceKey, fieldValue, FIELD_LABELS, SOURCE_LABEL,
-  appearanceKey, buttonPrimary, buttonSecondary, fieldClass } from "./studioModel";
+  appearanceKey, fieldClass } from "./studioModel";
 
 const BATCH_DECLARATION = "I have independently reviewed those recordings, their selected appearances and the evidence for those fields. Nothing is published.";
 type AppleBatchChange = ReturnType<typeof buildUnifiedBatchChanges>[number];
@@ -35,22 +36,22 @@ export function SavedRecordingReconciliation({records,pairs,disabled,onSave}: {
         {pairs.map(pair=>{const a=records.find(r=>r.recording_id===pair.first),b=records.find(r=>r.recording_id===pair.second);
           return a&&b?<div key={pair.first+":"+pair.second} className="flex flex-wrap items-center gap-2 py-2">
             <div className="min-w-0 flex-1 text-[12px] text-wk-text"><p>{label(a)}</p><p>{label(b)}</p><p className="text-wk-text-muted">{pair.reason}</p></div>
-            <button type="button" className={buttonSecondary} disabled={disabled} onClick={()=>{if(!keepId&&!otherId)choose(pair.first,pair.second);setCompareOpen(true);}}>Compare Recordings</button>
+            <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={disabled} onClick={()=>{if(!keepId&&!otherId)choose(pair.first,pair.second);setCompareOpen(true);}}>Compare Recordings</WkButton>
           </div>:null;})}
         {!pairs.length&&<p className="py-2 text-[12px] text-wk-text-muted">No suggested duplicates. You can still compare two saved recordings below.</p>}
       </div>
-      <button type="button" className={buttonSecondary} disabled={disabled} onClick={()=>setCompareOpen(true)}>{keepId||otherId?"Resume Comparison":"Compare Two Saved Recordings"}</button>
+      <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={disabled} onClick={()=>setCompareOpen(true)}>{keepId||otherId?"Resume Comparison":"Compare Two Saved Recordings"}</WkButton>
       <Sheet open={compareOpen} onClose={()=>setCompareOpen(false)} title="Compare Saved Recordings" side="right" maxWidth="3xl" dismissable={!disabled}
         footer={<div className="space-y-2">
           <WkCheckbox checked={consent} disabled={disabled||!keep||!other||keep===other} onChange={setConsent}>I reviewed both recordings and their evidence. They are the same recording. Nothing is published.</WkCheckbox>
           {error&&<p role="alert" className="text-[12px] text-wk-danger">{error}</p>}
-          <button type="button" className={buttonPrimary} disabled={disabled||!keep||!other||keep===other||!consent||!validBatchEvidenceUrl(url.trim())||note.trim().length<40||note.trim().length>2000} onClick={()=>{
+          <WkButton type="button" className="wk-button-sm" disabled={disabled||!keep||!other||keep===other||!consent||!validBatchEvidenceUrl(url.trim())||note.trim().length<40||note.trim().length>2000} onClick={()=>{
             if(!keep||!other)return;
             try{onSave(buildRecordingConsolidation(keep,other,url,note));setConsent(false);setCompareOpen(false);}catch(e){setError(e instanceof Error?e.message:"Could not combine recordings.");setConsent(false);}
-          }}>Confirm Same Recording</button>
+          }}>Confirm Same Recording</WkButton>
         </div>}>
       <div className="space-y-3">
-        <button type="button" className={buttonSecondary} disabled={disabled||(!keepId&&!otherId)} onClick={()=>choose("","")}>Clear Comparison</button>
+        <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={disabled||(!keepId&&!otherId)} onClick={()=>choose("","")}>Clear Comparison</WkButton>
         <p className="text-[12px] font-bold text-wk-text">Recording to Keep</p>
         <SearchableSelect searchPlaceholder="Find a recording" ariaLabel="Recording to Keep" className="w-full" value={keepId} disabled={disabled} onChange={value=>choose(value,otherId)}
           options={records.map(r=>({value:r.recording_id,label:label(r),disabled:r.recording_id===otherId}))}/>
@@ -116,7 +117,7 @@ export function AppleBatchReview({cards,coverage,disabled,operationError,onSave}
   return <WkSurface className="space-y-3 p-4" aria-label="Bulk recording review">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-[15px] font-bold text-wk-text">Bulk Review</h3><p className="text-[12px] text-wk-text-muted">{ready.length} ready · {selected.length} selected · {held.length} need individual review</p></div>
-      <button type="button" className={buttonPrimary} disabled={disabled} onClick={()=>setOpen(true)}>{selected.length?"Resume Bulk Review":"Open Bulk Review"}</button>
+      <WkButton type="button" className="wk-button-sm" disabled={disabled} onClick={()=>setOpen(true)}>{selected.length?"Resume Bulk Review":"Open Bulk Review"}</WkButton>
     </div>
     <Sheet open={open} onClose={()=>setOpen(false)} side="right" maxWidth="3xl" title="Bulk Recording Review"
       footer={<div className="space-y-2">
@@ -125,8 +126,8 @@ export function AppleBatchReview({cards,coverage,disabled,operationError,onSave}
         <p className="text-[12px] font-bold text-wk-text">{selected.length} of {APPLE_BATCH_LIMIT} selected</p>
         <WkCheckbox checked={consent} disabled={disabled||!selected.length} onChange={setConsent}>{BATCH_DECLARATION}</WkCheckbox>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={buttonPrimary} disabled={disabled||!consent||!selected.length} onClick={save}>Save {selected.length} Reviewed Recording{selected.length===1?"":"s"}</button>
-          <button type="button" className={buttonSecondary} onClick={()=>setOpen(false)}>Close and Keep Selection</button>
+          <WkButton type="button" className="wk-button-sm" disabled={disabled||!consent||!selected.length} onClick={save}>Save {selected.length} Reviewed Recording{selected.length===1?"":"s"}</WkButton>
+          <WkButton type="button" variant="ghost" className="wk-button-sm" onClick={()=>setOpen(false)}>Close and Keep Selection</WkButton>
         </div>
         <p className="text-[11px] text-wk-text-muted">The selected batch saves together or not at all.</p>
       </div>}>
@@ -174,8 +175,8 @@ export function AppleBatchReview({cards,coverage,disabled,operationError,onSave}
                   <p className="text-[11px] text-wk-text-muted">Links use captured provider IDs. Open and check the recording before accepting. The links are not independently verified.</p>
                   {links.map(({row,href})=><div key={appearanceKey(row)} className="flex flex-wrap items-center gap-2">
                     <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-[12px] font-bold text-wk-brand underline">Open {SOURCE_LABEL[row.source_key as SourceKey]} #{row.rank}</a>
-                    <button type="button" className={buttonSecondary} disabled={disabled||c.evidenceUrl===href}
-                      onClick={()=>update(card.id,{evidenceUrl:href,accepted:false})}>{c.evidenceUrl===href?"Evidence selected":"Use this link"}</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={disabled||c.evidenceUrl===href}
+                      onClick={()=>update(card.id,{evidenceUrl:href,accepted:false})}>{c.evidenceUrl===href?"Evidence selected":"Use this link"}</WkButton>
                   </div>)}
                 </div>}
                 {links.length===0&&<p className="text-[11px] text-wk-text-muted">No direct link can be safely generated from the selected provider IDs. Supply a specific recording reference.</p>}
@@ -205,7 +206,7 @@ export function AppleBatchReview({cards,coverage,disabled,operationError,onSave}
             </div>
           </WkDisclosure>;
         })}
-        {visibleReady.length>visible&&<button type="button" className={buttonSecondary} onClick={()=>setVisible(n=>n+20)}>Show More Recordings ({visibleReady.length-visible} remaining)</button>}
+        {visibleReady.length>visible&&<WkButton type="button" variant="ghost" className="wk-button-sm" onClick={()=>setVisible(n=>n+20)}>Show More Recordings ({visibleReady.length-visible} remaining)</WkButton>}
         {held.length>0&&<WkDisclosure className="rounded-xl border border-wk-border p-3" triggerClassName="w-full text-left text-[13px] font-bold text-wk-text"
           summary={expanded=>(expanded?"Hide":"Show")+" "+held.length+" recordings needing individual review"}>
           <div className="divide-y divide-wk-border pt-2">{held.map(c=><div key={c.id} className="py-2 text-[12px]">

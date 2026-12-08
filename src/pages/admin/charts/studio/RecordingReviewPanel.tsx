@@ -10,7 +10,7 @@ import { capturedRecordingEvidenceUrl, rejectedAppearanceMatches, reviewPriority
 import { RecordingReviewSheet, type RecordingReviewView } from "./RecordingReviewSheet";
 import { type EvidenceRow, type Recording, type ReviewedAppearance, type DraftField, type DraftCredit,
   type Preview, type Coverage, type RegistryTrack, SOURCE_LABEL, FIELD_LABELS, DECLARATION,
-  appearanceKey, fieldValue, buttonPrimary, buttonSecondary, fieldClass } from "./studioModel";
+  appearanceKey, fieldValue, fieldClass } from "./studioModel";
 
 function formatAppearancePoints(row:ReviewedAppearance,coverage:Coverage[]) {
   const units=reviewPriorityUnits([row],coverage);
@@ -85,8 +85,8 @@ export function RecordingReviewPanel({
                       <span className="block text-[11px] text-wk-text-muted">{formatAppearancePoints(a,coverage)} possible points</span>
                     </span>
                     </WkCheckbox>
-                    {editing&&<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!rejectedRow||split||revoke||!preview?.unresolved.some(row=>appearanceKey(row)===appearanceKey(a))}
-                      onClick={()=>{setRejectedRow(a);setReviewView("evidence");setReviewNote("");setEvidenceUrl(capturedRecordingEvidenceUrl(a)??"");setReviewConsent(false);}}>Different Recording</button>}
+                    {editing&&<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||split||revoke||!preview?.unresolved.some(row=>appearanceKey(row)===appearanceKey(a))}
+                      onClick={()=>{setRejectedRow(a);setReviewView("evidence");setReviewNote("");setEvidenceUrl(capturedRecordingEvidenceUrl(a)??"");setReviewConsent(false);}}>Different Recording</WkButton>}
                   </div>;
                 })}
                 {!!draftRows.length&&<WkDisclosure className="rounded-lg border border-wk-border p-2" summary="Selected Source Evidence and Future Reuse" triggerClassName="w-full text-left text-[13px] font-bold text-wk-text" contentClassName="space-y-2 pt-2" defaultExpanded={true}>
@@ -94,7 +94,7 @@ export function RecordingReviewPanel({
                     <p className="text-[12px] font-semibold text-wk-text">{SOURCE_LABEL[row.source_key]} #{row.rank}</p>
                   {capturedRecordingEvidenceUrl(row)&&<div className="flex flex-wrap items-center gap-2">
                     <a href={capturedRecordingEvidenceUrl(row)!} target="_blank" rel="noopener noreferrer" className="text-[12px] font-bold text-wk-brand underline">Open Recording Evidence</a>
-                    <button type="button" className={buttonSecondary} disabled={!!busy||evidenceUrl===capturedRecordingEvidenceUrl(row)} onClick={()=>{setEvidenceUrl(capturedRecordingEvidenceUrl(row)!);setReviewConsent(false);}}>{evidenceUrl===capturedRecordingEvidenceUrl(row)?"Evidence Selected":"Use This Link"}</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||evidenceUrl===capturedRecordingEvidenceUrl(row)} onClick={()=>{setEvidenceUrl(capturedRecordingEvidenceUrl(row)!);setReviewConsent(false);}}>{evidenceUrl===capturedRecordingEvidenceUrl(row)?"Evidence Selected":"Use This Link"}</WkButton>
                   </div>}
                   {row.provider_track_id?<WkCheckbox checked={row.reuse} disabled={!!busy}
                     onChange={value=>toggleRow({...row,reuse:value},true)}>
@@ -111,15 +111,15 @@ export function RecordingReviewPanel({
                       <p className="text-[12px] font-bold text-wk-text">{SOURCE_LABEL[a.source_key]} · {a.title} · {a.artist??"Artist not supplied"}</p>
                       <p className="text-[11px] text-wk-text-muted">{a.review_note}</p>
                       <a href={a.evidence_url} target="_blank" rel="noopener noreferrer" className="break-all text-[11px] text-wk-brand underline">Review evidence</a>
-                      {row&&<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!rejectedRow||draftRows.some(r=>appearanceKey(r)===appearanceKey(row))}
-                        onClick={()=>{const appearance=toReviewAppearance(row);if(appearance)toggleRow(appearance,true);}}>Review Again</button>}
+                      {row&&<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||draftRows.some(r=>appearanceKey(r)===appearanceKey(row))}
+                        onClick={()=>{const appearance=toReviewAppearance(row);if(appearance)toggleRow(appearance,true);}}>Review Again</WkButton>}
                     </div>;
                   })}
                 </div>}
                 {removedRows.length>0&&<div className="space-y-2 rounded-lg border border-wk-border p-3">
                   <p className="text-[12px] text-wk-text-muted">{removedRows.length} removed appearance(s) will no longer count for this recording.</p>
-                  {removedRows.map(row=><button key={appearanceKey(row)} type="button" className={buttonSecondary}
-                    disabled={!!busy} onClick={()=>toggleRow(row,true)}>Restore {SOURCE_LABEL[row.source_key]} #{row.rank}</button>)}
+                  {removedRows.map(row=><WkButton key={appearanceKey(row)} type="button" variant="ghost" className="wk-button-sm"
+                    disabled={!!busy} onClick={()=>toggleRow(row,true)}>Restore {SOURCE_LABEL[row.source_key]} #{row.rank}</WkButton>)}
                   <WkCheckbox checked={split} disabled={!!busy} onChange={value=>{setSplit(value);setReviewConsent(false);}}>
                     Split removed appearances into a separate recording in the same save
                   </WkCheckbox>
@@ -135,8 +135,8 @@ export function RecordingReviewPanel({
                   <div className="max-h-64 divide-y divide-wk-border overflow-y-auto">
                     {manualAppearances.slice(0,30).map(row=><div key={appearanceKey(row)} className="flex flex-wrap items-center gap-2 py-2">
                       <div className="min-w-0 flex-1 text-[12px]"><p className="font-bold text-wk-text">{row.title} · {row.artist??"Artist not supplied"}</p><p className="text-wk-text-muted">{SOURCE_LABEL[row.source_key]} #{row.rank}</p></div>
-                      <button type="button" className={buttonSecondary} disabled={!!busy||loading||!!rejectedRow||draftRows.some(a=>a.source_key===row.source_key)}
-                        onClick={()=>{const a=toReviewAppearance(row);if(a)toggleRow(a,true);}}>Add to Review</button>
+                      <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||draftRows.some(a=>a.source_key===row.source_key)}
+                        onClick={()=>{const a=toReviewAppearance(row);if(a)toggleRow(a,true);}}>Add to Review</WkButton>
                     </div>)}
                     {appearanceQuery.trim()&&!manualAppearances.length&&<p className="text-[12px] text-wk-text-muted">No matching unresolved appearances.</p>}
                     {manualAppearances.length>30&&<p className="text-[12px] text-wk-text-muted">Refine your search to see more results.</p>}
@@ -149,11 +149,11 @@ export function RecordingReviewPanel({
                   Leave unknown fields blank. Matching source labels retain exact receipt provenance.
                   Other fields require the reviewed reference below. Apple results are reviewer-asserted, not canonical truth.
                 </p>
-                <button type="button" className={buttonSecondary} disabled={!!busy||!draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id)}
-                  onClick={()=>void lookupApple()}>Look up selected Apple song</button>
-                <button type="button" className={buttonSecondary} disabled={!!busy||loading||!canManageCharts||
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||!draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id)}
+                  onClick={()=>void lookupApple()}>Look up selected Apple song</WkButton>
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!canManageCharts||
                   !draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id&&importedApple[a.provider_track_id])}
-                  onClick={applyImportedApple}>Fill draft from imported Apple evidence</button>
+                  onClick={applyImportedApple}>Fill draft from imported Apple evidence</WkButton>
                 {draftFields.filter(f=>f.field==="title"||f.field==="artist_display").map(f=><div key={f.field} className="space-y-1">
                   <label htmlFor={"determination-"+f.field} className="text-[12px] font-bold text-wk-text">{FIELD_LABELS[f.field]}</label>
                   <input id={"determination-"+f.field} className={fieldClass} value={f.value}
@@ -162,8 +162,8 @@ export function RecordingReviewPanel({
                     <p className="break-all text-[11px] text-wk-text-muted">
                       {f.evidence.kind==="receipt_observation"?"Exact receipt observation":f.evidence.url}
                     </p>
-                    <button type="button" className={buttonSecondary} disabled={!!busy}
-                      onClick={()=>editField(f.field,f.value)}>Re-review field evidence</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy}
+                      onClick={()=>editField(f.field,f.value)}>Re-review field evidence</WkButton>
                   </div>}
                 </div>)}
                 <WkDisclosure className="rounded-lg border border-wk-border p-3" summary="Additional Recording Details" triggerClassName="w-full text-left text-[13px] font-bold text-wk-text" contentClassName="space-y-3 pt-3">
@@ -175,8 +175,8 @@ export function RecordingReviewPanel({
                     <p className="break-all text-[11px] text-wk-text-muted">
                       {f.evidence.kind==="receipt_observation"?"Exact receipt observation":f.evidence.url}
                     </p>
-                    <button type="button" className={buttonSecondary} disabled={!!busy}
-                      onClick={()=>editField(f.field,f.value)}>Re-review field evidence</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy}
+                      onClick={()=>editField(f.field,f.value)}>Re-review field evidence</WkButton>
                   </div>}
                 </div>)}
                 </WkDisclosure>
@@ -193,11 +193,11 @@ export function RecordingReviewPanel({
                     onChange={value=>editCredit(credit.key,{role:value as DraftCredit["role"]})}
                     options={[{value:"unresolved",label:"Role Not Determined"},{value:"primary",label:"Primary"},{value:"featured",label:"Featured"}]}/>
                   {credit.evidence&&<p className="break-all text-[11px] text-wk-text-muted">{credit.evidence.kind==="receipt_observation"?"Exact receipt observation":credit.evidence.url}</p>}
-                  <button type="button" className={buttonSecondary} disabled={!!busy}
-                    onClick={()=>{setDraftCredits(old=>old.filter(item=>item.key!==credit.key));setReviewConsent(false);}}>Remove credit</button>
+                  <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy}
+                    onClick={()=>{setDraftCredits(old=>old.filter(item=>item.key!==credit.key));setReviewConsent(false);}}>Remove credit</WkButton>
                 </div>)}
-                <button type="button" className={buttonSecondary} disabled={!!busy||draftCredits.length>=32}
-                  onClick={()=>{setDraftCredits(old=>[...old,{key:crypto.randomUUID(),name:"",role:"unresolved"}]);setReviewConsent(false);}}>Add evidenced credit</button>
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||draftCredits.length>=32}
+                  onClick={()=>{setDraftCredits(old=>[...old,{key:crypto.randomUUID(),name:"",role:"unresolved"}]);setReviewConsent(false);}}>Add evidenced credit</WkButton>
         </>}</>}
         advanced={<>              {editing&&<WkCheckbox checked={revoke} disabled={!!busy||!!rejectedRow} onChange={value=>{
                 setRevoke(value);setSplit(false);setReviewConsent(false);
@@ -207,15 +207,15 @@ export function RecordingReviewPanel({
                 <p className="text-[11px] text-wk-text-muted">No new Registry Track is created by this decision.</p>
                 {selectedTrack&&<div className="space-y-1 rounded-lg border border-wk-border p-2">
                   <p className="break-all text-[12px] font-bold text-wk-text">{selectedTrack.title} · {selectedTrack.id}</p>
-                  {canManageRegistry&&<button type="button" disabled={!!busy} className={buttonSecondary}
-                    onClick={()=>{setSelectedTrack(null);setReviewConsent(false);}}>Remove association</button>}
+                  {canManageRegistry&&<WkButton type="button" disabled={!!busy} variant="ghost" className="wk-button-sm"
+                    onClick={()=>{setSelectedTrack(null);setReviewConsent(false);}}>Remove association</WkButton>}
                 </div>}
                 {canManageRegistry&&<>
                   <p className="text-[12px] font-bold text-wk-text">Find an Existing Registry Recording</p>
                   <div className="flex gap-2">
                     <WkSearchField ariaLabel="Find an existing Registry recording" value={registryQuery} onChange={setRegistryQuery} disabled={!!busy}/>
-                    <button type="button" className={buttonSecondary} disabled={!!busy||registryQuery.trim().length<2}
-                      onClick={()=>void lookUpTrack()}>Search</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||registryQuery.trim().length<2}
+                      onClick={()=>void lookUpTrack()}>Search</WkButton>
                   </div>
                   <div className="max-h-52 space-y-2 overflow-y-auto">
                     {registryMatches.map(track=><button type="button" key={track.id}
@@ -238,8 +238,8 @@ export function RecordingReviewPanel({
                   const href=capturedRecordingEvidenceUrl(row);
                   return href?<div key={appearanceKey(row)} className="flex flex-wrap items-center gap-2">
                     <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-[12px] font-bold text-wk-brand underline">Open {SOURCE_LABEL[row.source_key]} #{row.rank}</a>
-                    <button type="button" className={buttonSecondary} disabled={!!busy||loading||evidenceUrl===href}
-                      onClick={()=>{setEvidenceUrl(href);setReviewConsent(false);}}>{evidenceUrl===href?"Evidence selected":"Use this link"}</button>
+                    <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||evidenceUrl===href}
+                      onClick={()=>{setEvidenceUrl(href);setReviewConsent(false);}}>{evidenceUrl===href?"Evidence selected":"Use this link"}</WkButton>
                   </div>:null;
                 })}
               </div>}
@@ -247,7 +247,7 @@ export function RecordingReviewPanel({
                 <p className="text-[12px] font-black text-wk-text">Remember Different Recording</p>
                 <p className="text-[12px] text-wk-text">{SOURCE_LABEL[rejectedRow.source_key]} #{rejectedRow.rank} · {rejectedRow.title} · {rejectedRow.artist??"Artist not supplied"}</p>
                 <p className="text-[11px] text-wk-text-muted">Give evidence for why this appearance is a different recording. Only the rejection is saved; other draft edits are not saved. This appearance stays available for review elsewhere.</p>
-                <button type="button" className={buttonSecondary} disabled={!!busy} onClick={()=>{setRejectedRow(null);setReviewConsent(false);setReviewNote("");setEvidenceUrl(editing?.evidence_url??"");}}>Cancel Rejection</button>
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy} onClick={()=>{setRejectedRow(null);setReviewConsent(false);setReviewNote("");setEvidenceUrl(editing?.evidence_url??"");}}>Cancel Rejection</WkButton>
               </div>}
               <label htmlFor="studio-evidence" className="text-[12px] font-bold text-wk-text">Link To Recording Evidence</label>
               <input id="studio-evidence" type="url" className={fieldClass} value={evidenceUrl} disabled={!!busy}
@@ -283,10 +283,10 @@ export function RecordingReviewPanel({
               {(rejectedRow||revoke||split)&&<p className="text-[12px] font-semibold text-wk-warning">{rejectedRow?"Only the rejection will be saved. Other draft edits will not be saved.":revoke?"This removes the recording from scoring.":"This saves both recording revisions together."}</p>}
               <WkCheckbox className="w-full" checked={reviewConsent} disabled={!!busy} onChange={setReviewConsent}>{rejectedRow?"I have reviewed the evidence and confirmed that this is a different recording.":DECLARATION}</WkCheckbox>
           </div>
-              <button type="button" className={buttonPrimary+" shrink-0"} disabled={!!busy||loading||!preview||
+              <WkButton type="button" className="wk-button-sm shrink-0" disabled={!!busy||loading||!preview||
                 !canManageCharts||pendingBatch||!reviewConsent||(!revoke&&!draftRows.length)||(!revoke&&!rejectedRow&&(!draftFields.find(f=>f.field==="title")?.value.trim()||!draftFields.find(f=>f.field==="artist_display")?.value.trim()))||effectiveReviewNote.length<40||effectiveReviewNote.length>2000||!validBatchEvidenceUrl(evidenceUrl.trim())}
                 onClick={()=>void commitReview()}>
                 {rejectedRow?"Save Rejection":revoke?"Revoke Determination":split?"Save Recording Split":"Save Determination"}
-              </button>
+              </WkButton>
         </>}/>;
 }

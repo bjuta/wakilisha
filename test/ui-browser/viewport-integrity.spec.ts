@@ -700,3 +700,45 @@ test("Charts recording review stays viewport-bound, retains draft, and uses shar
   await dialog.getByRole("button",{name:"Close and Keep Draft"}).click();
   await expect(dialog).toHaveCount(0);
 });
+
+
+test("Charts review repeated appearance selections keep header and footer viewport-bound", async ({page}, testInfo) => {
+  if (testInfo.project.name === "chromium") await page.setViewportSize({width:1100,height:690});
+  await page.goto(FIXTURE);
+  await page.getByRole("button",{name:"Open Charts Review Fixture"}).click();
+  const dialog=page.getByRole("dialog",{name:"Recording Review",exact:true});
+  const panel=page.locator("[data-wk-sheet-panel]");
+  const body=page.locator("[data-wk-sheet-body]");
+  const footer=page.locator("[data-wk-sheet-footer]");
+  const measure=()=>page.evaluate(()=>{
+    const p=document.querySelector<HTMLElement>("[data-wk-sheet-panel]")!;
+    const b=document.querySelector<HTMLElement>("[data-wk-sheet-body]")!;
+    const f=document.querySelector<HTMLElement>("[data-wk-sheet-footer]")!;
+    const d=p.querySelector<HTMLElement>("[role=dialog]")!;
+    return {panelTop:p.getBoundingClientRect().top,panelBottom:p.getBoundingClientRect().bottom,outerScroll:p.scrollTop,dialogTop:d.getBoundingClientRect().top,footerTop:f.getBoundingClientRect().top,footerBottom:f.getBoundingClientRect().bottom,bodyScroll:b.scrollTop};
+  });
+  await expect(dialog).toBeVisible();
+  const initial=await measure();
+  for(const i of [2,4,6,8,10,12,14,16,18,20,22,24]) {
+    const name=`Appearance ${i}`;
+    const visibleLabel=dialog.getByText(name,{exact:true});
+    await visibleLabel.scrollIntoViewIfNeeded();
+    await visibleLabel.click();
+    const control=dialog.getByRole("checkbox",{name,exact:true});
+    await expect(control).toBeChecked();
+    // Exercise browser focus scrolling, not only synthetic body.scrollTop changes.
+    await control.focus();
+    await expect(control).toBeFocused();
+    const now=await measure();
+    expect(now.outerScroll).toBe(0);
+    expect(now.dialogTop).toBeCloseTo(initial.dialogTop,0);
+    expect(now.footerTop).toBeCloseTo(initial.footerTop,0);
+    expect(now.footerBottom).toBeCloseTo(initial.footerBottom,0);
+  }
+  expect((await measure()).bodyScroll).toBeGreaterThan(0);
+  await body.evaluate(el=>{el.scrollTop=0;});
+  await expect(dialog.getByRole("heading",{name:"Recording Review",exact:true})).toBeVisible();
+  await expect(footer.getByRole("button",{name:"Save Recording Fixture"})).toBeVisible();
+  await expect(dialog.getByText("Appearance 1",{exact:true})).toBeInViewport();
+  await expect(panel).toBeVisible();
+});

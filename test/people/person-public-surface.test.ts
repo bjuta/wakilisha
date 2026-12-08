@@ -2074,3 +2074,28 @@ describe("Governed public recording edition projection", () => {
     }
   });
 });
+
+
+describe("Chart edition continuity presentation", () => {
+  it("distinguishes no comparison, unchanged ranks, re-entries and real deltas", async () => {
+    const { toChartArchiveViewModel, toChartEntryRowViewModel, toChartEditionViewModel } = await import("../../src/services/chartsPublic/viewModels");
+    type Edition = import("../../src/services/chartsPublic/types").ChartEdition;
+    type Entry = import("../../src/services/chartsPublic/types").ChartEditionEntry;
+    type Family = import("../../src/services/chartsPublic/types").ChartFamily;
+    const edition=(slug:string, date:string, comparisonAvailable:boolean)=>({slug,date,label:"Kenya Top 100",entryCount:100,scoringPolicyVersion:"charts2-private-ordinal-determination-v2",comparisonAvailable} as Edition);
+    const family={id:"top100",label:"Kenya Top 100",publicSlug:"top100"} as Family;
+    const entries=Array.from({length:100},(_,i)=>({id:String(i),rank:i+1,trackSlug:"",trackTitle:`Recording ${i+1}`,artistNames:["Reviewed credit"],artistSlugs:[],recordingGoverned:true,comparisonAvailable:true,previousRank:i+1,movement:"same",peakPosition:i+1,weeksOnChart:2,score:20} as Entry));
+    const first=entries.map(e=>({...e,comparisonAvailable:false,previousRank:null,weeksOnChart:1}));
+    const firstEdition=edition("first","2026-12-01",false), steady=edition("steady","2026-12-08",true), later=edition("later","2026-12-15",true);
+    const changed=entries.map((e,i):Entry=>i===0?{...e,movement:"up",previousRank:4,peakPosition:1,weeksOnChart:3}:i===98?{...e,movement:"new",previousRank:null,weeksOnChart:1}:i===99?{...e,movement:"re_entry",previousRank:null,weeksOnChart:2}:e);
+    const archive=toChartArchiveViewModel([firstEdition,steady,later],{first,steady:entries,later:changed});
+    expect(archive.latest).toMatchObject({newCount:2,droppedCount:2,comparisonAvailable:true});
+    expect(archive.previous[0]).toMatchObject({newCount:0,droppedCount:0,comparisonAvailable:true});
+    expect(archive.previous[1].comparisonAvailable).toBe(false);
+    expect(archive.previous[1].newCount).toBeUndefined();
+    expect(toChartEntryRowViewModel(first[0]).movementAmount).toBeNull();
+    expect(toChartEntryRowViewModel(changed[0]).movementAmount).toBe(3);
+    expect(toChartEditionViewModel(later,family,changed)).toMatchObject({newEntries:1,reEntries:1,biggestMover:{amount:3}});
+    expect(toChartArchiveViewModel([later,steady],{steady:entries}).latest?.newCount).toBeUndefined();
+  });
+});

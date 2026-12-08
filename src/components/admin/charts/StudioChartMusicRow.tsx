@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { WkIcon } from "@/components/design-system/Icon";
-import { validateWkArtworkUrl } from "@/components/data-viz/WkRecordingArtwork";
+import { WkRecordingArtwork } from "@/components/data-viz/WkRecordingArtwork";
+import { WkButton } from "@/components/design-system/primitives/Button";
 import type { VerifiedAppleChartSong } from "@/services/chartsPrivate/appleCatalogReview";
 
 type SourcePosition = {
@@ -28,23 +28,6 @@ export function formatChartTrackDuration(value: number | null | undefined): stri
   if (!Number.isInteger(value) || !value || value <= 0 || value > 3_600_000) return null;
   const total = Math.floor(value / 1000);
   return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
-}
-
-function ChartCover({ artworkUrl, title, compact }: { artworkUrl: string | null; title: string; compact?: boolean }) {
-  const verifiedUrl = validateWkArtworkUrl(artworkUrl);
-  const [failed, setFailed] = useState<string | null>(null);
-  return (
-    <span className={"relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--wk-border)] bg-wk-surface-raised "+(compact?"h-11 w-11":"h-14 w-14 sm:h-[68px] sm:w-[68px]")}>
-      {verifiedUrl && failed !== verifiedUrl ? (
-        <img src={verifiedUrl} alt={"Cover artwork for " + title}
-          loading="lazy" decoding="async" referrerPolicy="no-referrer"
-          onError={() => setFailed(verifiedUrl)}
-          className="h-full w-full object-contain" />
-      ) : (
-        <WkIcon name="Music" size={22} className="text-wk-text-muted" />
-      )}
-    </span>
-  );
 }
 
 /** Same artwork-first reading order as our public playlist track rows. */
@@ -79,7 +62,7 @@ export function StudioChartMusicRow({
             {entry.position}
           </span>
         ) : null}
-        <ChartCover artworkUrl={reviewedArtwork || catalogSong?.artworkUrl || null} title={entry.title} compact={compact} />
+        <WkRecordingArtwork url={reviewedArtwork || catalogSong?.artworkUrl || null} title={entry.title} size={compact ? "compact" : "row"} fit="contain" />
         <div className="min-w-0 flex-1">
           <h3 className="line-clamp-2 text-[14px] font-extrabold leading-tight tracking-[-0.018em] text-[var(--wk-text)] sm:text-[15px]">
             {entry.title}
@@ -108,12 +91,12 @@ export function StudioChartMusicRow({
               {entry.contributions.length} charts
             </span>
           ) : null}
-          <button type="button" aria-expanded={expanded}
+          <WkButton variant="ghost" type="button" aria-expanded={expanded}
             aria-label={(expanded ? "Hide" : "View") + " chart appearances for " + entry.title}
             onClick={() => setExpanded(v => !v)}
             className="rounded-lg border border-[var(--wk-border)] px-2 py-1.5 text-[11px] font-bold text-[var(--wk-text-soft)] transition hover:text-[var(--wk-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)]">
             {expanded ? "Less" : "Details"}
-          </button>
+          </WkButton>
           {action}
         </div>
       </div>

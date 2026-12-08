@@ -49,7 +49,7 @@ export function WkCheckbox({
       name={name}
       value={value}
       className={({ isDisabled, isFocusVisible }) =>
-        `inline-flex min-h-11 items-center gap-2.5 text-[14px] text-wk-text outline-none ${
+        `relative inline-flex min-h-11 items-center gap-2.5 text-[14px] text-wk-text outline-none ${
           isDisabled ? "cursor-not-allowed opacity-45" : "cursor-pointer"
         } ${isFocusVisible ? "rounded-lg ring-2 ring-wk-brand/20" : ""} ${className}`
       }

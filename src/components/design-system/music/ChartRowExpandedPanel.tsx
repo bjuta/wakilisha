@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ChartMovement } from "@/components/design-system/music/ChartMovement";
 import { Link } from "react-router-dom";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { trackUrl } from "@/utils/trackUrl";
@@ -30,67 +31,6 @@ function formatDuration(secs: number): string {
   return `${minutes}:${seconds
     .toString()
     .padStart(2, "0")}`;
-}
-
-function MovementValue({
-  movement,
-  movementAmount,
-}: {
-  movement?: "up" | "down" | "same" | "new" | "re_entry";
-  movementAmount?: number | null;
-}) {
-  const amount =
-    movementAmount ?? 0;
-
-  if (movement === "up") {
-    return (
-      <span
-        className="flex items-center gap-1 text-[18px] font-black leading-none"
-        style={{
-          color: "var(--wk-success)",
-        }}
-      >
-        <i className="ri-arrow-up-line text-[14px]" />
-        +{amount > 0 ? amount : 0}
-      </span>
-    );
-  }
-
-  if (movement === "down") {
-    return (
-      <span
-        className="flex items-center gap-1 text-[18px] font-black leading-none"
-        style={{
-          color: "var(--wk-danger)",
-        }}
-      >
-        <i className="ri-arrow-down-line text-[14px]" />
-        −{amount > 0 ? amount : 0}
-      </span>
-    );
-  }
-
-  if (movement === "new") {
-    return (
-      <span className="text-[16px] font-black text-[var(--wk-brand)]">
-        New
-      </span>
-    );
-  }
-
-  if (movement === "re_entry") {
-    return (
-      <span className="text-[16px] font-black text-[var(--wk-brand)]">
-        Re-entry
-      </span>
-    );
-  }
-
-  return (
-    <span className="text-[16px] font-black text-[var(--wk-text)]">
-      No change
-    </span>
-  );
 }
 
 function PerformanceStat({
@@ -159,8 +99,9 @@ export function ChartRowExpandedPanel({
   );
 
   const previousPosition =
-    movement === "new"
-      ? (recordingGoverned ? "Not in prior edition" : "First Week")
+    comparisonAvailable === false ? "Not comparable" :
+    movement === "new" || movement === "re_entry"
+      ? (recordingGoverned || movement === "re_entry" ? "Not in prior edition" : "First Week")
       : previousRank
         ? `#${previousRank}`
         : "Not Available";
@@ -209,10 +150,7 @@ export function ChartRowExpandedPanel({
             <PerformanceStat
               label="Movement"
               value={
-                <MovementValue
-                  movement={movement}
-                  movementAmount={movementAmount}
-                />
+                <ChartMovement size="detail" movement={movement} movementAmount={movementAmount} comparisonAvailable={comparisonAvailable} />
               }
               context={comparisonAvailable === false ? "No comparable previous edition." : "Change from the previous published edition."}
             />
@@ -220,7 +158,7 @@ export function ChartRowExpandedPanel({
             <PerformanceStat
               label="Previous Position"
               value={previousPosition}
-              context="The track's position in the prior edition."
+              context={comparisonAvailable === false ? "No comparable previous edition." : "The track's position in the prior edition."}
             />
           </div>
         </section>

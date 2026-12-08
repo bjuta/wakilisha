@@ -149,6 +149,8 @@ export interface ChartEditionArchiveItem {
   };
   newCount?: number;
   droppedCount?: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
 }
 
 export interface ChartArchiveViewModel {
@@ -251,11 +253,9 @@ export function toChartEntryRowViewModel(
       ? entry.previousRank
       : null;
 
-  const movementAmount =
-    rich.movementAmount ??
-    (effectivePreviousRank !== null
-      ? Math.abs(effectivePreviousRank - entry.rank)
-      : null);
+  const movementAmount = entry.comparisonAvailable === false ? null :
+    entry.recordingGoverned ? (effectivePreviousRank !== null ? Math.abs(effectivePreviousRank - entry.rank) : null) :
+    rich.movementAmount ?? (effectivePreviousRank !== null ? Math.abs(effectivePreviousRank - entry.rank) : null);
 
   // Normalize slug for URLs: replace spaces with hyphens, strip non-URL chars
   const normalizedSlug = entry.trackSlug
@@ -336,8 +336,9 @@ export function toChartEditionViewModel(
   entries: ChartEditionEntry[]
 ): ChartEditionViewModel {
   const artists = new Set(entries.flatMap((e) => e.artistNames));
-  const newEntries = entries.filter((e) => e.movement === "new").length;
-  const reEntries = entries.filter((e) => e.movement === "re_entry").length;
+  const comparableEntries = edition.comparisonAvailable === false ? [] : entries.filter((e) => e.comparisonAvailable !== false);
+  const newEntries = comparableEntries.filter((e) => e.movement === "new").length;
+  const reEntries = comparableEntries.filter((e) => e.movement === "re_entry").length;
   const sourceFamilySlug = family.sourceFamilySlug ?? family.familyKey ?? family.id;
   const publicSlug = familyPublicSlug(family);
 
@@ -355,12 +356,11 @@ export function toChartEditionViewModel(
     null as { title: string; artist: string; weeks: number } | null
   );
 
-  const biggestMover = entries
+  const biggestMover = comparableEntries
     .filter((e) => e.movement === "up")
     .reduce(
       (biggest, e) => {
-        const rich = e as ChartEditionEntry & { movementAmount?: number };
-        const amt = rich.movementAmount ?? 0;
+        const amt = toChartEntryRowViewModel(e).movementAmount ?? 0;
         return amt > (biggest?.amount ?? 0)
           ? {
               title: e.trackTitle,
@@ -480,10 +480,14 @@ export function toChartArchiveViewModel(
     // Compute new/dropped counts by comparing with the chronologically prior edition
     let newCount: number | undefined;
     let droppedCount: number | undefined;
+    const recordingGoverned = edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2";
+    let comparisonAvailable = edition.comparisonAvailable;
 
-    if (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2") {
+    if (recordingGoverned) {
       // Never use Registry slugs for recording-aware comparisons.
-      if (entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === true)) {
+      if (entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === false)) comparisonAvailable = false;
+      if (comparisonAvailable !== false && entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === true)) {
+        comparisonAvailable = true;
         newCount = entries.filter((e) => e.movement === "new" || e.movement === "re_entry").length;
         droppedCount = newCount; // Both comparable governed editions contain exactly 100 recordings.
       }
@@ -491,7 +495,7 @@ export function toChartArchiveViewModel(
       const priorEdition = sorted[idx + 1];
       const priorEntries = entriesMap[priorEdition.slug];
 
-      if (priorEntries && priorEntries.length > 0) {
+      if (entries.length > 0 && priorEntries && priorEntries.length > 0) {
         const currentSlugs = new Set(entries.map((e) => e.trackSlug));
         const priorSlugs = new Set(priorEntries.map((e) => e.trackSlug));
 
@@ -518,6 +522,8 @@ export function toChartArchiveViewModel(
         : undefined,
       newCount,
       droppedCount,
+      recordingGoverned,
+      comparisonAvailable,
     };
   });
 
