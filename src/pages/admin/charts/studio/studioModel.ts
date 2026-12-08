@@ -117,11 +117,6 @@ export const DATE = (value?:string|null) => value
   : "Not declared";
 export const shorthand = (text:string) => text.length>20
   ? text.slice(0,12)+"…"+text.slice(-6):text;
-export const chip=(kind:"good"|"warn"|"muted")=>kind==="good"
-  ?"bg-wk-success-soft text-wk-success":
-  kind==="warn"?"bg-wk-warning-soft text-wk-warning":"bg-wk-surface-raised text-wk-text-muted";
-export const buttonPrimary = "wk-button wk-button-primary wk-button-sm";
-export const buttonSecondary = "wk-button wk-button-secondary wk-button-sm";
 export const fieldClass = "wk-input w-full min-w-0 text-[13px]";
 
 /** Draft navigation uses saved identity or exact receipt coordinates, never a fuzzy label. */

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { usePlayer, type PlaySource } from "@/context/PlayerContext";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { PlayableArtwork } from "@/components/design-system/music/PlayableArtwork";
+import { ChartMovement } from "@/components/design-system/music/ChartMovement";
 import { ChartRowExpandedPanel } from "@/components/design-system/music/ChartRowExpandedPanel";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { trackUrl } from "@/utils/trackUrl";
@@ -151,19 +152,7 @@ export function ChartRow({
             />
           </div>
         ) : null}
-        {movement === "up" && (
-          <span className="flex items-center gap-0.5 text-[10px] font-bold" style={{ color: "var(--wk-success)" }}>
-            <i className="ri-arrow-up-line text-[10px]" />+{movementAmount && movementAmount > 0 ? movementAmount : ""}
-          </span>
-        )}
-        {movement === "down" && (
-          <span className="flex items-center gap-0.5 text-[10px] font-bold" style={{ color: "var(--wk-danger)" }}>
-            <i className="ri-arrow-down-line text-[10px]" />−{movementAmount && movementAmount > 0 ? movementAmount : ""}
-          </span>
-        )}
-        {movement === "new" && (
-          <span className="rounded-full px-1 py-px text-[8px] font-black uppercase" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>N</span>
-        )}
+        {(movement || comparisonAvailable === false) && <ChartMovement movement={movement} movementAmount={movementAmount} comparisonAvailable={comparisonAvailable} />}
       </div>
     );
   }
@@ -186,27 +175,7 @@ export function ChartRow({
           >
             {rank}
           </span>
-          {movement === "up" && (
-            <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: "var(--wk-success)" }}>
-              <i className="ri-arrow-up-line text-[11px]" />
-              +{movementAmount && movementAmount > 0 ? movementAmount : ""}
-            </span>
-          )}
-          {movement === "down" && (
-            <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: "var(--wk-danger)" }}>
-              <i className="ri-arrow-down-line text-[11px]" />
-              −{movementAmount && movementAmount > 0 ? movementAmount : ""}
-            </span>
-          )}
-          {movement === "new" && (
-            <span className="mt-0.5 rounded-full px-1 py-px text-[9px] font-black uppercase tracking-wider" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>NEW</span>
-          )}
-          {movement === "re_entry" && (
-            <span className="mt-0.5 rounded-full px-1 py-px text-[9px] font-black uppercase tracking-wider" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>RE</span>
-          )}
-          {movement === "same" && (
-            <span className="mt-0.5 text-[11px] font-bold" style={{ color: "var(--wk-text-faint)" }}>—</span>
-          )}
+          {(movement || comparisonAvailable === false) && <ChartMovement movement={movement} movementAmount={movementAmount} comparisonAvailable={comparisonAvailable} />}
         </div>
 
         {/* Artwork owns playback. */}

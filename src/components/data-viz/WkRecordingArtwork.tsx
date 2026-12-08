@@ -11,15 +11,15 @@ export function validateWkArtworkUrl(raw: unknown): string | null {
 }
 /** Source-backed image only. No generated substitutes or unrelated cover matches. */
 export function WkRecordingArtwork({
-  url, title, kind = "track",
-}: { url?: string | null; title: string; kind?: "track" | "release" | "other" }) {
+  url, title, kind = "track", size = "default", fit = "cover",
+}: { url?: string | null; title: string; kind?: "track" | "release" | "other"; size?: "default" | "compact" | "row"; fit?: "cover" | "contain" }) {
   const [failed, setFailed] = useState<string | null>(null);
   const src = validateWkArtworkUrl(url);
   const visible = Boolean(src && src !== failed);
   return <span data-wk-recording-artwork data-wk-artwork-state={visible ? "loaded-or-pending" : "unavailable"}
-    className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-wk-border bg-wk-surface-raised text-wk-text-muted">
+    className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-wk-border bg-wk-surface-raised text-wk-text-muted ${size === "compact" ? "h-11 w-11" : size === "row" ? "h-14 w-14 sm:h-[68px] sm:w-[68px]" : "h-12 w-12"}`}>
     {visible ? <img src={src!} alt={title ? "Artwork for " + title : "Recording artwork"}
-      className="h-full w-full object-cover" loading="lazy" decoding="async"
+      className={`h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"}`} loading="lazy" decoding="async"
       referrerPolicy="no-referrer" onError={() => setFailed(src)} /> : (
       <svg viewBox="0 0 48 48" aria-hidden="true" className="h-8 w-8 opacity-60">
         {kind === "release"

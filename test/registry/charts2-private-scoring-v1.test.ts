@@ -111,7 +111,8 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_PAGE).toContain('Check before combining songs.');
     expect(STUDIO_PAGE).toContain('loadVerifiedAppleChartSongs');
     expect(MUSIC_ROW).toContain('entry.contributions.map');
-    expect(MUSIC_ROW).toContain('object-contain');
+    expect(MUSIC_ROW).toContain('WkRecordingArtwork');
+    expect(MUSIC_ROW).toContain('fit="contain"');
     expect(MUSIC_ROW).toContain('catalogSong?.durationMs');
     expect(MUSIC_ROW).toContain('catalogSong?.artist');
     expect(MUSIC_ROW).toContain('Chart Appearances');

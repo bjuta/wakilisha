@@ -12,6 +12,7 @@ import { WkSelect } from "@/components/design-system/primitives/Select";
 import { WkSearchField } from "@/components/design-system/primitives/Field";
 import { WkUploadField } from "@/components/design-system/primitives/UploadField";
 import { WkButton } from "@/components/design-system/primitives/Button";
+import { WkStateBadge } from "@/components/design-system/primitives/StateBadge";
 import { chooseRecordingDraft, type RecordingReviewView } from "./RecordingReviewSheet";
 import { RecordingReviewPanel } from "./RecordingReviewPanel";
 import { AppleBatchReview, SavedRecordingReconciliation } from "./StudioBatchWorkspaces";
@@ -21,8 +22,8 @@ import { type SourceKey, type Tab, type EvidenceRow, type ReviewedAppearance, ty
   type FieldAssertion, type Recording, type Determination, type DraftField, type DraftCredit,
   type EligibilityChange, type EligibilityReason, buildEligibilityChanges,
   type NativeReviewEntry, type StudioResponse, type RegistryTrack, type Probe, FIELD_LABELS, FIELD_KEYS,
-  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand, chip,
-  buttonPrimary, buttonSecondary, fieldClass } from "./studioModel";
+  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand,
+  fieldClass } from "./studioModel";
 import { StudioChartMusicRow } from "@/components/admin/charts/StudioChartMusicRow";
 import { loadVerifiedAppleChartSongs, type VerifiedAppleChartSong } from "@/services/chartsPrivate/appleCatalogReview";
 import { suggestRecordingReviewGroups, buildRecordingReviewWorklist, reviewPriorityUnits, type RecordingReviewLead, APPLE_BATCH_LIMIT, buildUnifiedBatchCards, buildUnifiedBatchChanges, capturedRecordingEvidenceUrl, discoverCrossSourceReviewLeads, discoverSavedRecordingPairs, buildRecordingConsolidation, rejectedAppearanceMatches, recordingSplitActive, recordingReviewDecisionNote, parseAppleReviewImport, matchImportedAppleSong, type ImportedAppleSong, type ReviewedArtistAlias, type ReviewedArtist } from "@/services/chartsPrivate/recordingReviewSuggestions";
@@ -675,9 +676,7 @@ export default function ChartsStudioPage() {
         <WkButton onClick={()=>setReviewOpen(true)}>Resume Review</WkButton>
       </WkSurface>}
       <div className="flex flex-wrap items-center gap-2" role="status" aria-live="polite">
-        <span className={"rounded-full px-3 py-1 text-[11px] font-black "+chip(preview?"good":"warn")}>
-          {loading?"Checking sources":preview?"Sources ready":"Sources unavailable"}
-        </span>
+        <WkStateBadge tone={loading?"neutral":preview?"success":"warning"}>{loading?"Checking sources":preview?"Sources ready":"Sources unavailable"}</WkStateBadge>
         <span className="text-[12px] text-wk-text-muted">
           A private review or freeze does not publish. Public release requires separate approval. {eligibilityReady?`${preview?.excluded?.length??0} excluded source appearances.`:""}
         </span>
@@ -727,9 +726,7 @@ export default function ChartsStudioPage() {
                     {cov?.provider_updated_at?" · Provider updated "+DATE(cov.provider_updated_at):""}
                   </p>
                 </div>
-                <span className={"rounded-full px-3 py-1 text-[11px] font-black "+chip(admitted?"good":"warn")}>
-                  {admitted?"Admission active":"Method held or expired"}
-                </span>
+                <WkStateBadge tone={admitted?"success":"warning"}>{admitted?"Admission active":"Method held or expired"}</WkStateBadge>
               </div>
               {source.key==="youtube_ke" &&
                 <div className="max-w-sm space-y-1">
@@ -738,10 +735,10 @@ export default function ChartsStudioPage() {
                     placeholder="weekly:YYYYMMDD:YYYYMMDD:ke" className={fieldClass}/>
                 </div>}
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={buttonSecondary} disabled={!!busy||loading||draftActive||!!pendingBatch}
-                  onClick={()=>void sourceAction(source.key,"verify_method")}>Verify first-party original</button>
-                <button type="button" className={buttonPrimary} disabled={!admitted||!!busy||loading||draftActive||!!pendingBatch}
-                  onClick={()=>void sourceAction(source.key,"collect")}>Collect / retry</button>
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||draftActive||!!pendingBatch}
+                  onClick={()=>void sourceAction(source.key,"verify_method")}>Verify first-party original</WkButton>
+                <WkButton type="button" className="wk-button-sm" disabled={!admitted||!!busy||loading||draftActive||!!pendingBatch}
+                  onClick={()=>void sourceAction(source.key,"collect")}>Collect / retry</WkButton>
               </div>
               {probe && <div className="space-y-3 rounded-xl border border-wk-border bg-wk-surface-raised p-3">
                 <p className="text-[12px] font-black text-wk-text">
@@ -754,8 +751,8 @@ export default function ChartsStudioPage() {
                   onChange={checked=>setSourceConsent(checked?source.key:null)}>
                   I inspected this source, endpoint and original evidence, and explicitly approve a 24-hour evidence-only admission.
                 </WkCheckbox>
-                <button type="button" className={buttonPrimary} disabled={sourceConsent!==source.key||!!busy||draftActive||!!pendingBatch}
-                  onClick={()=>void approval(source.key)}>Approve exact method</button>
+                <WkButton type="button" className="wk-button-sm" disabled={sourceConsent!==source.key||!!busy||draftActive||!!pendingBatch}
+                  onClick={()=>void approval(source.key)}>Approve exact method</WkButton>
               </div>}
               {method && <WkDisclosure className="text-[12px] text-wk-text-muted"
                 summary="Method controls and revocation"
@@ -765,8 +762,8 @@ export default function ChartsStudioPage() {
                 <label className="mt-2 block" htmlFor={"hold-"+source.key}>Reason for audited HOLD</label>
                 <input id={"hold-"+source.key} value={holdReason} onChange={e=>setHoldReason(e.target.value)}
                   placeholder="Write a source-specific, factual hold reason" className={fieldClass}/>
-                <button type="button" className={buttonSecondary} disabled={!!busy||draftActive||!!pendingBatch||holdReason.trim().length<24}
-                  onClick={()=>void hold(source.key,method.method_revision)}>Hold / revoke method</button>
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||draftActive||!!pendingBatch||holdReason.trim().length<24}
+                  onClick={()=>void hold(source.key,method.method_revision)}>Hold / revoke method</WkButton>
               </WkDisclosure>}
             </WkSurface>;
           })}
@@ -802,8 +799,8 @@ export default function ChartsStudioPage() {
           <p className="text-[13px] font-bold text-wk-text">Batch Save Needs Confirmation</p>
           <p className="text-[12px] text-wk-text-muted">Check saved results first. A retry sends the same request ID and cannot create a second save for that request.</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={buttonSecondary} disabled={!!busy||loading||!admin.can("manage_charts")} onClick={checkBatch}>Check Saved Results</button>
-            <button type="button" className={buttonSecondary} disabled={!!busy||loading||!admin.can("manage_charts")} onClick={()=>void operate("retry-determination-batch",()=>sendBatch(pendingBatch))}>Retry Same Batch</button>
+            <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!admin.can("manage_charts")} onClick={checkBatch}>Check Saved Results</WkButton>
+            <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!admin.can("manage_charts")} onClick={()=>void operate("retry-determination-batch",()=>sendBatch(pendingBatch))}>Retry Same Batch</WkButton>
           </div>
         </WkSurface>}
         {(reviewQueue==="eligibility"||reviewQueue==="excluded")&&<>
@@ -829,8 +826,8 @@ export default function ChartsStudioPage() {
                   supporting={<><p className="text-[11px] text-wk-text-muted">{lead.reason}</p>
                     <p className="text-[12px] font-semibold tabular-nums text-wk-text">Confirmed: {(lead.confirmed_units/200).toFixed(2)} · Possible additional: {lead.additional_units===null?"Unavailable":(lead.additional_units/200).toFixed(2)}{lead.additional_units!==null?" · Possible total: "+((lead.confirmed_units+lead.additional_units)/200).toFixed(2):""}</p></>}
                   expandedContent={<div className="mt-2 space-y-1">{lead.observations.map(row=><p key={appearanceKey(row)} className="break-words text-[12px] text-wk-text-muted">{SOURCE_LABEL[row.source_key as SourceKey]} #{row.rank} · {row.title} · {row.artist??"Artist not supplied"}</p>)}</div>}
-                  action={<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")}
-                    onClick={()=>openReviewLead(lead)}>{lead.recording_id?"Review Additions":"Compare Appearances"}</button>}/>;
+                  action={<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")}
+                    onClick={()=>openReviewLead(lead)}>{lead.recording_id?"Review Additions":"Compare Appearances"}</WkButton>}/>;
               })}
               {!filteredCrossSource.length&&<p className="py-2 text-[12px] text-wk-text-muted">No cross-source suggestions from the current labels. Unresolved appearances still need evidence review.</p>}
             </div>
@@ -856,7 +853,7 @@ export default function ChartsStudioPage() {
               .map(r=><StudioChartMusicRow key={r.recording_id} compact
                 entry={{title:fieldValue(r,"title"),artist:fieldValue(r,"artist_display")||null,contributions:r.appearances.map(a=>({source_key:a.source_key,native_rank:a.rank,provider_track_id:a.provider_track_id}))}}
                 reviewedArtwork={fieldValue(r,"artwork_url")} metadata={"Revision "+r.revision}
-                action={<button type="button" disabled={!!busy||loading||!!pendingBatch} className={buttonSecondary} onClick={()=>startDraft([],r)}>Review or Correct</button>}/>)}
+                action={<WkButton type="button" disabled={!!busy||loading||!!pendingBatch} variant="ghost" className="wk-button-sm" onClick={()=>startDraft([],r)}>Review or Correct</WkButton>}/>)}
           </div>
         </WkSurface>}
         {reviewQueue==="priority"&&<WkSurface className="space-y-3 p-4">
@@ -868,10 +865,10 @@ export default function ChartsStudioPage() {
               </p>
             </div>
             {filteredReviewLeads.length>12 &&
-              <button type="button" className={buttonSecondary}
+              <WkButton type="button" variant="ghost" className="wk-button-sm"
                 onClick={()=>setShowAllDuplicateGroups(value=>!value)}>
                 {showAllDuplicateGroups?"Show Fewer":"Show All"}
-              </button>}
+              </WkButton>}
           </div>
           {aliasLookupWarning &&
             <p className="text-[12px] text-wk-warning" role="status">
@@ -889,7 +886,7 @@ export default function ChartsStudioPage() {
                   <p className="text-[12px] font-semibold tabular-nums text-wk-text">Confirmed points: {(group.confirmed_units/200).toFixed(2)} · Possible additional points: {group.additional_units===null?"Unavailable":(group.additional_units/200).toFixed(2)}</p>
                   {group.additional_units!==null&&<p className="text-[11px] text-wk-text-muted">Possible total if matches are confirmed: {((group.confirmed_units+group.additional_units)/200).toFixed(2)}</p>}</>}
                 expandedContent={<div className="mt-2 space-y-1">{group.observations.map(row=><p key={appearanceKey(row)} className="break-words text-[12px] text-wk-text-muted">{SOURCE_LABEL[row.source_key as SourceKey]} #{row.rank} · {row.title} · {row.artist??"Artist not supplied"}</p>)}</div>}
-                action={<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")} onClick={()=>openReviewLead(group)}>{group.recording_id?"Review Saved Recording":"Review Matches"}</button>}/>;
+                action={<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")} onClick={()=>openReviewLead(group)}>{group.recording_id?"Review Saved Recording":"Review Matches"}</WkButton>}/>;
             })}
             {!filteredReviewLeads.length &&
               <p className="py-3 text-[12px] text-wk-text-muted">No unresolved song leads to review right now.</p>}
@@ -907,18 +904,18 @@ export default function ChartsStudioPage() {
               {displayed.map(row=><StudioChartMusicRow key={appearanceKey(row)} compact
                 entry={{title:row.title,artist:row.artist,contributions:[{source_key:row.source_key,native_rank:row.rank,provider_track_id:row.provider_track_id}]}}
                 supporting={<p className="text-[11px] text-wk-warning">{row.reason.replaceAll("_"," ")}</p>}
-                action={<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")}
-                  onClick={()=>startDraft([row],null,(duplicateGroups.find(group=>group.observations.some(item=>appearanceKey(item)===appearanceKey(row)))?.observations??[row]) as EvidenceRow[])}>Review Recording</button>}/>)}
+                action={<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")}
+                  onClick={()=>startDraft([row],null,(duplicateGroups.find(group=>group.observations.some(item=>appearanceKey(item)===appearanceKey(row)))?.observations??[row]) as EvidenceRow[])}>Review Recording</WkButton>}/>)}
               {unresolved.length===0 && <p className="p-5 text-[13px] text-wk-text-muted">No unresolved observations in this filter.</p>}
             </div>
             <div className="flex items-center justify-between border-t border-wk-border p-3">
-              <button type="button" className={buttonSecondary} disabled={displayPage===0}
-                onClick={()=>setPage(Math.max(0,displayPage-1))}>Previous</button>
+              <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={displayPage===0}
+                onClick={()=>setPage(Math.max(0,displayPage-1))}>Previous</WkButton>
               <span className="text-[12px] text-wk-text-muted">
                 {Math.min(unresolved.length,displayPage*20+1)}–{Math.min(unresolved.length,(displayPage+1)*20)} of {unresolved.length}
               </span>
-              <button type="button" className={buttonSecondary} disabled={(displayPage+1)*20>=unresolved.length}
-                onClick={()=>setPage(displayPage+1)}>Next</button>
+              <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={(displayPage+1)*20>=unresolved.length}
+                onClick={()=>setPage(displayPage+1)}>Next</WkButton>
             </div>
           </WkSurface>
         </div>}
@@ -967,7 +964,7 @@ export default function ChartsStudioPage() {
                     source_key:c.source_key,native_rank:c.rank,provider_track_id:r?.appearances.find(a=>a.source_key===c.source_key&&a.rank===c.rank)?.provider_track_id??null}))}}
                 reviewedArtwork={fieldValue(r,"artwork_url")}
                 metadata={candidate.track_id?"Registry associated":"No Registry association"}
-                action={r?<button type="button" className={buttonSecondary} disabled={!!busy||loading||!!pendingBatch} onClick={()=>startDraft([],r)}>Review</button>:null}/>;
+                action={r?<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!pendingBatch} onClick={()=>startDraft([],r)}>Review</WkButton>:null}/>;
             })}
           </WkSurface>
         </section>}
@@ -991,12 +988,12 @@ export default function ChartsStudioPage() {
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <WkSearchField ariaLabel="Find a song or artist" value={reviewSongQuery} onChange={setReviewSongQuery}
                   placeholder="Find a song or artist" className="flex-1 sm:max-w-[360px]"/>
-                <button type="button" aria-pressed={!reviewMultipleOnly}
-                  className={!reviewMultipleOnly?buttonPrimary:buttonSecondary}
-                  onClick={()=>setReviewMultipleOnly(false)}>All Songs</button>
-                <button type="button" aria-pressed={reviewMultipleOnly}
-                  className={reviewMultipleOnly?buttonPrimary:buttonSecondary}
-                  onClick={()=>setReviewMultipleOnly(true)}>Multiple Charts</button>
+                <WkButton type="button" aria-pressed={!reviewMultipleOnly}
+                  variant={!reviewMultipleOnly?"primary":"ghost"} className="wk-button-sm"
+                  onClick={()=>setReviewMultipleOnly(false)}>All Songs</WkButton>
+                <WkButton type="button" aria-pressed={reviewMultipleOnly}
+                  variant={reviewMultipleOnly?"primary":"ghost"} className="wk-button-sm"
+                  onClick={()=>setReviewMultipleOnly(true)}>Multiple Charts</WkButton>
               </div>
             </div>
             <div>
@@ -1017,10 +1014,10 @@ export default function ChartsStudioPage() {
                   {snapshot.native_review.multi_source_occurrences.length} songs to check across charts.
                 </p>
               </div>
-              <button type="button" className={buttonSecondary}
+              <WkButton type="button" variant="ghost" className="wk-button-sm"
                 onClick={()=>setShowAllAppearances(v=>!v)}>
                 {showAllAppearances?"Show Fewer":"Show All Matches"}
-              </button>
+              </WkButton>
             </div>
             <div>
               {snapshot.native_review.multi_source_occurrences
@@ -1037,10 +1034,10 @@ export default function ChartsStudioPage() {
                   {snapshot.native_review.apple_title_review.length} possible matches. Check before combining songs.
                 </p>
               </div>
-              <button type="button" className={buttonSecondary}
+              <WkButton type="button" variant="ghost" className="wk-button-sm"
                 onClick={()=>setShowAllAppleLeads(v=>!v)}>
                 {showAllAppleLeads?"Show Fewer":"Show All Titles"}
-              </button>
+              </WkButton>
             </div>
             <div>
               {snapshot.native_review.apple_title_review
@@ -1071,9 +1068,7 @@ export default function ChartsStudioPage() {
               <p className="text-[12px] text-wk-text-muted">{DATE(row.observed_at)} · {row.observed_depth}/{row.expected_depth} ranks · {row.observed_status}</p>
               <p className="mt-1 font-mono text-[11px] text-wk-text-muted">SHA {shorthand(row.original_sha256)} · Receipt {shorthand(row.id)}</p>
             </div>
-            <span className={"rounded-full px-3 py-1 text-[11px] font-bold "+chip(row.observed_status==="succeeded"?"good":"warn")}>
-              {row.native_period_authority.replaceAll("_"," ")}
-            </span>
+            <WkStateBadge tone={row.observed_status==="succeeded"?"success":"warning"}>{row.native_period_authority.replaceAll("_"," ")}</WkStateBadge>
           </WkSurface>)}
       </section>}
       {tab==="freeze" && <RecordingReleasePanel key={batchEpoch} blocked={loading||draftActive||!!pendingBatch} busy={busy}

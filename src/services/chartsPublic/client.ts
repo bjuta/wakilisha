@@ -116,6 +116,30 @@ export function getChartEditionEntries(familySlug: string, editionSlug: string, 
   }));
 }
 
+/** Hydrate visible history progressively using the existing fresh public reader. */
+export async function hydrateChartArchiveEntries(
+  familySlug: string, marketSlug: string | null | undefined,
+  editions: ChartEdition[], current: Record<string, ChartEditionEntry[]>, visibleCount: number,
+  isCurrent: () => boolean, onUpdate: (entries: Record<string, ChartEditionEntry[]>) => void,
+): Promise<void> {
+  const sorted = [...editions].sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const visible = sorted.slice(0, visibleCount);
+  const last = visible[visible.length - 1], next = sorted[visible.length];
+  // Legacy slug-based counters also need the immediately preceding published edition.
+  if (last && next && last.scoringPolicyVersion !== "charts2-private-ordinal-determination-v2" && next.scoringPolicyVersion !== "charts2-private-ordinal-determination-v2") visible.push(next);
+  const entries = {...current};
+  const pending = visible.filter(edition => !(edition.slug in entries));
+  for (let offset = 0; offset < pending.length; offset += 3) {
+    if (!isCurrent()) return;
+    await Promise.all(pending.slice(offset, offset+3).map(async edition => {
+      try { entries[edition.slug] = (await getChartEditionEntries(familySlug, edition.slug, marketSlug)).data; }
+      catch { /* An unavailable comparison must remain unknown, not zero. */ }
+    }));
+    if (!isCurrent()) return;
+    onUpdate({...entries});
+  }
+}
+
 export function getTrackChartHistory(trackSlug: string): Promise<ChartResult<TrackChartHistory | null>> {
   return readChartFresh(`track_history_public_api_${trackSlug}`, async () => ({
     data: await getV2TrackChartHistory(trackSlug),
