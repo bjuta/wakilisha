@@ -5,11 +5,14 @@ import TermsV2Review from "./TermsV2Review";
 
 export default function TermsPage() {
   const [params] = useSearchParams();
+  // Keep the existing legal text available by its actual published date.
+  // The canonical route remains on this text until a separately accepted enactment.
+  if (params.get("version") === "2026-06-19") return <PreviousTermsPage />;
   if (import.meta.env.DEV && params.get("review") === "2.0") return <TermsV2Review />;
-  return <CurrentTermsPage />;
+  return <PreviousTermsPage />;
 }
 
-function CurrentTermsPage() {
+export function PreviousTermsPage() {
   const heroRef = useRef<HTMLDivElement>(null);
   const heroImgRef = useRef<HTMLImageElement>(null);
 
