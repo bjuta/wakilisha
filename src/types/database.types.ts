@@ -19059,6 +19059,58 @@ export type Database = {
         }
         Relationships: []
       }
+      wk_legal_terms_acceptances: {
+        Row: {
+          accepted_at: string
+          document_sha256: string
+          user_id: string
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          accepted_at?: string
+          document_sha256: string
+          user_id: string
+          version: string
+        }
+        Update: {
+          accepted_at?: string
+          document_sha256?: string
+          user_id?: string
+          version?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "wk_legal_terms_acceptances_version_document_sha256_fkey"
+            columns: ["version", "document_sha256"]
+            isOneToOne: false
+            referencedRelation: "wk_legal_terms_versions"
+            referencedColumns: ["version", "document_sha256"]
+          },
+        ]
+      }
+      wk_legal_terms_versions: {
+        Row: {
+          document_sha256: string
+          effective_at: string
+          operator_name: string
+          version: string
+        }
+        ComputedFields: never
+        Insert: {
+          document_sha256: string
+          effective_at: string
+          operator_name: string
+          version: string
+        }
+        Update: {
+          document_sha256?: string
+          effective_at?: string
+          operator_name?: string
+          version?: string
+        }
+        Relationships: []
+      }
       wk_magazine_featured_artists: {
         Row: {
           artist_slug: string
