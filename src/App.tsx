@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { lazy, Suspense } from "react";
 import { BrowserRouter } from "react-router-dom";
 import { AppRoutes } from "./router";
 import { I18nextProvider } from "react-i18next";
@@ -10,12 +10,15 @@ import "./design-system/wakilisha.viewport-integrity.css";
 import { ThemeProvider } from "./components/design-system/theme/ThemeProvider";
 import { AccentProvider } from "./components/design-system/theme/AccentProvider";
 import { PlayerProvider } from "./context/PlayerContext";
-import { TermsAcceptanceBoundary } from "./components/auth/TermsAcceptanceBoundary";
 import { TERMS_V2_RELEASE } from "./services/legal/termsRelease";
 import { RecoveryRedirectGuard } from "./components/auth/RecoveryRedirectGuard";
 import { PageTitle } from "./components/seo/PageTitle";
 import ScrollRestoration from "./components/base/ScrollRestoration";
 import DeferredAnalyticsBoundary from "./components/analytics/DeferredAnalyticsBoundary";
+
+const TermsAcceptanceBoundary = __WK_TERMS_V2_ENACTED__
+  ? lazy(() => import("./components/auth/TermsAcceptanceBoundary").then(module => ({ default: module.TermsAcceptanceBoundary })))
+  : null;
 
 function App() {
   return (
@@ -40,7 +43,7 @@ function App() {
                     </div>
                   }
                 >
-                  {TERMS_V2_RELEASE ? <TermsAcceptanceBoundary release={TERMS_V2_RELEASE}><AppRoutes /></TermsAcceptanceBoundary> : <AppRoutes />}
+                  {__WK_TERMS_V2_ENACTED__ && TERMS_V2_RELEASE && TermsAcceptanceBoundary ? <TermsAcceptanceBoundary release={TERMS_V2_RELEASE}><AppRoutes /></TermsAcceptanceBoundary> : <AppRoutes />}
                 </Suspense>
               </div>
             </PlayerProvider>
