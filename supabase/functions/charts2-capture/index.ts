@@ -190,15 +190,16 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any,ve
     const body=await req.json().catch(()=>null);
     if(!body||typeof body!=="object"||Array.isArray(body))throw new Reject(400,"charts2_workflow_request_invalid");
     const action=body.action;
-    const fields:Record<string,string[]>={read:["action","freeze_id"],freeze:["action","input_sha256","ranking_sha256","previous_freeze_id","ack"],stage:["action","freeze_id","input_sha256","ranking_sha256"],publish:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"],withdraw:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"]};
+    const fields:Record<string,string[]>={read:["action","freeze_id"],freeze:["action","input_sha256","ranking_sha256","previous_freeze_id","ack"],stage:["action","freeze_id","input_sha256","ranking_sha256"],stage_history:["action","freeze_id","input_sha256","ranking_sha256","edition_date"],publish_history:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"],publish:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"],withdraw:["action","freeze_id","input_sha256","ranking_sha256","edition_date","ack"]};
     if(typeof action!=="string"||!Object.prototype.hasOwnProperty.call(fields,action)||Object.keys(body).some(k=>!fields[action].includes(k)))throw new Reject(400,"charts2_workflow_request_invalid");
     const digest=(x:unknown)=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
     const uuid=(x:unknown)=>typeof x==="string"&&TRACK_UUID.test(x);
     if(action==="read"&&body.freeze_id!==undefined&&!uuid(body.freeze_id))throw new Reject(400,"charts2_workflow_request_invalid");
     if(action!=="read"&&(!digest(body.input_sha256)||!digest(body.ranking_sha256)))throw new Reject(400,"charts2_workflow_request_invalid");
-    if(["stage","publish","withdraw"].includes(action)&&!uuid(body.freeze_id))throw new Reject(400,"charts2_workflow_request_invalid");
-    if(action==="publish"||action==="withdraw") {
-      const ack=action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
+    if(["stage","stage_history","publish","publish_history","withdraw"].includes(action)&&!uuid(body.freeze_id))throw new Reject(400,"charts2_workflow_request_invalid");
+    if(action==="stage_history"&&(typeof body.edition_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.edition_date)))throw new Reject(400,"charts2_workflow_request_invalid");
+    if(action==="publish"||action==="publish_history"||action==="withdraw") {
+      const ack=action==="publish_history"?"I approve publishing this exact retrospective Kenya Top 100 edition using the disclosed historical evidence dates.":action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
       if(typeof body.edition_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.edition_date)||body.ack!==ack)throw new Reject(400,"charts2_release_approval_required");
       const allowed=await authClient.rpc("current_user_has_capability",{required_capability:"publish_charts"});
       if(allowed.error||allowed.data!==true)throw new Reject(403,"charts2_release_actor_denied");

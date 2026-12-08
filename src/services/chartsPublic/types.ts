@@ -66,6 +66,7 @@ export interface ChartEdition {
   eligibilityRulesVersion?: string;
   comparisonAvailable?: boolean;
   sourceCoverage?: ChartSourceCoverage[];
+  historicalSnapshot?: boolean;
   newCount?: number | null;
   droppedCount?: number | null;
 }

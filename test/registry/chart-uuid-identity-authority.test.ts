@@ -509,8 +509,8 @@ describe("Charts 2.0 restricted capture gateway v1", () => {
     const outsideWorkflow = edge.replace(workflow, "");
     expect(outsideWorkflow).not.toContain("publish_charts");
     expect(outsideWorkflow).not.toContain("charts2_recording_workflow_v2");
-    const approvalGuard = String.raw`    if(action==="publish"||action==="withdraw") {
-      const ack=action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
+    const approvalGuard = String.raw`    if(action==="publish"||action==="publish_history"||action==="withdraw") {
+      const ack=action==="publish_history"?"I approve publishing this exact retrospective Kenya Top 100 edition using the disclosed historical evidence dates.":action==="publish"?"I approve publishing this exact Kenya Top 100 edition.":"I approve withdrawing this exact Kenya Top 100 edition.";
       if(typeof body.edition_date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(body.edition_date)||body.ack!==ack)throw new Reject(400,"charts2_release_approval_required");
       const allowed=await authClient.rpc("current_user_has_capability",{required_capability:"publish_charts"});
       if(allowed.error||allowed.data!==true)throw new Reject(403,"charts2_release_actor_denied");

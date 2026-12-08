@@ -70,6 +70,8 @@ type V2EditionSummary = {
   eligibilityRulesVersion?: string;
   comparisonAvailable?: boolean;
   sourceCoverage?: ChartSourceCoverage[];
+  historicalSnapshot?: boolean;
+  publishedAt?: string | null;
   newCount?: number | null;
   droppedCount?: number | null;
 };
@@ -274,12 +276,13 @@ function toEdition(edition: V2EditionSummary, familyId: string): ChartEdition {
     scoringPolicyVersion: edition.scoringPolicyVersion,
     eligibilityRulesVersion: edition.eligibilityRulesVersion,
     sourceCoverage: edition.sourceCoverage,
+    historicalSnapshot: edition.historicalSnapshot,
     comparisonAvailable: edition.comparisonAvailable,
     newCount: edition.newCount,
     droppedCount: edition.droppedCount,
     status: "published",
     ingestJobId: null,
-    publishedAt: null,
+    publishedAt: edition.publishedAt ?? null,
     publishedBy: null,
     entryCount: edition.entryCount ?? 0,
     newEntries: 0,

@@ -714,8 +714,8 @@ $charts2_origin_neutral_acceptance$;
 -- gateway is the only workflow transport. This is the same existing verifier.
 SAVEPOINT wk_projection_fixture;
 -- Rollback-only synthetic rows. Run only inside caller's outer transaction.
--- Synthetic older edition is seeded with a transaction-local owner fixture; it is
--- not evidence of a real prior release. The fresh publication goes through the actual workflow.
+-- Both synthetic editions are published through the actual guarded workflow.
+-- Neither is evidence of a real public release outside this rollback-only proof.
 CREATE FUNCTION pg_temp.wk_projection_fixture_freeze(p_actor uuid,p_obs timestamptz,p_variant integer,p_prior uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $fixture$
 DECLARE r jsonb; receipts jsonb; sources jsonb; ranks jsonb; manifest jsonb; fid uuid; native_day date;
@@ -742,7 +742,7 @@ END $fixture$;
 DO $proof$
 DECLARE owner_id uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid(); other_id uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid();
  f platform_private.charts2_private_freezes_v1%rowtype; prior_f platform_private.charts2_private_freezes_v1%rowtype;
- current_id uuid; prior_id uuid; eid text; prior_eid text; result jsonb; p jsonb; report jsonb; tbl text; edition_day date; old_obs timestamptz; obs timestamptz:=transaction_timestamp()-interval '1 minute';
+ current_id uuid; prior_id uuid; duplicate_id uuid; duplicate_f platform_private.charts2_private_freezes_v1%rowtype; eid text; prior_eid text; result jsonb; p jsonb; report jsonb; tbl text; edition_day date; old_obs timestamptz; obs timestamptz:=transaction_timestamp()-interval '1 minute';
 BEGIN
  IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE program_id='top100' AND status IN ('published','withdrawn')) THEN RAISE EXCEPTION 'projection_fixture_expected_empty_top100'; END IF;
  IF has_function_privilege('anon','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR has_function_privilege('authenticated','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR NOT has_function_privilege('service_role','public.charts2_public_recording_projection_v2(text)','EXECUTE') THEN RAISE EXCEPTION 'projection_acl_invalid'; END IF;
@@ -797,35 +797,49 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   EXECUTE 'RESET ROLE';
  END LOOP;
- -- A historic prior projection fixture is seeded using the owner-only exact stage and
- -- release marker, not the fresh release authority. It is synthetic comparison evidence only.
+ -- Historical publication is exercised through the real transport and row guards.
  old_obs:=obs-interval '14 days'; prior_id:=pg_temp.wk_projection_fixture_freeze(owner_id,old_obs,0);
  SELECT * INTO STRICT prior_f FROM platform_private.charts2_private_freezes_v1 WHERE id=prior_id;
- PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',owner_id,'role','authenticated','session_id',owner_session)::text,true);PERFORM set_config('request.jwt.claim.sub',owner_id::text,true);
- EXECUTE 'SET LOCAL ROLE postgres';
- prior_eid:=platform_private.charts2_stage_recording_draft_v2(prior_id,prior_f.input_sha256,prior_f.ranking_sha256);
- -- Only this synthetic historical row uses the fixture marker. The row-level guard remains active.
- -- The exact publication-integrity trigger is identified by its function, not a guessed name.
- FOR tbl IN SELECT tgname FROM pg_catalog.pg_trigger WHERE tgrelid='public.wk_chart_editions_v2'::regclass AND tgfoid='public.wk_chart_editions_publish_integrity_guard()'::regprocedure AND NOT tgisinternal LOOP
-   EXECUTE format('ALTER TABLE public.wk_chart_editions_v2 DISABLE TRIGGER %I',tbl);
- END LOOP;
- PERFORM set_config('wakilisha.charts2_release_id',prior_eid,true);
- UPDATE public.wk_chart_editions_v2 SET status='published',edition_label='Kenya Top 100',published_at=clock_timestamp(),published_by=owner_id::text,updated_at=clock_timestamp() WHERE id=prior_eid;
- PERFORM set_config('wakilisha.charts2_release_id','',true);
- FOR tbl IN SELECT tgname FROM pg_catalog.pg_trigger WHERE tgrelid='public.wk_chart_editions_v2'::regclass AND tgfoid='public.wk_chart_editions_publish_integrity_guard()'::regprocedure AND NOT tgisinternal LOOP
-   EXECUTE format('ALTER TABLE public.wk_chart_editions_v2 ENABLE TRIGGER %I',tbl);
- END LOOP;
- PERFORM set_config('wakilisha.charts2_release_audit_id',prior_eid,true);
- INSERT INTO public.admin_audit_events(actor_user_id,event_type,target_table,target_record_id,message,metadata) VALUES(owner_id,'charts2_recording_published_v2','wk_chart_editions_v2',prior_eid,'Synthetic rollback-only comparison fixture',jsonb_build_object('freeze_id',prior_id,'input_sha256',prior_f.input_sha256,'ranking_sha256',prior_f.ranking_sha256,'edition_date',(old_obs AT TIME ZONE 'Africa/Nairobi')::date,'approval','I approve publishing this exact Kenya Top 100 edition.'));
- PERFORM set_config('wakilisha.charts2_release_audit_id','',true);
- EXECUTE 'RESET ROLE';
+ prior_eid:=platform_private.charts2_public_edition_id_v2(prior_id);
  PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);PERFORM set_config('request.jwt.claim.sub','',true);
  EXECUTE 'SET LOCAL ROLE service_role';
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(owner_id,owner_session,'stage',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,NULL,NULL);
+  RAISE EXCEPTION 'projection_expected_normal_stale_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_stale_receipt' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(owner_id,owner_session,'stage_history',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date-1,NULL);
+  RAISE EXCEPTION 'projection_expected_historical_date_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_retrospective_date_invalid' THEN RAISE; END IF; END;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'stage_history',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date+6,NULL);
+ IF result->>'id' IS DISTINCT FROM prior_eid OR result->>'status' IS DISTINCT FROM 'draft' OR public.charts2_public_recording_projection_v2(prior_eid) IS NOT NULL THEN RAISE EXCEPTION 'projection_historical_stage_invalid'; END IF;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'read',prior_id,NULL,NULL,NULL,NULL,NULL);
+ IF result->'historical_ready' IS DISTINCT FROM 'true'::jsonb OR result->'historical_snapshot' IS DISTINCT FROM 'true'::jsonb OR result->'fresh' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'projection_historical_read_invalid'; END IF;
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(owner_id,owner_session,'publish_history',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date+6,'I approve publishing this exact Kenya Top 100 edition.');
+  RAISE EXCEPTION 'projection_expected_historical_approval_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_release_approval_required' THEN RAISE; END IF; END;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'publish_history',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date+6,'I approve publishing this exact retrospective Kenya Top 100 edition using the disclosed historical evidence dates.');
+ IF result->>'status' IS DISTINCT FROM 'published' THEN RAISE EXCEPTION 'projection_historical_publish_invalid'; END IF;
+ result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'publish_history',prior_id,prior_f.input_sha256,prior_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date+6,'I approve publishing this exact retrospective Kenya Top 100 edition using the disclosed historical evidence dates.');
+ IF result->'idempotent' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'projection_historical_replay_invalid'; END IF;
+ p:=public.charts2_public_recording_projection_v2(prior_eid);
+ IF p#>'{edition,historicalSnapshot}' IS DISTINCT FROM 'true'::jsonb OR p#>'{edition,comparisonAvailable}' IS DISTINCT FROM 'false'::jsonb OR p#>>'{edition,date}' IS DISTINCT FROM ((old_obs AT TIME ZONE 'Africa/Nairobi')::date+6)::text
+ OR p#>'{edition,periodEnd}' IS DISTINCT FROM 'null'::jsonb OR p#>>'{edition,publishedAt}' IS NULL OR jsonb_array_length(p->'entries') IS DISTINCT FROM 100 THEN RAISE EXCEPTION 'projection_historical_public_read_invalid'; END IF;
  p:=public.charts2_public_recording_projection_v2(eid);
  IF p#>'{edition,comparisonAvailable}' IS DISTINCT FROM 'true'::jsonb OR p#>>'{entries,0,movement}' IS DISTINCT FROM 'up' OR p#>'{entries,0,previousRank}' IS DISTINCT FROM '2'::jsonb
  OR p#>>'{entries,1,movement}' IS DISTINCT FROM 'down' OR p#>'{entries,1,previousRank}' IS DISTINCT FROM '1'::jsonb
  OR p#>>'{entries,2,movement}' IS DISTINCT FROM 'same' OR p#>>'{entries,98,movement}' IS DISTINCT FROM 'new' OR p#>'{entries,98,previousRank}' IS DISTINCT FROM 'null'::jsonb
  OR p#>'{edition,newCount}' IS DISTINCT FROM '2'::jsonb OR p#>'{edition,droppedCount}' IS DISTINCT FROM '2'::jsonb OR p#>'{entries,0,editionAppearances}' IS DISTINCT FROM '2'::jsonb THEN RAISE EXCEPTION 'projection_prior_comparison_invalid'; END IF;
+ -- A different freeze with the same source chronology cannot be inserted before the backfill.
+ EXECUTE 'RESET ROLE';
+ duplicate_id:=pg_temp.wk_projection_fixture_freeze(owner_id,old_obs,0);
+ SELECT * INTO STRICT duplicate_f FROM platform_private.charts2_private_freezes_v1 WHERE id=duplicate_id;
+ EXECUTE 'SET LOCAL ROLE service_role';
+ BEGIN
+  PERFORM public.charts2_recording_workflow_v2(owner_id,owner_session,'stage_history',duplicate_id,duplicate_f.input_sha256,duplicate_f.ranking_sha256,NULL,(old_obs AT TIME ZONE 'Africa/Nairobi')::date+5,NULL);
+  RAISE EXCEPTION 'projection_expected_receipt_chronology_denial';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM IS DISTINCT FROM 'charts2_retrospective_receipt_chronology_invalid' THEN RAISE; END IF; END;
  result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'withdraw',current_id,f.input_sha256,f.ranking_sha256,NULL,edition_day,'I approve withdrawing this exact Kenya Top 100 edition.');
  IF result->>'status' IS DISTINCT FROM 'withdrawn' OR public.charts2_public_recording_projection_v2(eid) IS NOT NULL THEN RAISE EXCEPTION 'projection_withdrawal_invalid';END IF;
  EXECUTE 'RESET ROLE';
