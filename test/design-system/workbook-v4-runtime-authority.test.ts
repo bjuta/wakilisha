@@ -320,7 +320,9 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(share).toContain('icon: "ri-instagram-line"');
     expect(share.match(/<ArticleStoryShare\s/g)).toHaveLength(2);
     expect(share.match(/platforms=\{sharePlatformsForItem\(item\)\}/g)).toHaveLength(2);
-    expect(share.match(/if \(platform\.key === "instagram_story"\)/g)).toHaveLength(2);
+    // Both hosts select Story mode, initiate the existing counter, and return before URL handoff.
+    expect(share.match(/const isInstagramStory = platform\.key === "instagram_story";\s*if \(isInstagramStory\) \{\s*setStoryCountError\(false\);\s*setStorySelected\(true\);\s*\}/g)).toHaveLength(2);
+    expect(share.match(/incrementShareCount\(baseUrl, platform\.key,[\s\S]*?if \(isInstagramStory\) return;\s*const imageUrl = shareImageUrl\(item\.imageUrl\);/g)).toHaveLength(2);
     expect(share.match(/storySelected && canShareArticleStory\(item\)/g)).toHaveLength(2);
     expect(share).toContain('platform.key !== "instagram_story" || canShareArticleStory(item)');
     expect(share).toContain('aria-label="Back to share options"');
