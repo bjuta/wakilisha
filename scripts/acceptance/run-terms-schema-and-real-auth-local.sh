@@ -9,8 +9,8 @@ HEAD="$(git rev-parse HEAD)"
 MIGRATION="supabase/migrations/20261208204026_terms_versioned_acceptance_v1.sql"
 PRIOR="${1:?Supply previous accepted local generated types path}"
 MODE="${2:-full}"
-case "$MODE" in full|--auth-only) ;; *) echo "STOP: Unknown mode"; exit 1 ;; esac
-if [ "$MODE" = "--auth-only" ]; then
+case "$MODE" in full|--auth-only|--browser-retirement) ;; *) echo "STOP: Unknown mode"; exit 1 ;; esac
+if [ "$MODE" != "full" ]; then
   test "$(shasum -a 256 src/types/database.types.ts | awk '{print $1}')" = "dff8dce8b190e048c16a4c3290caf4e61ac74914a6fd3fe2f8850a4718e5ee1b"
   echo "REUSE_ACCEPTED_SCHEMA_TYPES=PASS"
 fi
@@ -23,11 +23,25 @@ test "$(git diff --name-status "$BASE" "$HEAD" -- supabase/migrations)" = "$(pri
 node --check scripts/acceptance/terms-real-auth-local.mjs
 node --check scripts/acceptance/verify-terms-generated-schema-delta.mjs
 test -d node_modules
+if [ "$MODE" = "--browser-retirement" ]; then
+  node --check scripts/acceptance/terms-real-browser-retirement-local.mjs
+  ./node_modules/.bin/vitest run test/ui-interactions/terms-versioned-acceptance.test.tsx
+  if ! node --input-type=module -e 'import {chromium} from "@playwright/test"; import {existsSync} from "node:fs"; if(!existsSync(chromium.executablePath()))process.exit(1)'; then
+    ./node_modules/.bin/playwright install chromium
+  fi
+  node --input-type=module -e 'import {chromium} from "@playwright/test"; const browser=await chromium.launch({headless:true}); await browser.close(); console.log("LOCAL_CHROMIUM_PREFLIGHT=PASS")'
+fi
 docker info >/dev/null
 
 RUN="$(mktemp -d "$HOME/Desktop/wakilisha-terms-auth.XXXXXXXX")"
 PROJECT="wk_terms_$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 git archive "$HEAD" supabase | tar -x -C "$RUN"
+if [ "$MODE" = "--browser-retirement" ]; then
+  mkdir "$RUN/app"
+  git archive "$HEAD" | tar -x -C "$RUN/app"
+  ln -s "$REPO/node_modules" "$RUN/app/node_modules"
+  printf 'Local synthetic release rehearsal only. Never deploy this copy.\n' > "$RUN/app/FIXTURE_ONLY_DO_NOT_DEPLOY"
+fi
 if [ "$MODE" = "full" ]; then mv "$RUN/$MIGRATION" "$RUN/candidate.sql"; fi
 read API_PORT DB_PORT SHADOW_PORT <<EOF
 $(python3 - <<'PY'
@@ -72,7 +86,11 @@ cleanup() {
   fi
   echo "LOCAL_CLEANUP=PASS"
   if [ "$RC" -eq 0 ]; then
-    if [ "$MODE" = "full" ]; then echo "TERMS_SCHEMA_AND_REAL_AUTH=PASS"; else echo "TERMS_REAL_AUTH_RESUME=PASS"; fi
+    case "$MODE" in
+      full) echo "TERMS_SCHEMA_AND_REAL_AUTH=PASS" ;;
+      --auth-only) echo "TERMS_REAL_AUTH_RESUME=PASS" ;;
+      --browser-retirement) echo "TERMS_BROWSER_AND_RETIREMENT_ACCEPTANCE=PASS" ;;
+    esac
   fi
   exit "$RC"
 }
@@ -113,5 +131,10 @@ if [ "$MODE" = "full" ]; then
   node scripts/acceptance/verify-terms-generated-schema-delta.mjs "$RUN/baseline.types.ts" "$RUN/candidate.types.ts" "$PRIOR"
 fi
 shasum -a 256 src/types/database.types.ts
-echo "=== GENUINE LOCAL AUTH AND RECEIPT TRANSPORT ==="
-WK_TERMS_LOCAL_ROOT="$RUN" WK_TERMS_LOCAL_PROJECT="$PROJECT" WK_TERMS_LOCAL_API_PORT="$API_PORT" node scripts/acceptance/terms-real-auth-local.mjs
+if [ "$MODE" = "--browser-retirement" ]; then
+  echo "=== ENACTED BUILD BROWSER AND ACCOUNT RETIREMENT ==="
+  WK_TERMS_LOCAL_ROOT="$RUN" WK_TERMS_LOCAL_PROJECT="$PROJECT" WK_TERMS_LOCAL_API_PORT="$API_PORT" node scripts/acceptance/terms-real-browser-retirement-local.mjs
+else
+  echo "=== GENUINE LOCAL AUTH AND RECEIPT TRANSPORT ==="
+  WK_TERMS_LOCAL_ROOT="$RUN" WK_TERMS_LOCAL_PROJECT="$PROJECT" WK_TERMS_LOCAL_API_PORT="$API_PORT" node scripts/acceptance/terms-real-auth-local.mjs
+fi
