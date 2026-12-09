@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { TERMS_V2_RELEASE } from "../../src/services/legal/termsRelease";
-import termsDocument from "../../src/pages/terms/documents/terms-v2.0.json";
+import { readFileSync } from "node:fs";
+
+const termsDocument = JSON.parse(readFileSync(new URL("../../src/pages/terms/documents/terms-v2.0.json", import.meta.url), "utf8")) as { operator: string };
 
 const soloArtist = {
   id: "13f03a01-9e07-4ac4-8fa5-000000000020",
