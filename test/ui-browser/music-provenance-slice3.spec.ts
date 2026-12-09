@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { TERMS_V2_RELEASE } from "../../src/services/legal/termsRelease";
+import termsDocument from "../../src/pages/terms/documents/terms-v2.0.json";
 
 const soloArtist = {
   id: "13f03a01-9e07-4ac4-8fa5-000000000020",
@@ -500,7 +502,46 @@ async function installPublicReadFixtures(
 async function installAuthenticatedCreditsSession(
   page: import("@playwright/test").Page,
 ) {
-  await page.addInitScript(() => {
+  const accountId = "13f03a01-9e07-4ac4-8fa5-000000000029";
+  const reads = { version: 0, receipt: 0, writes: 0 };
+  const release = TERMS_V2_RELEASE;
+  // This fixture represents an already-consenting synthetic account, not
+  // consent inferred from a session. Both reads are intercepted in Playwright.
+  // No Terms requests from this fixture may reach a hosted database.
+  await page.route(/\/rest\/v1\/wk_legal_terms_(versions|acceptances)(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "GET") {
+      reads.writes += 1;
+      await route.abort();
+      return;
+    }
+    const url = new URL(route.request().url());
+    if (!release) {
+      await fulfillJson(route, []);
+      return;
+    }
+    if (url.pathname.endsWith("/wk_legal_terms_versions")) {
+      reads.version += 1;
+      expect(url.searchParams.get("order")).toBe("effective_at.desc");
+      expect(url.searchParams.get("limit")).toBe("1");
+      await fulfillJson(route, [{
+        version: release.version,
+        document_sha256: release.documentSha256,
+        operator_name: termsDocument.operator,
+        effective_at: release.effectiveAt,
+      }]);
+      return;
+    }
+    reads.receipt += 1;
+    expect(url.searchParams.get("user_id")).toBe("eq." + accountId);
+    expect(url.searchParams.get("version")).toBe("eq." + release.version);
+    await fulfillJson(route, [{
+      user_id: accountId,
+      version: release.version,
+      document_sha256: release.documentSha256,
+      accepted_at: new Date(Date.parse(release.effectiveAt) + 1000).toISOString(),
+    }]);
+  });
+  await page.addInitScript((accountId) => {
     const now = Math.floor(Date.now() / 1000);
     const session = {
       access_token: "browser-test-access-token",
@@ -509,8 +550,7 @@ async function installAuthenticatedCreditsSession(
       expires_at: now + 3600,
       refresh_token: "browser-test-refresh-token",
       user: {
-        id:
-          "13f03a01-9e07-4ac4-8fa5-000000000029",
+        id: accountId,
         aud: "authenticated",
         role: "authenticated",
         email: "credits-browser@wakilisha.test",
@@ -533,7 +573,8 @@ async function installAuthenticatedCreditsSession(
       "sb-pgzizndxdyhqmtyywjmt-auth-token",
       JSON.stringify(session),
     );
-  });
+  }, accountId);
+  return reads;
 }
 
 async function jsonLd(
@@ -1011,9 +1052,7 @@ test("Slice 3 preserves ordered multi-MainArtist recording schema and provenance
 test("creator credits deep link keeps the requested Track selected", async ({
   page,
 }) => {
-  await installAuthenticatedCreditsSession(
-    page,
-  );
+  const termsReads = await installAuthenticatedCreditsSession(page);
 
   await page.goto(
     `/credits?track_id=${trackDetail.track.id}&claim=1`,
@@ -1029,6 +1068,12 @@ test("creator credits deep link keeps the requested Track selected", async ({
       exact: true,
     }),
   ).toBeVisible();
+
+  if (TERMS_V2_RELEASE) {
+    expect(termsReads.version).toBeGreaterThan(0);
+    expect(termsReads.receipt).toBeGreaterThan(0);
+  }
+  expect(termsReads.writes).toBe(0);
 
   const search = page.getByPlaceholder(
     "Search title or artist",
