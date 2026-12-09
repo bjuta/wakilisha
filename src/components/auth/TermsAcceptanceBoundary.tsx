@@ -4,17 +4,12 @@ import { WkButton } from "@/components/design-system/primitives/Button";
 import { useAuthUser } from "@/hooks/useAuthUser";
 import { supabase } from "@/lib/supabase";
 import { getTermsAcceptance, recordTermsAcceptance } from "@/services/legal/termsAcceptance";
-import type { TermsRelease } from "@/services/legal/termsRelease";
+import { termsAccessRemainsAvailable, type TermsRelease } from "@/services/legal/termsRelease";
+export { termsAccessRemainsAvailable } from "@/services/legal/termsRelease";
 
 type Status = "checking" | "required" | "accepted" | "error";
 type Check = { userId: string; status: Status };
 
-// Always leave the legal, recovery and account-management surfaces available.
-// This is an application interaction boundary, not a database authorization grant.
-export function termsAccessRemainsAvailable(pathname: string) {
-  return ["/terms", "/privacy", "/contact", "/auth", "/auth/reset-password",
-    "/settings", "/admin/login"].includes(pathname.replace(/\/$/, "") || "/");
-}
 
 export function TermsAcceptanceBoundary({ release, children }: { release: TermsRelease; children: ReactNode }) {
   const user = useAuthUser();
