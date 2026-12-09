@@ -29,7 +29,7 @@
         },
         {
           "kind": "paragraph",
-          "text": "Accessibility tools used to support ordinary authorized use, and conventional indexing or link previews expressly permitted by our published crawler policy, may operate within their permitted purpose and limits. Access for one purpose is not permission to use the same material for another purpose."
+          "text": "Accessibility tools used to support ordinary authorized use, and conventional indexing or link previews expressly permitted by us, including under a crawler policy where one is published, may operate within their permitted purpose and limits. Access for one purpose is not permission to use the same material for another purpose."
         }
       ]
     },
@@ -94,7 +94,7 @@
         },
         {
           "kind": "paragraph",
-          "text": "We reserve text and data mining rights in material we own or are entitled to protect. Our machine-readable reservations and crawler policy communicate access and reuse preferences. The absence of a particular bot name or technical restriction is not an additional license. Permission to index ordinary search results, where granted, does not by itself authorize model training, grounding, synthetic content production or redistribution."
+          "text": "We reserve text and data mining rights in material we own or are entitled to protect. Where we publish machine-readable reservations or a crawler policy, they communicate access and reuse preferences. The absence of a particular bot name or technical restriction is not an additional license. Permission to index ordinary search results, where granted, does not by itself authorize model training, grounding, synthetic content production or redistribution."
         },
         {
           "kind": "paragraph",
