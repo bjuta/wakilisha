@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { shouldReserveWakilishaHeaderSpace } from "../../src/components/navigation/wakilishaHeaderSpace";
 import { canonicalArticleShareUrl, publishedArticleCardUrl, shareImageUrl, shareTextForItem } from "../../src/components/design-system/share/sharePresentation";
 import { ARTICLE_STORY_WIDTH, ARTICLE_STORY_HEIGHT, articleStoryCoverCrop } from "../../src/components/design-system/share/articleStoryImage";
 
@@ -138,6 +139,13 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(desktop).not.toContain("<aside");
     expect(desktop).not.toContain("sidebarCollapsed");
     expect(desktop).toContain("shouldReserveWakilishaHeaderSpace");
+    expect(mobile).toContain("shouldReserveWakilishaHeaderSpace");
+    for (const path of ["/charts/methodology", "/charts/methodology/", "/terms", "/privacy"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(true);
+    }
+    for (const path of ["/charts", "/charts/top100", "/charts/top100/2026-12-08", "/magazine"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(false);
+    }
     expect(drawer).toContain("navigation.map");
     expect(drawer).toContain("visibleWakilishaNavigation");
     const menu = read("src/components/navigation/wakilishaNavigation.ts");
