@@ -109,13 +109,17 @@ try{
   const phone=await context({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3});
   try{
     const page=await desk.newPage(),mobile=await phone.newPage();
+    for(const tab of [page,mobile]) tab.on("pageerror",error=>console.error("TERMS_BROWSER_PAGE_ERROR="+error.name));
     await login(page,accepted);
     assert.equal(count(),"0");
+    console.log("WK_TERMS_BROWSER_FRESH_ACCOUNT_PROMPT=PASS");
     await page.getByRole("link",{name:"Terms and Conditions",exact:true}).click();
+    await page.waitForURL("**/terms",{timeout:30000});
     await page.getByRole("heading",{name:"Terms and Conditions",exact:true}).waitFor({timeout:30000});
     await page.getByText("WAKILISHA Creative Enterprises",{exact:false}).first().waitFor({timeout:30000});
     await page.getByRole("link",{name:"Previous Terms of Service (19 June 2026)"}).click();
     await page.waitForURL("**/terms?version=2026-06-19");
+    await page.getByRole("heading",{name:"Terms of Service",exact:true}).waitFor({timeout:30000});
     await page.goto(base+"/faqs",{waitUntil:"domcontentloaded"});
     await page.getByRole("button",{name:acceptText,exact:true}).waitFor({timeout:30000});
     assert.equal(count(),"0");
@@ -127,8 +131,14 @@ try{
     assert.equal(count(),"0");
     abortReceipt=false;
     await page.getByRole("button",{name:acceptText,exact:true}).click();
-    await page.getByRole("heading",{name:faq,exact:true}).waitFor({timeout:45000});
+    // Acceptance must release the ordinary onboarding gate, not bypass it.
+    await page.waitForURL("**/start",{timeout:45000});
     assert.equal(receiptFor(accepted.id),"1");
+    await page.getByRole("button",{name:"Skip for now",exact:true}).click({timeout:45000});
+    await page.waitForURL(base+"/",{timeout:45000});
+    console.log("WK_TERMS_BROWSER_ONBOARDING_AFTER_ACCEPTANCE=PASS");
+    await page.goto(base+"/faqs",{waitUntil:"domcontentloaded"});
+    await page.getByRole("heading",{name:faq,exact:true}).waitFor({timeout:45000});
     await page.reload({waitUntil:"domcontentloaded"});
     await page.getByRole("heading",{name:faq,exact:true}).waitFor({timeout:45000});
     assert.equal(receiptFor(accepted.id),"1");
@@ -143,6 +153,13 @@ try{
     assert.equal(receiptFor(declined.id),"0");
     assert.equal(count(),"1");
     console.log("WK_TERMS_BROWSER_MOBILE_DECLINE_AND_ACCOUNT_ISOLATION=PASS");
+  }catch(error){
+    for(const ctx of [desk,phone]) for(const tab of ctx.pages()) {
+      const url=new URL(tab.url());
+      console.error("TERMS_BROWSER_FAILURE_PATH="+url.pathname);
+      console.error("TERMS_BROWSER_FAILURE_HEADINGS="+JSON.stringify(await tab.getByRole("heading").allTextContents().catch(()=>[])));
+    }
+    throw error;
   }finally{
     await Promise.allSettled([desk.close(),phone.close()]);
   }
