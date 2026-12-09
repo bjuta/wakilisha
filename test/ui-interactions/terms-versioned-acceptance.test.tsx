@@ -7,7 +7,7 @@ import type { TermsRelease } from "../../src/services/legal/termsRelease";
 import document from "../../src/pages/terms/documents/terms-v2.0.json";
 
 const mocks = vi.hoisted(() => ({
-  user: { id: "account-a" },
+  user: { id: "account-a", loading: false },
   read: vi.fn(),
   accept: vi.fn(),
   signOut: vi.fn(),
@@ -34,6 +34,7 @@ function app(path = "/charts") {
 
 beforeEach(() => {
   mocks.user.id = "account-a";
+  mocks.user.loading = false;
   mocks.read.mockReset().mockResolvedValue(null);
   mocks.accept.mockReset().mockResolvedValue({ user_id: "account-a", version: "2.0" });
   mocks.signOut.mockReset().mockResolvedValue({ error: null });
@@ -77,6 +78,15 @@ describe("versioned legal document and shared Terms acceptance candidate", () =>
     await screen.findByRole("button", { name: "Accept Terms and continue" });
     expect(screen.queryByText("Application content")).toBeNull();
     expect(mocks.read).toHaveBeenLastCalledWith("account-b", release);
+  });
+  it("does not mount application content before restored-session identity is known", () => {
+    mocks.user.id = "";
+    mocks.user.loading = true;
+    render(app());
+    expect(screen.getByRole("status").textContent).toContain("Loading page");
+    expect(screen.queryByText("Application content")).toBeNull();
+    expect(mocks.read).not.toHaveBeenCalled();
+    expect(mocks.accept).not.toHaveBeenCalled();
   });
   it("does not read or write receipts for signed-out visitors", async () => {
     mocks.user.id = "";
