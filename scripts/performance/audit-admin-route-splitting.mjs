@@ -165,13 +165,13 @@ if (!lazyAdmin.includes("export const AdminTrackIntakePage")) {
   fail("lazy Admin Studio module is missing AdminTrackIntakePage");
 }
 
-if (
-  !app.includes(
-    'import { Suspense } from "react"',
-  ) ||
-  !app.includes("<Suspense") ||
-  !app.includes("Loading page.")
-) {
+// Accept Suspense as one of several named React imports. Check the actual
+// accessible fallback as well, rather than requiring a particular import layout.
+const importsSuspense = [...app.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*["']react["']/g)]
+  .some((match) => match[1].split(",").some((name) => name.trim() === "Suspense"));
+const hasAccessibleFallback = /<Suspense\s+fallback=\{\s*<div\s+role="status"\s+aria-live="polite"[\s\S]*?>\s*Loading page\.\s*<\/div>\s*\}/.test(app);
+
+if (!importsSuspense || !hasAccessibleFallback) {
   fail(
     "the application lacks an accessible lazy-route loading boundary",
   );
