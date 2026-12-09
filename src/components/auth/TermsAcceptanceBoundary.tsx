@@ -45,7 +45,11 @@ export function TermsAcceptanceBoundary({ release, children }: { release: TermsR
 
   // No guest receipt read, no inferred consent at sign-in or on reload.
   // Existing authentication guards still own protected data access.
-  if (!user.id || termsAccessRemainsAvailable(location.pathname)) return <>{children}</>;
+  if (termsAccessRemainsAvailable(location.pathname)) return <>{children}</>;
+  // A session that is still restoring is not an anonymous visitor. Avoid
+  // mounting the application before we know whether a receipt is required.
+  if (user.loading) return <div role="status" aria-live="polite" className="flex min-h-[40vh] items-center justify-center px-6 text-sm text-foreground-600">Loading page.</div>;
+  if (!user.id) return <>{children}</>;
   const status = check.userId === user.id ? check.status : "checking";
   if (status === "accepted") return <>{children}</>;
 
