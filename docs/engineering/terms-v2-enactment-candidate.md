@@ -1,6 +1,6 @@
 # Terms v2.0 enactment candidate
 
-Status: source candidate only. No enactment, Production SQL, Edge Function deployment or frontend activation is authorized by this record.
+Status: owner approved proceeding with the inactive acceptance foundation separately from legal enactment (9 December 2026). Protected CI, schema seal and canonical merged-main promotion are required before Production mutation. This approval does not enact Terms v2.0, publish a version row, or authorize an effective date.
 
 ## Exact document authority
 
@@ -19,14 +19,14 @@ The CLI-named migration `20261208204026_terms_versioned_acceptance_v1.sql` creat
 
 Retention decision for review: receipts are retained for the lifetime of the account, with FK cascade at account retirement, so this feature does not obstruct the existing governed deletion path. Longer legal retention requires a separately documented lawful basis, retention period and restricted access; do not add an undeclared permanent personal-data archive. No retroactive acceptance backfill.
 
-## Required acceptance before PR and enactment
+## Foundation release and separate enactment gates
 
 1. Verify exact prior Terms body unchanged, reviewed v2 JSON content, no active version or draft bundle content while inactive.
-2. Run focused UI tests and real disposable GoTrue sessions for password/verification, Google callback and magic-link paths, returning accounts, multi-account switch, decline/sign-out, failed transport and retry. Do not treat a mock session as a hosted provider proof.
+2. Foundation: focused UI tests, real disposable GoTrue password/verification and magic-link paths, returning accounts, account isolation, decline/sign-out, failed transport and retry. Enactment separately requires an actual Google callback round trip; neither mocked sessions nor local email protocol proof establishes hosted provider delivery.
 3. Full disposable migration replay; verify grants, RLS, anonymous and cross-account denial, old/future/wrong-digest denial, server timestamp and duplicate acceptance, immutable receipts, zero at-rest acceptance/versions, and account-retirement cascade with disposable fixtures only.
 4. Regenerate database types and replay evidence according to existing control-plane rules; consolidate checks into existing protected gates, avoid new CI workflow.
-5. Record explicit owner enactment approval, effective instant/date, SHA-256 of exact canonical JSON, and notice/renewed acceptance policy. Bind SQL publication and frontend release config to identical version, digest, operator and effective instant. Recheck crawler-policy wording, no backdating. The existing Terms remain active until this gate.
-6. Protected merge, SQL promotion and verifier, full exact-main frontend build using approved SEO artifact, origin and real browser checks, cleanup. No Edge Function change is currently required.
+5. Foundation release must keep the published-version catalogue and receipts empty and TERMS_V2_RELEASE null. Recheck the inactive production bundle on exact merged-main. No legal notice or acceptance prompt is published. A separate enactment change requires explicit owner approval, effective instant/date, SHA-256 of exact canonical JSON, notice/renewed acceptance policy, actual Google OAuth proof and reconciled crawler-policy wording. Bind SQL publication and frontend release config to identical version, digest, operator and effective instant. No backdating. The existing Terms remain active until this gate.
+6. For the inactive foundation, open the PR for the existing independent disposable CI workflow, capture its real successful SQL and Auth evidence, seal the schema, require all protected checks, merge, promote SQL and verify empty tables, then exact-main full frontend build with approved SEO artifact and origin/live smoke. No Edge Function change. A missing pre-seal receipt may block the first critical run; do not waive it. No protected CI evidence exists until retrieved from the actual successful run.
 
 No Charts migration, reader or edition mutation is in scope.
 
@@ -49,3 +49,7 @@ On source `f58acc00993d1dc6a8b933a18ad21516f562af04`, the operator ran the pinne
 ## Operator-reported enacted browser and retirement rehearsal
 
 On source `0b5e1aa0c61e4ea4cb7c5d525bfa52cf39f4dbe2`, the operator verified the runner blob `100d0457724b276256007ae8159e55f4066a0529` and browser harness blob `6ba4f5ef526750f7eef3932ea5d57209f924c530`. The 26 Registry onboarding and guest-follow regressions and eight Terms interaction tests passed. Chromium preflight, exact 290/290 ledger, accepted schema fingerprint, isolated release fixture and enacted fixture build passed. The first browser attempt on `7d9bc751abf371015969835a204ad12c325e3ff6` stopped at document navigation; the correction shares the enacted legal access exception with Registry onboarding without bypassing ordinary onboarding after consent. The subsequent run passed `WK_TERMS_BROWSER_FRESH_ACCOUNT_PROMPT`, `WK_TERMS_BROWSER_EXACT_DOCUMENT_ARCHIVE_NO_INFERRED_CONSENT`, `WK_TERMS_BROWSER_ONBOARDING_AFTER_ACCEPTANCE`, `WK_TERMS_BROWSER_ACCEPT_RETRY_PERSIST_RELOAD`, `WK_TERMS_BROWSER_MOBILE_DECLINE_AND_ACCOUNT_ISOLATION`, `WK_TERMS_GOVERNED_ACCOUNT_RETIREMENT_RECEIPT_CASCADE`, `WK_TERMS_BROWSER_RETIREMENT_FIXTURES_REQUIRE_STACK_CLEANUP`, `LOCAL_CLEANUP` and `TERMS_BROWSER_AND_RETIREMENT_ACCEPTANCE`. This confirms governed retirement compatibility and local browser behavior with actual email/password sessions. The fixture release was synthetic, not a legal effective date. No hosted provider round trip, protected CI proof, or Production enactment is implied. The accepted local replay, schema, Auth and browser results do not require repetition simply to establish their existing evidence.
+
+## CI consolidation review for the inactive foundation
+
+The read-only SQL verifier owns ACL/schema structure; rollback-only SQL tests own negative RLS/constraint behavior; the local GoTrue/PostgREST script independently checks actual JWT transport and persisted readback. The latter is not duplicated by the mocked UI tests, which own deliberate click, session restoration, error/retry and account switching. Existing Registry onboarding/guest-follow tests remain independent predecessor protections; no obsolete assertions identified for removal. The browser/retirement rehearsal and same-generator comparison stay operator acceptance scripts, not new always-on browser jobs. Reuse the existing MIZIZI disposable SQL/Auth workflow and existing critical DOM and migration-contract suites. The incremental SQL/Auth cost is justified by the new durable consent boundary. Terms-specific replay mode requires its own independent markers and does not weaken earlier replay modes. No new workflow. Final inactive bundle check and actual protected CI remain required.
