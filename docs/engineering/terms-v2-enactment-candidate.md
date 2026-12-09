@@ -33,3 +33,11 @@ No Charts migration, reader or edition mutation is in scope.
 ## Operator-reported initial local acceptance
 
 Source `d37e4caa3e81ae5c9133a62ec709f05e1798beaa`: 7/7 focused tests, Vite application build, inactive legal bundle exclusion, existing public-route output audit (501950 raw entry bytes, 148594 gzip bytes, 330 JavaScript chunks). Canonical legal JSON SHA-256 `00a3348acdfac3afee2846262f056b4ab57dc4a5058243d08b36e396621d2832`. These results do not certify a live enacted build or SQL behavior.
+
+## Operator-reported SQL and schema acceptance
+
+- Migration `20261208204026_terms_versioned_acceptance_v1.sql`, SHA-256 `f1e002a26b054325ede5ff28cc5e7177e1f448dfe73f33691fc72545894eeabf`: exact 290/290 local migration ledger, read-only ACL verifier, rollback-only receipt behavior verifier, inactive empty state and isolated cleanup all passed on `d9b968a10e2829aea3d6a24f46fe517cc9a23b16`.
+- Two independent operator runs on `3cab29a42f111bd71cd8b5bfbf10d25c72e2cf11` (local Supabase CLI 2.121.0) established the 289/289 baseline and 290/290 candidate, the exact two added table declarations, zero removed/changed existing declarations, and preservation of the committed hosted schema outside those additions. The 75 existing local-versus-hosted declaration differences were present at baseline. Committed types SHA-256 `dff8dce8b190e048c16a4c3290caf4e61ac74914a6fd3fe2f8850a4718e5ee1b`.
+- Both Auth runs stopped at first-time magic-link verification (`otp_expired`); no completed genuine transport proof is claimed. GoTrue changes a magic-link request for an unknown email into signup verification, so the test now requires the returned signup type and separately exercises a returning magic-link session. The auth-only resume pins the already accepted migration, document and types, starts a fresh unlinked stack, verifies the full ledger and destroys the stack. No hosted mutation or provider test is claimed.
+
+This is operator-reported acceptance evidence, not a protected GitHub Actions replay receipt or a completed schema seal. Google provider/browser acceptance, full account retirement and explicit enactment remain outstanding.
