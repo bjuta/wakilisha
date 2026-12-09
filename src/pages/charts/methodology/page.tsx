@@ -1,3 +1,4 @@
+import { WkEditorialIntro, WkEditorialSection } from "@/components/design-system/layout/WorkbookEditorial";
 import { Link } from "react-router-dom";
 import { MetaTags } from "@/components/seo/MetaTags";
 import { TOP100_METHODOLOGY, TOP100_METHODOLOGY_DETAIL } from "@/services/chartsPublic/publicMethodology";
@@ -12,26 +13,45 @@ const sections = [
   { title: "Editorial integrity", text: ["WAKILISHA reviews the evidence and recording identities supporting a published ranking. Unreliable or conflicting observations are not treated as established facts. We retain records of editorial decisions so that published editions can be reviewed and corrections assessed.", "We welcome evidence-based corrections to recording titles, artist credits and chart information. A correction to a Registry identity does not automatically rewrite a published ranking."] },
 ];
 
+const sectionId = (index: number) => `chart-methodology-${index + 1}`;
+
 export default function ChartMethodologyPage() {
-  return <main className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
-    <MetaTags title="Chart methodology" description={description} url="https://wakilisha.africa/charts/methodology" />
-    <article className="mx-auto max-w-[760px] px-5 pb-20 pt-12 sm:px-8 sm:pt-20">
-      <header className="border-b border-[var(--wk-divider)] pb-8">
-        <Link to="/charts" className="text-[13px] font-semibold text-[var(--wk-brand)] hover:underline">All charts</Link>
-        <h1 className="mt-4 text-[clamp(32px,5vw,52px)] font-black leading-tight tracking-[-0.04em]">Chart methodology</h1>
-        <p className="mt-4 text-[16px] leading-relaxed text-[var(--wk-text-muted)]">{description}</p>
-      </header>
-      <div className="space-y-9 pt-8">
-        {sections.map(section => <section key={section.title}>
-          <h2 className="mb-3 text-[20px] font-bold tracking-[-0.02em]">{section.title}</h2>
-          <div className="space-y-3 text-[15px] leading-relaxed text-[var(--wk-text-muted)]">{section.text.map(text => <p key={text}>{text}</p>)}</div>
-        </section>)}
-        <section className="border-t border-[var(--wk-divider)] pt-6">
-          <h2 className="mb-3 text-[20px] font-bold">Questions and corrections</h2>
-          <p className="text-[15px] leading-relaxed text-[var(--wk-text-muted)]">If you have a question about the chart or evidence for a correction, <Link to="/contact" className="font-semibold text-[var(--wk-brand)] hover:underline">contact WAKILISHA</Link>. Include the edition date, recording and relevant information.</p>
-          <Link to="/charts/top100" className="mt-5 inline-flex font-semibold text-[var(--wk-brand)] hover:underline">Explore the Kenya Top 100</Link>
-        </section>
+  return (
+    <main className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
+      <MetaTags title="Chart methodology" description={description} url="https://wakilisha.africa/charts/methodology" />
+      <div className="wk-container px-4 pb-20 md:px-6">
+        <WkEditorialIntro eyebrow="WAKILISHA Charts" title="Chart methodology" description={description}>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Link to="/charts" className="wk-button wk-button-ghost">All charts</Link>
+            <Link to="/charts/top100" className="wk-button wk-button-primary">Explore the Kenya Top 100</Link>
+          </div>
+        </WkEditorialIntro>
+        <div className="grid items-start border-t border-[var(--wk-divider)] lg:grid-cols-[minmax(0,1fr)_minmax(0,760px)] lg:gap-12 xl:gap-20">
+          <nav aria-label="Chart methodology sections" className="hidden lg:block lg:sticky lg:top-24 py-8">
+            <p className="wk-editorial-eyebrow mb-4">On this page</p>
+            <ul className="space-y-3">
+              {sections.map((section, index) => <li key={section.title}><a className="text-[14px] font-semibold text-[var(--wk-text-soft)] hover:text-[var(--wk-brand)] focus-visible:underline" href={`#${sectionId(index)}`}>{section.title}</a></li>)}
+              <li><a className="text-[14px] font-semibold text-[var(--wk-text-soft)] hover:text-[var(--wk-brand)] focus-visible:underline" href="#chart-methodology-contact">Questions and corrections</a></li>
+            </ul>
+          </nav>
+          <article className="min-w-0">
+            {sections.map((section, index) => (
+              <div key={section.title} id={sectionId(index)} className="scroll-mt-28 border-b border-[var(--wk-divider)]">
+                <WkEditorialSection title={section.title}>
+                  <div className="space-y-4 text-[15px] leading-relaxed text-[var(--wk-text-muted)] md:text-[16px]">
+                    {section.text.map(text => <p key={text}>{text}</p>)}
+                  </div>
+                </WkEditorialSection>
+              </div>
+            ))}
+            <div id="chart-methodology-contact" className="scroll-mt-28">
+              <WkEditorialSection title="Questions and corrections">
+                <p className="text-[15px] leading-relaxed text-[var(--wk-text-muted)] md:text-[16px]">If you have a question about the chart or evidence for a correction, <Link to="/contact" className="font-semibold text-[var(--wk-brand)] hover:underline">contact WAKILISHA</Link>. Include the edition date, recording and relevant information.</p>
+              </WkEditorialSection>
+            </div>
+          </article>
+        </div>
       </div>
-    </article>
-  </main>;
+    </main>
+  );
 }

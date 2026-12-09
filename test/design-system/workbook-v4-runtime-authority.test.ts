@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { shouldReserveWakilishaHeaderSpace } from "../../src/components/navigation/wakilishaHeaderSpace";
 import { canonicalArticleShareUrl, publishedArticleCardUrl, shareImageUrl, shareTextForItem } from "../../src/components/design-system/share/sharePresentation";
 import { ARTICLE_STORY_WIDTH, ARTICLE_STORY_HEIGHT, articleStoryCoverCrop } from "../../src/components/design-system/share/articleStoryImage";
 
@@ -138,6 +139,13 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(desktop).not.toContain("<aside");
     expect(desktop).not.toContain("sidebarCollapsed");
     expect(desktop).toContain("shouldReserveWakilishaHeaderSpace");
+    expect(mobile).toContain("shouldReserveWakilishaHeaderSpace");
+    for (const path of ["/charts/methodology", "/charts/methodology/", "/terms", "/privacy"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(true);
+    }
+    for (const path of ["/charts", "/charts/top100", "/charts/top100/2026-12-08", "/magazine"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(false);
+    }
     expect(drawer).toContain("navigation.map");
     expect(drawer).toContain("visibleWakilishaNavigation");
     const menu = read("src/components/navigation/wakilishaNavigation.ts");
@@ -312,7 +320,9 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(share).toContain('icon: "ri-instagram-line"');
     expect(share.match(/<ArticleStoryShare\s/g)).toHaveLength(2);
     expect(share.match(/platforms=\{sharePlatformsForItem\(item\)\}/g)).toHaveLength(2);
-    expect(share.match(/if \(platform\.key === "instagram_story"\)/g)).toHaveLength(2);
+    // Both hosts select Story mode, initiate the existing counter, and return before URL handoff.
+    expect(share.match(/const isInstagramStory = platform\.key === "instagram_story";\s*if \(isInstagramStory\) \{\s*setStoryCountError\(false\);\s*setStorySelected\(true\);\s*\}/g)).toHaveLength(2);
+    expect(share.match(/incrementShareCount\(baseUrl, platform\.key,[\s\S]*?if \(isInstagramStory\) return;\s*const imageUrl = shareImageUrl\(item\.imageUrl\);/g)).toHaveLength(2);
     expect(share.match(/storySelected && canShareArticleStory\(item\)/g)).toHaveLength(2);
     expect(share).toContain('platform.key !== "instagram_story" || canShareArticleStory(item)');
     expect(share).toContain('aria-label="Back to share options"');

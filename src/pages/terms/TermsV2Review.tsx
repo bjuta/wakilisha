@@ -1,3 +1,4 @@
+import { WkEditorialIntro, WkEditorialSection } from "@/components/design-system/layout/WorkbookEditorial";
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import document from "./documents/terms-v2.0.json";
@@ -17,30 +18,42 @@ function LegalText({text}:{text:string}) {
 /** A single text authority for review and eventual enactment. Do not pass an
  * effective date until the approved release is bound to the acceptance ledger. */
 export function TermsV2Document({ effectiveDate }: { effectiveDate?: string }) {
-  return <main className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
-    <article className="mx-auto max-w-[760px] px-5 pb-20 pt-12 sm:px-8 sm:pt-20">
-      <header className="border-b border-[var(--wk-divider)] pb-8">
-        <h1 className="text-[clamp(32px,5vw,52px)] font-black leading-tight tracking-[-0.04em]">{document.title}</h1>
-        {effectiveDate ? <>
-          <p className="mt-3 text-[14px] text-[var(--wk-text-muted)]">Version 2.0 · Effective <time dateTime={effectiveDate}>{effectiveDate}</time></p>
-          <p className="mt-3 text-[14px] leading-relaxed"><Link className="underline underline-offset-2" to="/terms?version=2026-06-19">Previous Terms of Service (19 June 2026)</Link></p>
-        </> : <>
-          <p className="mt-3 text-[14px] text-[var(--wk-text-muted)]">Version 2.0 · Review text · Not yet in force</p>
-          <p className="mt-3 text-[14px] leading-relaxed">The current <Link className="underline underline-offset-2" to="/terms">Terms of Service</Link> remain in force.</p>
-        </>}
-      </header>
-      <div className="space-y-10 pt-8">
-        {sections.map((section, index) => <section key={section.title} aria-labelledby={`terms-v2-${index + 1}`}>
-          <h2 id={`terms-v2-${index + 1}`} className="mb-4 text-[20px] font-bold tracking-[-0.02em]">{section.title}</h2>
-          <div className="space-y-4 text-[15px] leading-relaxed text-[var(--wk-text-muted)]">
-            {section.content.map((block,i) => block.kind === "list"
-              ? <ul key={i} className="list-disc space-y-2 pl-5">{block.items.map((item,j)=><li key={j}><LegalText text={item}/></li>)}</ul>
-              : <p key={i}><LegalText text={block.text}/></p>)}
-          </div>
-        </section>)}
+  return (
+    <main className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
+      <div className="wk-container px-4 pb-20 md:px-6">
+        <WkEditorialIntro eyebrow="Legal" title={document.title}>
+          {effectiveDate ? <>
+            <p className="wk-editorial-dek">Version 2.0 · Effective <time dateTime={effectiveDate}>{effectiveDate}</time></p>
+            <p className="mt-3 text-[14px] leading-relaxed"><Link className="underline underline-offset-2" to="/terms?version=2026-06-19">Previous Terms of Service (19 June 2026)</Link></p>
+          </> : <>
+            <p className="wk-editorial-dek">Version 2.0 · Review text · Not yet in force</p>
+            <p className="mt-3 text-[14px] leading-relaxed">The current <Link className="underline underline-offset-2" to="/terms">Terms of Service</Link> remain in force.</p>
+          </>}
+        </WkEditorialIntro>
+        <div className="grid items-start border-t border-[var(--wk-divider)] lg:grid-cols-[minmax(0,1fr)_minmax(0,760px)] lg:gap-12 xl:gap-20">
+          <nav aria-label="Terms sections" className="hidden lg:block lg:sticky lg:top-24 max-h-[calc(100dvh-7rem)] overflow-y-auto py-8">
+            <p className="wk-editorial-eyebrow mb-4">On this page</p>
+            <ol className="space-y-3">
+              {sections.map((section, index) => <li key={section.title}><a className="text-[14px] font-semibold text-[var(--wk-text-soft)] hover:text-[var(--wk-brand)] focus-visible:underline" href={`#terms-v2-${index + 1}`}>{section.title}</a></li>)}
+            </ol>
+          </nav>
+          <article className="min-w-0">
+            {sections.map((section, index) => (
+              <div key={section.title} id={`terms-v2-${index + 1}`} className="scroll-mt-28 border-b border-[var(--wk-divider)] last:border-b-0">
+                <WkEditorialSection title={section.title}>
+                  <div className="space-y-4 text-[15px] leading-relaxed text-[var(--wk-text-muted)] md:text-[16px]">
+                    {section.content.map((block, i) => block.kind === "list"
+                      ? <ul key={i} className="list-disc space-y-2 pl-5">{block.items.map((item, j) => <li key={j}><LegalText text={item}/></li>)}</ul>
+                      : <p key={i}><LegalText text={block.text}/></p>)}
+                  </div>
+                </WkEditorialSection>
+              </div>
+            ))}
+          </article>
+        </div>
       </div>
-    </article>
-  </main>;
+    </main>
+  );
 }
 
 /** Local review only. The active legal version is unchanged until enactment. */
