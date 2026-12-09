@@ -69,11 +69,31 @@ assert(confirmed.session && confirmed.user.id === signUp.user.id);
 ok(await a.auth.signOut(),"CONFIRMED_USER_SIGNOUT");
 const first = ok(await a.auth.signInWithPassword({email:firstEmail,password}),"PASSWORD_LOGIN");
 assert(first.session && first.user.id === signUp.user.id);
+console.log("WK_TERMS_REAL_SIGNUP_AND_PASSWORD_SESSIONS=PASS");
 
-const magic = ok(await admin.auth.admin.generateLink({type:"magiclink",email:email()}),"MAGIC_LINK_GENERATION");
+// GoTrue converts a magiclink request for a new address into signup.
+// Verify the actual returned type; then separately require a real magiclink
+// for the now-confirmed same account. No retries or OTP-type fallback.
+const secondEmail = email();
+const passwordless = ok(await admin.auth.admin.generateLink({type:"magiclink",email:secondEmail}),"PASSWORDLESS_NEW_LINK");
+assert.equal(passwordless.properties.verification_type,"signup","NEW_MAGICLINK_MUST_BE_SIGNUP");
 const b = makeClient(values.ANON_KEY);
-const second = ok(await b.auth.verifyOtp({token_hash:magic.properties.hashed_token,type:"magiclink"}),"MAGIC_LINK_LOGIN");
-assert(second.session && second.user.id === magic.user.id && second.user.id !== first.user.id);
+const registered = ok(await b.auth.verifyOtp({
+  token_hash:passwordless.properties.hashed_token,
+  type:passwordless.properties.verification_type
+}),"PASSWORDLESS_NEW_ACCOUNT_VERIFICATION");
+assert(registered.session && registered.user.id === passwordless.user.id &&
+  registered.user.id !== first.user.id);
+console.log("WK_TERMS_REAL_PASSWORDLESS_NEW_ACCOUNT=PASS");
+ok(await b.auth.signOut(),"PASSWORDLESS_NEW_ACCOUNT_SIGNOUT");
+const magic = ok(await admin.auth.admin.generateLink({type:"magiclink",email:secondEmail}),"RETURNING_MAGIC_LINK_GENERATION");
+assert.equal(magic.properties.verification_type,"magiclink","RETURNING_MAGICLINK_TYPE");
+assert.equal(magic.user.id,registered.user.id);
+const second = ok(await b.auth.verifyOtp({
+  token_hash:magic.properties.hashed_token,
+  type:magic.properties.verification_type
+}),"RETURNING_MAGIC_LINK_LOGIN");
+assert(second.session && second.user.id === registered.user.id);
 console.log("WK_TERMS_REAL_SIGNUP_PASSWORD_MAGIC_LINK_SESSIONS=PASS");
 assert.equal(sql("select count(*) from public.wk_legal_terms_acceptances;"),"0");
 
