@@ -8,6 +8,12 @@ BASE="45f32d9a4168a057f6667aded7ad064126afb8cc"
 HEAD="$(git rev-parse HEAD)"
 MIGRATION="supabase/migrations/20261208204026_terms_versioned_acceptance_v1.sql"
 PRIOR="${1:?Supply previous accepted local generated types path}"
+MODE="${2:-full}"
+case "$MODE" in full|--auth-only) ;; *) echo "STOP: Unknown mode"; exit 1 ;; esac
+if [ "$MODE" = "--auth-only" ]; then
+  test "$(shasum -a 256 src/types/database.types.ts | awk '{print $1}')" = "dff8dce8b190e048c16a4c3290caf4e61ac74914a6fd3fe2f8850a4718e5ee1b"
+  echo "REUSE_ACCEPTED_SCHEMA_TYPES=PASS"
+fi
 test -z "$(git status --porcelain)"
 test ! -e supabase/.temp/project-ref
 test "$(shasum -a 256 "$MIGRATION" | awk '{print $1}')" = "f1e002a26b054325ede5ff28cc5e7177e1f448dfe73f33691fc72545894eeabf"
@@ -22,7 +28,7 @@ docker info >/dev/null
 RUN="$(mktemp -d "$HOME/Desktop/wakilisha-terms-auth.XXXXXXXX")"
 PROJECT="wk_terms_$(python3 -c 'import uuid; print(uuid.uuid4().hex[:12])')"
 git archive "$HEAD" supabase | tar -x -C "$RUN"
-mv "$RUN/$MIGRATION" "$RUN/candidate.sql"
+if [ "$MODE" = "full" ]; then mv "$RUN/$MIGRATION" "$RUN/candidate.sql"; fi
 read API_PORT DB_PORT SHADOW_PORT <<EOF
 $(python3 - <<'PY'
 import socket
@@ -65,11 +71,13 @@ cleanup() {
     echo "LOCAL_CLEANUP=FAIL"; exit 1
   fi
   echo "LOCAL_CLEANUP=PASS"
-  if [ "$RC" -eq 0 ]; then echo "TERMS_SCHEMA_AND_REAL_AUTH=PASS"; fi
+  if [ "$RC" -eq 0 ]; then
+    if [ "$MODE" = "full" ]; then echo "TERMS_SCHEMA_AND_REAL_AUTH=PASS"; else echo "TERMS_REAL_AUTH_RESUME=PASS"; fi
+  fi
   exit "$RC"
 }
 trap cleanup EXIT
-echo "=== BASELINE LOCAL AUTH STACK ==="
+echo "=== ISOLATED LOCAL AUTH STACK ($MODE) ==="
 if ! CLI start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUN/start.log" 2>&1; then
   tail -n 60 "$RUN/start.log"; exit 1
 fi
@@ -81,6 +89,7 @@ ledger() {
   diff -u "$RUN/expected-versions.txt" "$RUN/actual-versions.txt"
   test "$(wc -l < "$RUN/actual-versions.txt" | tr -d ' ')" = "$1"
 }
+if [ "$MODE" = "full" ]; then
 ledger 289
 echo "BASELINE_LEDGER=289/289"
 CLI gen types typescript --local --schema public,editorial > "$RUN/baseline.types.ts"
@@ -90,14 +99,19 @@ cp "$RUN/candidate.sql" "$RUN/$MIGRATION"
 CLI migration up --help > "$RUN/migration-up-help.txt"
 grep -q -- '--local' "$RUN/migration-up-help.txt"
 CLI migration up --local
+fi
 ledger 290
 echo "CANDIDATE_LEDGER=290/290"
-CLI gen types typescript --local --schema public,editorial > "$RUN/candidate.types.ts"
-test -s "$RUN/candidate.types.ts"
+if [ "$MODE" = "full" ]; then
+  CLI gen types typescript --local --schema public,editorial > "$RUN/candidate.types.ts"
+  test -s "$RUN/candidate.types.ts"
+fi
 docker exec "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "NOTIFY pgrst, 'reload schema';"
 cd "$REPO"
-echo "=== EXACT TERMS-ONLY SCHEMA DELTA ==="
-node scripts/acceptance/verify-terms-generated-schema-delta.mjs "$RUN/baseline.types.ts" "$RUN/candidate.types.ts" "$PRIOR"
+if [ "$MODE" = "full" ]; then
+  echo "=== EXACT TERMS-ONLY SCHEMA DELTA ==="
+  node scripts/acceptance/verify-terms-generated-schema-delta.mjs "$RUN/baseline.types.ts" "$RUN/candidate.types.ts" "$PRIOR"
+fi
 shasum -a 256 src/types/database.types.ts
 echo "=== GENUINE LOCAL AUTH AND RECEIPT TRANSPORT ==="
 WK_TERMS_LOCAL_ROOT="$RUN" WK_TERMS_LOCAL_PROJECT="$PROJECT" WK_TERMS_LOCAL_API_PORT="$API_PORT" node scripts/acceptance/terms-real-auth-local.mjs
