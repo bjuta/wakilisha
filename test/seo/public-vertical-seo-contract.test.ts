@@ -1150,7 +1150,12 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
     expect(sql).not.toContain("service_role");
     expect(sql).not.toMatch(/\\b(?:INSERT INTO|UPDATE .* SET|DELETE FROM|DROP TABLE|TRUNCATE TABLE)\\b/i);
     expect(managedSourceSql()).toBe(sql);
-    expect(SOURCE_SCAN_TABLES).toHaveLength(42);
+    expect(SOURCE_SCAN_TABLES).toHaveLength(46);
+    expect(sql).toContain('FROM "editorial"."credit_governance"');
+    expect(sql).toContain('FROM "editorial"."organization_type_assignments"');
+    expect(sql).toContain('FROM "editorial"."organization_types"');
+    expect(sql).not.toContain('FROM "public"."user_profiles"');
+    expect(sql).not.toContain('FROM "messaging".');
   });
 
   it("rejects forged, incomplete, writable, over-budget and duplicate managed fingerprints", () => {
@@ -1199,6 +1204,15 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       };
       expect(validateReplay(accepted,replay).sourceEpoch).toBe(accepted.sourceEpoch);
       expect(validateReplay(accepted,replay).publicationActivationAuthority).toBe(false);
+      const changedGovernance = make();
+      changedGovernance.tables.find(row => row.name === "credit_governance")!.digest = "c".repeat(64);
+      const governedCorrection = verifyManagedEvidence(changedGovernance, root);
+      expect(governedCorrection.sourceEpoch).not.toBe(accepted.sourceEpoch);
+      for (const surface of ["people", "organizations", "magazine", "playlists"]) {
+        expect(governedCorrection.surfaces[surface].digest).not.toBe(accepted.surfaces[surface].digest);
+      }
+      expect(governedCorrection.surfaces.charts.digest).toBe(accepted.surfaces.charts.digest);
+      expect(() => validateReplay(accepted, governedCorrection)).toThrow("state changed during replay");
       expect(() => validateReplay(accepted,{...replay,sourceEpoch:"b".repeat(64)}))
         .toThrow("source epoch mismatch");
       expect(() => validateReplay(accepted,{...replay,capturedAt:"2026-11-22T12:20:00.000Z"}))
@@ -1277,7 +1291,9 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       db.change();
       const corrected = await collectWithClient(db.client, { role: "supabase_read_only_user", repositoryRoot: root });
       expect(corrected.sourceEpoch).not.toBe(first.sourceEpoch);
-      expect(SOURCE_SCAN_TABLES.length).toBe(42);
+      expect(SOURCE_SCAN_TABLES.length).toBe(46);
+      expect(SOURCE_SCAN_TABLES.find(d => d.name === "credit_governance")?.columns).toEqual(["credit_id", "public_safe", "credit_state"]);
+      expect(SOURCE_SCAN_TABLES.find(d => d.name === "playlist_versions")?.columns).toContain("cover_asset_id");
       expect(SOURCE_SCAN_TABLES.some(d => d.table === "wk_guides" || d.table === "wk_resource_index")).toBe(false);
       expect(SOURCE_SCAN_TABLES.some(d => d.schema === "public" && d.table === "guides")).toBe(true);
       expect(SOURCE_SCAN_TABLES.some(d => d.schema === "editorial" && d.table === "resource_aliases")).toBe(true);
