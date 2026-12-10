@@ -586,3 +586,159 @@ test("WAKILISHA icon sprite paints a real external SVG symbol", async ({
 
   expect(painted).toBe(true);
 });
+
+test("Charts recording review stays viewport-bound, retains draft, and uses shared chrome", async ({ page }, testInfo) => {
+  if (testInfo.project.name === "chromium") await page.setViewportSize({width:1440,height:900});
+  await page.goto(FIXTURE);
+  const queue=page.locator("[data-charts-review-queues] [data-wk-select-trigger]");
+  await queue.scrollIntoViewIfNeeded();
+  await queue.click();
+  await expect(page.getByRole("option",{name:"Duplicates (0)",exact:true})).toBeAttached();
+  await page.getByRole("option",{name:"All Appearances (431)",exact:true}).click();
+  await expect(queue).toContainText("All Appearances (431)");
+  const opener=page.getByRole("button",{name:"Open Charts Review Fixture"});
+  await opener.scrollIntoViewIfNeeded();
+  // Mobile touch does not necessarily focus a button. Exercise its real pointer path.
+  if (testInfo.project.name === "webkit-mobile") await opener.tap();
+  else await opener.click();
+  const dialog=page.getByRole("dialog",{name:"Recording Review",exact:true});
+  const body=page.locator("[data-wk-sheet-body]");
+  const footer=page.locator("[data-wk-sheet-footer]");
+  const action=dialog.getByRole("button",{name:"Save Recording Fixture"});
+  await expect(dialog).toBeVisible();
+  await expect(action).toBeVisible();
+  const geometry=async()=>await page.evaluate(()=>{
+    const body=document.querySelector("[data-wk-sheet-body]") as HTMLElement;
+    const footer=document.querySelector("[data-wk-sheet-footer]") as HTMLElement;
+    const panel=document.querySelector("[data-wk-sheet-panel]") as HTMLElement;
+    return {footerBottom:footer.getBoundingClientRect().bottom,footerTop:footer.getBoundingClientRect().top,
+      panelTop:panel.getBoundingClientRect().top,panelRight:panel.getBoundingClientRect().right,
+      scrollHeight:body.scrollHeight,clientHeight:body.clientHeight,
+      width:document.documentElement.clientWidth,height:window.innerHeight};
+  });
+  const initial=await geometry();
+  expect(initial.scrollHeight).toBeGreaterThan(initial.clientHeight);
+  expect(initial.clientHeight).toBeGreaterThan(initial.height*0.45);
+  expect(initial.footerBottom).toBeLessThanOrEqual(initial.height+2);
+  expect(initial.panelTop).toBeGreaterThanOrEqual(-2);
+  expect(initial.panelRight).toBeLessThanOrEqual(initial.width+2);
+  await body.evaluate(element=>{element.scrollTop=element.scrollHeight;});
+  expect((await geometry()).footerTop).toBeCloseTo(initial.footerTop,0);
+  await dialog.getByRole("tab",{name:"Evidence",exact:true}).click();
+  await dialog.getByRole("textbox",{name:"Fixture Review Note"}).fill("Retain this draft");
+  await dialog.getByRole("tab",{name:"Credits",exact:true}).click();
+  await dialog.locator("[data-wk-select-trigger]").click();
+  await page.getByRole("option",{name:"Featured",exact:true}).click();
+  const consent=dialog.getByRole("checkbox",{name:"Fixture reviewed"});
+  await expect(consent).not.toBeChecked();
+  // Click the visible WAKILISHA-owned label, not React Aria’s visually hidden native input.
+  await dialog.getByText("Fixture reviewed",{exact:true}).click();
+  await expect(consent).toBeChecked();
+  await expect(action).toBeEnabled();
+  await dialog.getByRole("button",{name:"Close and Keep Draft"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeVisible();
+  await expect(opener).toBeEnabled();
+  // Keyboard opening has a distinct focus-restoration contract on both engines.
+  await opener.focus();
+  await expect(opener).toBeFocused();
+  await opener.press("Enter");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("[data-wk-select-trigger]")).toContainText("Featured");
+  await expect(consent).toBeChecked();
+  await expect(action).toBeEnabled();
+  await dialog.getByRole("tab",{name:"Evidence",exact:true}).click();
+  await expect(dialog.getByRole("textbox",{name:"Fixture Review Note"})).toHaveValue("Retain this draft");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox",{name:"Fixture Review Note"})).toHaveValue("Retain this draft");
+  for(const theme of ["light","dark"]){
+    await page.evaluate(value=>document.documentElement.setAttribute("data-wk-theme",value),theme);
+    await expect(action).toBeVisible();
+    const bounds=await geometry();
+    expect(bounds.footerBottom).toBeLessThanOrEqual(bounds.height+2);
+    const state=await viewportState(page);
+    expect(state.scrollWidth).toBeLessThanOrEqual(state.clientWidth+2);
+  }
+  await dialog.getByRole("button",{name:"Discard…"}).click();
+  const discard=page.getByRole("dialog",{name:"Discard Recording Draft?",exact:true});
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button",{name:"Keep Editing"}).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("textbox",{name:"Fixture Review Note"})).toHaveValue("Retain this draft");
+  await dialog.getByRole("button",{name:"Close and Keep Draft"}).click();
+  await expect(dialog).toHaveCount(0);
+  const second=page.getByRole("button",{name:"Open Second Charts Recording"});
+  await second.click();
+  const switching=page.getByRole("dialog",{name:"Switch Recording?",exact:true});
+  await expect(switching).toBeVisible();
+  await expect(switching).toContainText("Second Recording Fixture");
+  await switching.getByRole("button",{name:"Keep Current Draft"}).click();
+  await expect(switching).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await opener.click();
+  await expect(dialog.getByRole("heading",{name:"Editorial Recording Fixture",exact:true})).toBeVisible();
+  await expect(dialog.getByRole("textbox",{name:"Fixture Review Note"})).toHaveValue("Retain this draft");
+  await dialog.getByRole("button",{name:"Close and Keep Draft"}).click();
+  await expect(dialog).toHaveCount(0);
+  await second.click();
+  await expect(switching).toBeVisible();
+  await switching.getByRole("button",{name:"Discard and Open"}).click();
+  await expect(switching).toHaveCount(0);
+  await expect(dialog.getByRole("heading",{name:"Second Recording Fixture",exact:true})).toBeVisible();
+  await expect(dialog.getByRole("heading",{name:"Editorial Recording Fixture",exact:true})).toHaveCount(0);
+  await expect(dialog.getByRole("tab",{name:"Appearances",exact:true})).toHaveAttribute("aria-selected","true");
+  await expect(consent).not.toBeChecked();
+  await expect(action).toBeDisabled();
+  await dialog.getByRole("tab",{name:"Evidence",exact:true}).click();
+  await expect(dialog.getByRole("textbox",{name:"Fixture Review Note"})).toHaveValue("");
+  await dialog.getByRole("tab",{name:"Credits",exact:true}).click();
+  await expect(dialog.locator("[data-wk-select-trigger]")).toContainText("Primary");
+  await dialog.getByRole("button",{name:"Close and Keep Draft"}).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+
+test("Charts review repeated appearance selections keep header and footer viewport-bound", async ({page}, testInfo) => {
+  if (testInfo.project.name === "chromium") await page.setViewportSize({width:1100,height:690});
+  await page.goto(FIXTURE);
+  await page.getByRole("button",{name:"Open Charts Review Fixture"}).click();
+  const dialog=page.getByRole("dialog",{name:"Recording Review",exact:true});
+  const panel=page.locator("[data-wk-sheet-panel]");
+  const body=page.locator("[data-wk-sheet-body]");
+  const footer=page.locator("[data-wk-sheet-footer]");
+  const measure=()=>page.evaluate(()=>{
+    const p=document.querySelector<HTMLElement>("[data-wk-sheet-panel]")!;
+    const b=document.querySelector<HTMLElement>("[data-wk-sheet-body]")!;
+    const f=document.querySelector<HTMLElement>("[data-wk-sheet-footer]")!;
+    const d=p.querySelector<HTMLElement>("[role=dialog]")!;
+    return {panelTop:p.getBoundingClientRect().top,panelBottom:p.getBoundingClientRect().bottom,outerScroll:p.scrollTop,dialogTop:d.getBoundingClientRect().top,footerTop:f.getBoundingClientRect().top,footerBottom:f.getBoundingClientRect().bottom,bodyScroll:b.scrollTop};
+  });
+  await expect(dialog).toBeVisible();
+  const initial=await measure();
+  for(const i of [2,4,6,8,10,12,14,16,18,20,22,24]) {
+    const name=`Appearance ${i}`;
+    const visibleLabel=dialog.getByText(name,{exact:true});
+    await visibleLabel.scrollIntoViewIfNeeded();
+    await visibleLabel.click();
+    const control=dialog.getByRole("checkbox",{name,exact:true});
+    await expect(control).toBeChecked();
+    // Exercise browser focus scrolling, not only synthetic body.scrollTop changes.
+    await control.focus();
+    await expect(control).toBeFocused();
+    const now=await measure();
+    expect(now.outerScroll).toBe(0);
+    expect(now.dialogTop).toBeCloseTo(initial.dialogTop,0);
+    expect(now.footerTop).toBeCloseTo(initial.footerTop,0);
+    expect(now.footerBottom).toBeCloseTo(initial.footerBottom,0);
+  }
+  expect((await measure()).bodyScroll).toBeGreaterThan(0);
+  await body.evaluate(el=>{el.scrollTop=0;});
+  await expect(dialog.getByRole("heading",{name:"Recording Review",exact:true})).toBeVisible();
+  await expect(footer.getByRole("button",{name:"Save Recording Fixture"})).toBeVisible();
+  await expect(dialog.getByText("Appearance 1",{exact:true})).toBeInViewport();
+  await expect(panel).toBeVisible();
+});

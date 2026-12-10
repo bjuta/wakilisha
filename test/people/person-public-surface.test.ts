@@ -2,6 +2,10 @@ import {
   readFileSync,
 } from "node:fs";
 import { visibleWakilishaNavigation } from "@/components/navigation/wakilishaNavigation";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { ChartRecordingLink, getChartRecordingPath } from "@/components/charts/ChartRecordingLink";
 import {
   describe,
   expect,
@@ -1542,8 +1546,11 @@ describe(
 
         expect(chartHighlights)
           .toContain(
-            "New in the Latest Editions",
+            "New entries and returns",
           );
+
+        expect(chartsDirectory)
+          .toContain("entries={activeEntries}");
 
         expect(mobileChartEdition)
           .toContain(
@@ -1792,6 +1799,71 @@ describe("public discovery final refinement regressions", () => {
   );
 });
 
+describe("public Chart entries without canonical Registry identity", () => {
+  it("renders source-only titles as plain content and canonical titles as real Track links", () => {
+    const render = (registryTrackId: string | null, slug = "example-song") =>
+      renderToStaticMarkup(
+        createElement(MemoryRouter, {},
+          createElement(ChartRecordingLink, {
+            registryTrackId, slug, artistSlugs: ["african-artist"],
+          }, "Example song"),
+        ),
+      );
+
+    const chartOnly = render(null);
+    expect(chartOnly).toContain("Example song");
+    expect(chartOnly).not.toContain('href="/tracks/');
+    expect(chartOnly).not.toContain("<a");
+
+    const malformed = render("not-a-registry-uuid");
+    expect(malformed).not.toContain("<a");
+
+    const canonical = render("11111111-1111-4111-8111-111111111111");
+    expect(canonical).toContain('href="/tracks/african-artist/example-song"');
+    expect(canonical).toContain("<a");
+  });
+
+  it("keeps public adapters, Chart cards, and SEO from inventing Registry pages", () => {
+    const v2 = readFileSync("src/services/chartsPublic/v2Adapter.ts", "utf8");
+    const runtime = readFileSync("src/services/chartsPublic/supabaseRuntime.ts", "utf8");
+    const viewModels = readFileSync("src/services/chartsPublic/viewModels.ts", "utf8");
+    const seo = readFileSync("scripts/seo/prerender-metadata.mjs", "utf8");
+    const chartRow = readFileSync("src/components/design-system/music/ChartRow.tsx", "utf8");
+    expect(v2).toContain('trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : ""');
+    expect(runtime).toContain('getSupabaseChartEditionEntries = getV2ChartEditionEntries');
+    expect(runtime).not.toContain('.from("wk_chart_entries_v2")');
+    expect(viewModels).toContain("entry.canonicalTrackId ? (normalizedSlug || entry.trackSlug)");
+    expect(seo).toContain("linkedToRegistry && artistSlug && entry.trackSlug");
+    expect(chartRow).toContain("getChartRecordingPath(registryTrackId, slug, artistSlugs)");
+    const expanded = readFileSync("src/components/design-system/music/ChartRowExpandedPanel.tsx", "utf8");
+    expect(expanded).toContain("getChartRecordingPath(registryTrackId, slug, artistSlugs)");
+    expect(expanded).toContain("{recordingPath && (");
+    expect(expanded).toContain("to={recordingPath}");
+    expect(expanded).not.toContain("to={trackUrl(");
+    expect(getChartRecordingPath(null, "chart-entry-2026-12-08-013", [])).toBeNull();
+    expect(getChartRecordingPath("11111111-1111-4111-8111-111111111111", "example-song", [])).toBeNull();
+    expect(getChartRecordingPath("11111111-1111-4111-8111-111111111111", "example-song", ["african-artist"])).toBe("/tracks/african-artist/example-song");
+    const disclosure = readFileSync("src/components/charts/ChartEditionMethodology.tsx", "utf8");
+    expect(disclosure).toContain("defaultExpanded={false}");
+    expect(disclosure).toContain('to="/charts/methodology"');
+    expect(router).toContain('path: "/charts/methodology"');
+    for (const pagePath of ["src/pages/charts/edition/page.tsx", "src/pages/mobile/charts/edition/page.tsx"]) {
+      const page = readFileSync(pagePath, "utf8");
+      expect(page.indexOf("<ChartEditionMethodology edition={edition} />")).toBeGreaterThan(page.lastIndexOf("<ChartRow"));
+    }
+
+    for (const path of [
+      "src/pages/charts/directory/page.tsx",
+      "src/pages/charts/edition/page.tsx",
+      "src/pages/mobile/charts/edition/page.tsx",
+    ]) {
+      const page = readFileSync(path, "utf8");
+      expect(page).toContain("<ChartRecordingLink");
+      expect(page).not.toContain("to={trackUrl(");
+    }
+  });
+});
+
 describe("public charts empty-program discovery regression", () => {
   const publicChartsV2Adapter =
     readFileSync(
@@ -1992,5 +2064,65 @@ describe("Viewer-aware universal navigation", () => {
     expect(you).toContain('to: "/messages"');
     expect(you).toContain("messagesAccess.visible");
     expect(you).toContain("signedIn && !messagesAccess.loading");
+  });
+});
+
+
+describe("Governed public recording edition projection", () => {
+  it("preserves exact recording comparison and does not compare blank Registry slugs", async () => {
+    const { toChartArchiveViewModel, computeMovementFromPriorEdition } = await import("../../src/services/chartsPublic/viewModels");
+    type Edition = import("../../src/services/chartsPublic/types").ChartEdition;
+    type Entry = import("../../src/services/chartsPublic/types").ChartEditionEntry;
+    const ed = (slug: string, date: string) => ({ slug, date, label: "Kenya Top 100", entryCount: 100, scoringPolicyVersion: "charts2-private-ordinal-determination-v2" }) as Edition;
+    const entries = Array.from({length: 100}, (_, i) => ({id: String(i),rank:i+1,trackSlug:"",trackTitle:`Recording ${i+1}`,artistNames:["Reviewed, display credit"],artistSlugs:[],recordingGoverned:true,comparisonAvailable:true,previousRank:i<98?i+1:null,movement:i<98?"same":"new",score:20-i/5} as Entry));
+    const first = entries.map(e => ({...e,comparisonAvailable:false,movement:"same" as const,previousRank:null}));
+    const archive = toChartArchiveViewModel([ed("current","2026-12-08"),ed("prior","2026-12-01")],{current:entries,prior:first});
+    expect(archive.latest?.newCount).toBe(2);
+    expect(archive.latest?.droppedCount).toBe(2);
+    expect(archive.previous[0].newCount).toBeUndefined();
+    expect(computeMovementFromPriorEdition(entries,new Map([["",4]]))).toEqual(entries);
+  });
+  it("keeps the public projection and exact-identity playback on the existing reader", () => {
+    const edge = readFileSync("supabase/functions/public-content-read/index.ts", "utf8");
+    const playback = readFileSync("src/services/chartsPublic/playbackEnrichment.ts", "utf8");
+    expect(edge).toContain('supabase.rpc("charts2_public_recording_projection_v2", { p_edition_id: edition.id })');
+    expect(edge).toContain('if (isGovernedRecordingEdition(edition))');
+    expect(edge).toContain('return isGovernedRecordingEdition(e) ? String(e.edition_date) : String(e.edition_slug)');
+    expect(edge).not.toContain('return projection;');
+    expect(readFileSync('src/components/charts/ChartEditionMethodology.tsx','utf8')).not.toContain('sourceCoverage');
+    expect(playback).toContain('row.id !== entry.canonicalTrackId');
+    expect(playback).toContain('if (entry.recordingGoverned) return false;');
+    for (const page of ["src/pages/charts/edition/page.tsx","src/pages/mobile/charts/edition/page.tsx"]) {
+      expect(readFileSync(page,"utf8")).toContain('<ChartEditionMethodology edition={edition} />');
+    }
+  });
+});
+
+
+describe("Chart edition continuity presentation", () => {
+  it("distinguishes no comparison, unchanged ranks, re-entries and real deltas", async () => {
+    const { toChartArchiveViewModel, toChartEntryRowViewModel, toChartEditionViewModel } = await import("../../src/services/chartsPublic/viewModels");
+    type Edition = import("../../src/services/chartsPublic/types").ChartEdition;
+    type Entry = import("../../src/services/chartsPublic/types").ChartEditionEntry;
+    type Family = import("../../src/services/chartsPublic/types").ChartFamily;
+    const edition=(slug:string, date:string, comparisonAvailable:boolean)=>({slug,date,label:"Kenya Top 100",entryCount:100,scoringPolicyVersion:"charts2-private-ordinal-determination-v2",comparisonAvailable} as Edition);
+    const family={id:"top100",label:"Kenya Top 100",publicSlug:"top100"} as Family;
+    const entries=Array.from({length:100},(_,i)=>({id:String(i),rank:i+1,trackSlug:"",trackTitle:`Recording ${i+1}`,artistNames:["Reviewed credit"],artistSlugs:[],recordingGoverned:true,comparisonAvailable:true,previousRank:i+1,movement:"same",peakPosition:i+1,weeksOnChart:2,score:20} as Entry));
+    const first=entries.map(e=>({...e,comparisonAvailable:false,previousRank:null,weeksOnChart:1}));
+    const firstEdition=edition("first","2026-12-01",false), steady=edition("steady","2026-12-08",true), later=edition("later","2026-12-15",true);
+    const firstVM = toChartEditionViewModel(firstEdition,family,first);
+    expect(firstVM).toMatchObject({comparisonAvailable:false});
+    expect(firstVM).not.toHaveProperty("historicalSnapshot");
+    expect(firstVM).not.toHaveProperty("sourceCoverage");
+    const changed=entries.map((e,i):Entry=>i===0?{...e,movement:"up",previousRank:4,peakPosition:1,weeksOnChart:3}:i===98?{...e,movement:"new",previousRank:null,weeksOnChart:1}:i===99?{...e,movement:"re_entry",previousRank:null,weeksOnChart:2}:e);
+    const archive=toChartArchiveViewModel([firstEdition,steady,later],{first,steady:entries,later:changed});
+    expect(archive.latest).toMatchObject({newCount:2,droppedCount:2,comparisonAvailable:true});
+    expect(archive.previous[0]).toMatchObject({newCount:0,droppedCount:0,comparisonAvailable:true});
+    expect(archive.previous[1].comparisonAvailable).toBe(false);
+    expect(archive.previous[1].newCount).toBeUndefined();
+    expect(toChartEntryRowViewModel(first[0]).movementAmount).toBeNull();
+    expect(toChartEntryRowViewModel(changed[0]).movementAmount).toBe(3);
+    expect(toChartEditionViewModel(later,family,changed)).toMatchObject({newEntries:1,reEntries:1,biggestMover:{amount:3}});
+    expect(toChartArchiveViewModel([later,steady],{steady:entries}).latest?.newCount).toBeUndefined();
   });
 });

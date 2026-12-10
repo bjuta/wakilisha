@@ -62,13 +62,13 @@ export function Sheet({
         if (!nextOpen) onClose();
       }}
       isDismissable={dismissable}
-      className={`fixed inset-0 flex min-h-0 overflow-hidden bg-[var(--wk-overlay)] ${alignmentClasses}`}
+      className={`fixed inset-0 flex min-h-0 overflow-clip bg-[var(--wk-overlay)] ${alignmentClasses}`}
       style={{ zIndex: "var(--wk-z-modal)" }}
     >
       <AriaModal
         data-scroll-lock="container"
         data-wk-sheet-panel
-        className={`wk-panel relative flex min-h-0 flex-col overflow-hidden outline-none ${panelClasses} ${panelClassName}`.trim()}
+        className={`wk-panel relative flex min-h-0 flex-col overflow-clip outline-none ${panelClasses} ${panelClassName}`.trim()}
       >
         <Dialog
           aria-labelledby={title ? titleId : undefined}
@@ -94,14 +94,14 @@ export function Sheet({
           ) : null}
           <div
             data-wk-sheet-body
-            className={`min-h-0 flex-1 overflow-y-auto p-5 ${bodyClassName}`.trim()}
+            className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 ${bodyClassName}`.trim()}
           >
             {children}
           </div>
           {footer ? (
             <div
               data-wk-sheet-footer
-              className="shrink-0 border-t border-[var(--wk-border)] bg-wk-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4"
+              className="relative shrink-0 border-t border-[var(--wk-border)] bg-wk-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4"
             >
               {footer}
             </div>

@@ -46,23 +46,36 @@ function jsonResponse(data: unknown, origin: string, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: fullHeaders(origin) });
 }
 
-// ── Rate Limiter ──
+// ── Public admission: no database work before rate limiting ──
+// These counters are local to one Edge isolate, not a globally distributed quota.
+// The concurrent-request guard bounds this isolate's database work even if a
+// client rotates its IP or the database is unavailable.
 const RATE_LIMIT_MAX = 1000;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
+const RATE_LIMIT_MAX_CLIENTS = 2048;
+const MAX_IN_FLIGHT_PUBLIC_READS = 6;
+const PUBLIC_DB_DEADLINE_MS = 12000;
+const rateLimitBuckets = new Map<string, { count: number; resetAtMs: number }>();
+let inFlightPublicReads = 0;
 
-async function checkRateLimit(supabase: ReturnType<typeof createClient>, key: string): Promise<{ allowed: boolean; remaining: number; resetAt: string }> {
-  const windowStart = new Date(Date.now() - RATE_LIMIT_WINDOW_SECONDS * 1000).toISOString();
-  try {
-    const { count, error } = await supabase.from("rate_limit_log").select("*", { count: "exact", head: true }).eq("bucket_key", key).gte("created_at", windowStart);
-    if (error) return { allowed: true, remaining: RATE_LIMIT_MAX, resetAt: "" };
-    const current = count ?? 0;
-    const remaining = Math.max(0, RATE_LIMIT_MAX - current - 1);
-    const resetAt = new Date(Date.now() + RATE_LIMIT_WINDOW_SECONDS * 1000).toISOString();
-    supabase.from("rate_limit_log").insert({ bucket_key: key, created_at: iso() }).then(() => {});
-    return { allowed: current < RATE_LIMIT_MAX, remaining, resetAt };
-  } catch {
-    return { allowed: true, remaining: RATE_LIMIT_MAX, resetAt: "" };
+function checkRateLimit(key: string): { allowed: boolean; remaining: number; resetAt: string } {
+  const now = Date.now();
+  const clientKey = key.slice(0, 128);
+  const previous = rateLimitBuckets.get(clientKey);
+  const current = previous && previous.resetAtMs > now ? previous : { count: 0, resetAtMs: now + RATE_LIMIT_WINDOW_SECONDS * 1000 };
+  const allowed = current.count < RATE_LIMIT_MAX;
+  if (allowed) current.count += 1;
+  if (!previous && rateLimitBuckets.size >= RATE_LIMIT_MAX_CLIENTS) {
+    // Bound isolate memory under rotating client identifiers.
+    const oldest = rateLimitBuckets.keys().next().value;
+    if (oldest) rateLimitBuckets.delete(oldest);
   }
+  rateLimitBuckets.set(clientKey, current);
+  return {
+    allowed,
+    remaining: Math.max(0, RATE_LIMIT_MAX - current.count),
+    resetAt: new Date(current.resetAtMs).toISOString(),
+  };
 }
 
 // ── Utility functions ──
@@ -805,7 +818,19 @@ async function loadPublishedChartEditionIds(db: ReturnType<typeof createClient>)
   throw new Error("Public Chart published Edition inventory exceeds read limit");
 }
 
-function buildEditionSummary(e: any) { return { id: String(e.edition_slug), slug: String(e.edition_slug), label: String(e.edition_label), date: String(e.edition_date), periodStart: e.period_start || null, periodEnd: e.period_end || null, entryCount: e.entry_count || 0 }; }
+function isGovernedRecordingEdition(e: any) {
+  return e.program_id === "top100" && String(e.id || "").startsWith("charts2-recording-");
+}
+function publicEditionSlug(e: any) {
+  return isGovernedRecordingEdition(e) ? String(e.edition_date) : String(e.edition_slug);
+}
+function publicEditionLabel(e: any) {
+  return isGovernedRecordingEdition(e) ? "Kenya Top 100" : String(e.edition_label || "");
+}
+function buildEditionSummary(e: any) {
+  return { id: publicEditionSlug(e), slug: publicEditionSlug(e), label: publicEditionLabel(e), date: String(e.edition_date), periodStart: e.period_start || null, periodEnd: e.period_end || null, entryCount: e.entry_count || 0,
+    ...(isGovernedRecordingEdition(e) ? {methodologyVersion:e.methodology_version,scoringPolicyVersion:e.scoring_policy_version,eligibilityRulesVersion:e.eligibility_policy_version} : {}) };
+}
 function buildEntryItem(e: any) {
   const artistName = String(e.artist_name || "");
   const publicArtistSlugs = Array.isArray(e.__publicArtistSlugs)
@@ -1130,14 +1155,31 @@ Deno.serve(async (req) => {
     return new Response(null, { status: 204, headers: { ...corsHeaders, ...securityHeaders } });
   }
 
-  const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
-
-  const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
-  const rateLimitKey = `public:${clientIp}`;
-  const rl = await checkRateLimit(supabase, rateLimitKey);
-  if (!rl.allowed) {
-    return new Response(JSON.stringify({ error: "Too many requests", retryAfter: rl.resetAt }), { status: 429, headers: { ...fullHeaders(origin), "Retry-After": String(RATE_LIMIT_WINDOW_SECONDS), "X-RateLimit-Remaining": String(rl.remaining), "X-RateLimit-Reset": rl.resetAt } });
+  if (inFlightPublicReads >= MAX_IN_FLIGHT_PUBLIC_READS) {
+    return new Response(JSON.stringify({ error: "Public read capacity reached" }), {
+      status: 503,
+      headers: { ...fullHeaders(origin), "Retry-After": "2" },
+    });
   }
+
+  inFlightPublicReads += 1;
+  const deadline = AbortSignal.timeout(PUBLIC_DB_DEADLINE_MS);
+  try {
+    const clientIp = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
+    const rateLimitKey = `public:${clientIp}`;
+    const rl = checkRateLimit(rateLimitKey);
+    if (!rl.allowed) {
+      return new Response(JSON.stringify({ error: "Too many requests", retryAfter: rl.resetAt }), { status: 429, headers: { ...fullHeaders(origin), "Retry-After": String(RATE_LIMIT_WINDOW_SECONDS), "X-RateLimit-Remaining": String(rl.remaining), "X-RateLimit-Reset": rl.resetAt } });
+    }
+
+    const supabase = createClient(SUPABASE_URL, SERVICE_KEY, {
+      global: {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, {
+          ...init,
+          signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
+        }),
+      },
+    });
 
   const url = new URL(req.url);
   const path = normalizePath(url.pathname);
@@ -2729,10 +2771,10 @@ Deno.serve(async (req) => {
         ? await supabase.from("wk_chart_entries_v2").select("edition_id, rank, previous_rank, movement, track_title, artist_name, artwork_url").eq("canonical_track_id", trackId).in("edition_id", publishedChartIds).order("rank", { ascending: true })
         : { data: [] };
       const editionIds = [...new Set((chartEntriesList ?? []).map((e: any) => String(e.edition_id)).filter(Boolean))];
-      let editionMetaBySlug = new Map<string, { editionLabel: string; familySlug: string }>();
-      if (editionIds.length > 0) { const { data: editionRows } = await supabase.from("wk_chart_editions_v2").select("edition_slug, edition_label, program_id").in("edition_slug", editionIds); const programIds = [...new Set((editionRows ?? []).map((e: any) => String(e.program_id)).filter(Boolean))]; if (programIds.length > 0) { const { data: programRows } = await supabase.from("wk_chart_programs_v2").select("id, public_slug").in("id", programIds); const publicSlugByProgram = new Map((programRows ?? []).map((p: any) => [String(p.id), String(p.public_slug)])); for (const ed of (editionRows ?? [])) { editionMetaBySlug.set(String(ed.edition_slug), { editionLabel: String(ed.edition_label || ed.edition_slug || ""), familySlug: publicSlugByProgram.get(String(ed.program_id)) || "" }); } } }
+      let editionMetaBySlug = new Map<string, { editionLabel: string; familySlug: string; slug: string; date: string }>();
+      if (editionIds.length > 0) { const { data: editionRows } = await supabase.from("wk_chart_editions_v2").select("id, edition_slug, edition_label, edition_date, program_id").in("id", editionIds).eq("status", "published"); const programIds = [...new Set((editionRows ?? []).map((e: any) => String(e.program_id)).filter(Boolean))]; if (programIds.length > 0) { const { data: programRows } = await supabase.from("wk_chart_programs_v2").select("id, public_slug").in("id", programIds); const publicSlugByProgram = new Map((programRows ?? []).map((p: any) => [String(p.id), String(p.public_slug)])); for (const ed of (editionRows ?? [])) { editionMetaBySlug.set(String(ed.id), { editionLabel: publicEditionLabel(ed) || publicEditionSlug(ed), familySlug: publicSlugByProgram.get(String(ed.program_id)) || "", slug: publicEditionSlug(ed), date: String(ed.edition_date) }); } } }
       let editionLabelsAll: string[] = [];
-      if (chartEntriesList && chartEntriesList.length > 0) { const editionIdsArr = [...new Set((chartEntriesList as any[]).map((e: any) => String(e.edition_id)).filter(Boolean))]; if (editionIdsArr.length > 0) { const { data: editionRowsRaw } = await supabase.from("wk_chart_editions_v2").select("id, edition_label").in("id", editionIdsArr); const elm2 = new Map((editionRowsRaw ?? []).map((e: any) => [String(e.id), String(e.edition_label || "")])); editionLabelsAll = [...new Set((chartEntriesList as any[]).map((e: any) => elm2.get(String(e.edition_id)) || "").filter(Boolean))]; } }
+      if (chartEntriesList && chartEntriesList.length > 0) { const editionIdsArr = [...new Set((chartEntriesList as any[]).map((e: any) => String(e.edition_id)).filter(Boolean))]; if (editionIdsArr.length > 0) { const { data: editionRowsRaw } = await supabase.from("wk_chart_editions_v2").select("id, program_id, edition_label").in("id", editionIdsArr); const elm2 = new Map((editionRowsRaw ?? []).map((e: any) => [String(e.id), publicEditionLabel(e)])); editionLabelsAll = [...new Set((chartEntriesList as any[]).map((e: any) => elm2.get(String(e.edition_id)) || "").filter(Boolean))]; } }
       const { data: historyEntries } = publishedChartIds.length > 0
         ? await supabase.from("wk_chart_entries_v2").select("rank, edition_id, movement, release_date").eq("canonical_track_id", trackId).in("edition_id", publishedChartIds).order("rank", { ascending: true })
         : { data: [] };
@@ -2740,7 +2782,7 @@ Deno.serve(async (req) => {
       const bestEntry = chartEntriesList && chartEntriesList.length > 0 ? chartEntriesList[0] : null;
       const chartHistory = (historyEntries ?? []).map((e: any) => Number(e.rank || 0));
       const chartHistoryUnique = chartHistory.filter((r: number, i: number) => chartHistory.indexOf(r) === i).slice(0, 52);
-      const allChartAppearances = (chartEntriesList ?? []).map((e: any) => { const meta = editionMetaBySlug.get(String(e.edition_id)); return { editionSlug: String(e.edition_id || ""), editionLabel: meta?.editionLabel || String(e.edition_id || ""), familySlug: meta?.familySlug || "", date: "", rank: Number(e.rank || 0), previousRank: e.previous_rank != null ? Number(e.previous_rank) : null, movement: String(e.movement || "same") }; });
+      const allChartAppearances = (chartEntriesList ?? []).map((e: any) => { const meta = editionMetaBySlug.get(String(e.edition_id)); return { editionSlug: meta?.slug || "", editionLabel: meta?.editionLabel || "", familySlug: meta?.familySlug || "", date: meta?.date || "", rank: Number(e.rank || 0), previousRank: e.previous_rank != null ? Number(e.previous_rank) : null, movement: String(e.movement || "same") }; });
       const prevRank = bestEntry && bestEntry.previous_rank != null ? Number(bestEntry.previous_rank) : null;
       const rawMovement = String(bestEntry?.movement || "").toLowerCase();
       let movement: string = ["up", "down", "new", "same"].includes(rawMovement) ? rawMovement : "same";
@@ -2802,14 +2844,38 @@ Deno.serve(async (req) => {
       data = { track: { id: String(track.id), slug: semanticTrackSlug, title: String(track.title), durationMs: track.duration_ms || 0, artworkUrl: track.artwork_url || "", isrc: track.isrc || null, explicit: track.explicit || false, trackNumber: Number(releaseMembership?.track_number || track.track_number || 0), discNumber: Number(releaseMembership?.disc_number || track.disc_number || 0), metadata: track.metadata || {}, status: track.status || "active", previewUrl: track.preview_url || null, appleMusicId: readAppleMusicCatalogId(track), appleMusicCatalogId: readAppleMusicCatalogId(track) }, artists: artistsWithRoles, artist: { slug: canonicalMainArtist.slug, name: canonicalMainArtist.name, imageUrl: bestEntry?.artwork_url || "", artistType: canonicalMainArtist.artistType }, canonicalPath, routeBindings, recordingContributions: provenance.recordingContributions, works: provenance.works, provenanceReceipt: provenance.provenanceReceipt, release: release ? { id: String(release.id), slug: String(release.slug), title: String(release.title), releaseDate: release.release_date || "", releaseType: String(release.release_type || "single"), artworkUrl: release.artwork_url || "", trackCount: releaseTrackCountResult.count || releaseTracks.length || 0, labelName: label?.name || "", labelSlug: label?.slug || "", tracks: releaseTracks } : null, label: label ? { slug: String(label.slug), name: String(label.name), countryCode: label.country_code || null } : null, genres: genres2, chartHistory: chartHistoryUnique, chartAppearances: allChartAppearances, chartAppearanceCount: allChartAppearances.length, peakRank, weeksOnChart: historyEntries ? historyEntries.length : 0, currentRank: bestEntry ? Number(bestEntry.rank) : null, previousRank: prevRank, movement, movementAmount, previewUrl: track.preview_url || null, appleMusicId: readAppleMusicCatalogId(track), appleMusicCatalogId: readAppleMusicCatalogId(track), firstChartedDate, editionLabels: editionLabelsAll, sourceProviders };
     }
 
-    else if (path === "/charts" || path === "/charts/") { const { data: programs } = await supabase.from("wk_chart_programs_v2").select("id, public_slug, public_label, source_family_slug, series_slug, market_slug, chart_size, default_period_type, default_methodology_version").order("public_label", { ascending: true }); const programsWithEditions = await Promise.all((programs ?? []).map(async (p: any) => { const { data: editions } = await supabase.from("wk_chart_editions_v2").select("edition_slug, edition_label, edition_date, period_start, period_end, entry_count, status").eq("program_id", p.id).eq("status", "published").order("edition_date", { ascending: false }); const latestEdition = editions && editions.length > 0 ? { id: String(editions[0].edition_slug), slug: String(editions[0].edition_slug), label: String(editions[0].edition_label), date: String(editions[0].edition_date), periodStart: editions[0].period_start || null, periodEnd: editions[0].period_end || null, entryCount: editions[0].entry_count || 0 } : null; return { id: String(p.id), publicSlug: String(p.public_slug), publicLabel: String(p.public_label), shortLabel: String(p.public_label), sourceFamilySlug: String(p.source_family_slug || p.public_slug), seriesSlug: String(p.series_slug || ""), seriesLabel: String(p.series_slug || ""), marketSlug: String(p.market_slug || ""), marketLabel: String(p.market_slug || ""), periodType: String(p.default_period_type || "weekly"), methodologyVersion: String(p.default_methodology_version || "legacy-import-v1"), eligibilityRulesVersion: "legacy-import-v1", latestEdition, archive: (editions ?? []).map((e: any) => ({ id: String(e.edition_slug), slug: String(e.edition_slug), label: String(e.edition_label), date: String(e.edition_date), periodStart: e.period_start || null, periodEnd: e.period_end || null, entryCount: e.entry_count || 0 })) }; })); data = { programs: programsWithEditions }; }
+    else if (path === "/charts" || path === "/charts/") {
+      const { data: programs } = await supabase.from("wk_chart_programs_v2").select("id, public_slug, public_label, source_family_slug, series_slug, market_slug, chart_size, default_period_type, default_methodology_version").order("public_label", { ascending: true });
+      const programsWithEditions = await Promise.all((programs ?? []).map(async (p: any) => {
+        const { data: editions } = await supabase.from("wk_chart_editions_v2").select("id, program_id, edition_slug, edition_label, edition_date, period_start, period_end, entry_count, status, methodology_version, scoring_policy_version, eligibility_policy_version").eq("program_id", p.id).eq("status", "published").order("edition_date", { ascending: false });
+        return { ...buildProgramSummary(p), latestEdition: editions?.length ? buildEditionSummary(editions[0]) : null, archive: (editions ?? []).map(buildEditionSummary) };
+      }));
+      data = { programs: programsWithEditions };
+    }
 
     else if (path.startsWith("/charts/")) {
       const chartPath = path.replace(/^\/charts\//, "");
       const segments = chartPath.split("/").filter(Boolean);
       const programColumns = "id, public_slug, public_label, source_family_slug, series_slug, market_slug, chart_size, default_period_type, default_methodology_version";
-      const editionColumns = "id, edition_slug, edition_label, edition_date, period_start, period_end, entry_count, status";
+      const editionColumns = "id, program_id, edition_slug, edition_label, edition_date, period_start, period_end, entry_count, status, methodology_version, scoring_policy_version, eligibility_policy_version";
       const entryColumns = "id, rank, previous_rank, movement, artist_slug, track_slug, track_title, artist_name, artwork_url, total_score, canonical_track_id";
+
+      async function loadRecordingProjection(edition: any) {
+        const { data: projection, error } = await supabase.rpc("charts2_public_recording_projection_v2", { p_edition_id: edition.id });
+        if (error) throw new Error("Public recording edition projection unavailable");
+        if (projection === null) return null;
+        if (!projection || !projection.edition || !Array.isArray(projection.entries) || projection.entries.length !== 100 || projection.edition.comparisonAvailable !== true && projection.edition.comparisonAvailable !== false || projection.edition.date !== edition.edition_date) throw new Error("Invalid public recording edition projection");
+        // Deliberate public schema. Never spread private projection payloads.
+        const published = projection.edition;
+        return { edition: { ...buildEditionSummary(edition), comparisonAvailable: published.comparisonAvailable, newCount: published.newCount ?? null, droppedCount: published.droppedCount ?? null },
+          entries: projection.entries.map((row: any) => ({
+            id: `${publicEditionSlug(edition)}-${String(row.rank).padStart(3,"0")}`, rank: row.rank, previousRank: row.previousRank,
+            movement: row.movement, comparisonAvailable: row.comparisonAvailable, recordingGoverned: true,
+            peakPosition: row.peakPosition, editionAppearances: row.editionAppearances,
+            trackSlug: row.trackSlug, trackTitle: row.trackTitle, canonicalTrackId: row.canonicalTrackId,
+            artistNames: row.artistNames, artistSlugs: row.artistSlugs, artworkUrl: row.artworkUrl,
+          })) };
+      }
 
       async function loadProgram(cslug: string, marketSlug?: string | null) {
         const slug = String(cslug || "").trim().toLowerCase();
@@ -2875,6 +2941,10 @@ Deno.serve(async (req) => {
         const editions = await loadPublishedEditions(program.id);
         if (!editions.length) return { notFound: "No editions found" };
         const edition = editions[0];
+        if (isGovernedRecordingEdition(edition)) {
+          const projection = await loadRecordingProjection(edition);
+          return projection ? { program: buildProgramSummary(program), ...projection } : { notFound: "Edition not found" };
+        }
         const { data: entries } = await supabase
           .from("wk_chart_entries_v2")
           .select(entryColumns)
@@ -2892,12 +2962,14 @@ Deno.serve(async (req) => {
         const program = await loadProgram(cslug, marketSlug);
         if (!program) return null;
 
-        const { data: editions, error } = await supabase
+        const lookup = supabase
           .from("wk_chart_editions_v2")
           .select(editionColumns)
           .eq("program_id", program.id)
-          .eq("edition_slug", editionSlug)
-          .eq("status", "published")
+          .eq("status", "published");
+        const isDate = program.id === "top100" && /^\d{4}-\d{2}-\d{2}$/.test(editionSlug);
+        // Governed public dates are canonical. Legacy rows keep their stored slug.
+        const { data: editions, error } = await (isDate ? lookup.or(`edition_slug.eq.${editionSlug},and(id.like.charts2-recording-*,edition_date.eq.${editionSlug})`) : lookup.eq("edition_slug", editionSlug))
           .order("updated_at", { ascending: false, nullsFirst: false })
           .order("created_at", { ascending: false, nullsFirst: false })
           .limit(1);
@@ -2917,6 +2989,10 @@ Deno.serve(async (req) => {
         const edition = editions?.[0];
         if (!edition) return { notFound: "Edition not found" };
 
+        if (isGovernedRecordingEdition(edition)) {
+          const projection = await loadRecordingProjection(edition);
+          return projection ? { program: buildProgramSummary(program), edition: projection.edition } : { notFound: "Edition not found" };
+        }
         return { program: buildProgramSummary(program), edition: buildEditionSummary(edition) };
       }
 
@@ -2924,12 +3000,14 @@ Deno.serve(async (req) => {
         const program = await loadProgram(cslug, marketSlug);
         if (!program) return null;
 
-        const { data: editions, error } = await supabase
+        const lookup = supabase
           .from("wk_chart_editions_v2")
-          .select("id, edition_slug, edition_label, edition_date, entry_count, status, updated_at, created_at")
+          .select(editionColumns + ", updated_at, created_at")
           .eq("program_id", program.id)
-          .eq("edition_slug", editionSlug)
-          .eq("status", "published")
+          .eq("status", "published");
+        const isDate = program.id === "top100" && /^\d{4}-\d{2}-\d{2}$/.test(editionSlug);
+        // Governed public dates are canonical. Legacy rows keep their stored slug.
+        const { data: editions, error } = await (isDate ? lookup.or(`edition_slug.eq.${editionSlug},and(id.like.charts2-recording-*,edition_date.eq.${editionSlug})`) : lookup.eq("edition_slug", editionSlug))
           .order("updated_at", { ascending: false, nullsFirst: false })
           .order("created_at", { ascending: false, nullsFirst: false })
           .limit(1);
@@ -2948,6 +3026,10 @@ Deno.serve(async (req) => {
 
         const edition = editions?.[0];
         if (!edition) return { notFound: "Edition not found" };
+        if (isGovernedRecordingEdition(edition)) {
+          const projection = await loadRecordingProjection(edition);
+          return projection ? { entries: projection.entries } : { notFound: "Edition not found" };
+        }
 
         const { data: entries } = await supabase
           .from("wk_chart_entries_v2")
@@ -3025,7 +3107,16 @@ Deno.serve(async (req) => {
 
     return jsonResponse({ data }, origin);
   } catch (err) {
+    if (deadline.aborted) {
+      return new Response(JSON.stringify({ error: "Public read deadline exceeded" }), {
+        status: 503,
+        headers: { ...fullHeaders(origin), "Retry-After": "2" },
+      });
+    }
     const message = err instanceof Error ? err.message : "Unknown error";
     return jsonResponse({ error: message }, origin, 500);
+  }
+  } finally {
+    inFlightPublicReads -= 1;
   }
 });

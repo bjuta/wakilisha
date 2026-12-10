@@ -47,6 +47,12 @@ export interface ChartEdition {
   entryCount: number;
   newEntries: number;
   reEntries: number;
+  methodologyVersion?: string;
+  scoringPolicyVersion?: string;
+  eligibilityRulesVersion?: string;
+  comparisonAvailable?: boolean;
+  newCount?: number | null;
+  droppedCount?: number | null;
 }
 
 export interface ChartEditionEntry {
@@ -60,6 +66,8 @@ export interface ChartEditionEntry {
   trackSlug: string;
   trackTitle: string;
   canonicalTrackId?: string | null;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   artistSlugs: string[];
   artistNames: string[];
   artworkUrl: string | null;

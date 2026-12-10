@@ -10,6 +10,7 @@ import {
   getChartEdition,
   getChartEditionEntries,
   getChartEditionsForFamily,
+  hydrateChartArchiveEntries,
 } from "@/services/chartsPublic/client";
 import type { ChartEditionEntry } from "@/services/chartsPublic/types";
 import {
@@ -31,13 +32,16 @@ import {
 } from "@/services/chartsPublic/chartRoutes";
 import { ShareButton } from "@/components/design-system/share/ShareSheet";
 import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
+import { ChartEditionMethodology } from "@/components/charts/ChartEditionMethodology";
 import { WkIcon } from "@/components/design-system/Icon";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { ChartRow } from "@/components/design-system/music/ChartRow";
+import { ChartMovement, describeChartMovement } from "@/components/design-system/music/ChartMovement";
+import { ChartArchiveMovement } from "@/components/charts/ChartArchiveMovement";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { ArtistRolodex } from "@/pages/charts/directory/components/ArtistRolodex";
 import { SkeletonChartEdition } from "@/components/skeletons/Skeletons";
-import { trackUrl } from "@/utils/trackUrl";
+import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
 import { NewsletterSubscribe } from "@/components/feature/NewsletterSubscribe";
 import { enrichChartEntriesWithPlaybackData } from "@/services/chartsPublic/playbackEnrichment";
 import {
@@ -90,7 +94,9 @@ export default function ChartEdition() {
       }
   >({ status: "loading" });
 
+  const loadGeneration = useRef(0);
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
     if (!chartProgramSlug) {
       setState({ status: "family_not_found" });
       return;
@@ -131,6 +137,11 @@ export default function ChartEdition() {
         const result = await getChartEdition(chartProgramSlug, editionSlug, chartMarketSlug);
         editionResult = result;
         editionMeta = result.meta;
+        if (generation !== loadGeneration.current) return;
+        if (result.data && result.data.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" && editionSlug !== result.data.slug) {
+          navigate(`/charts/${publicSlug}/${result.data.slug}`, { replace: true });
+          return;
+        }
         if (result.data) {
           const entriesResult = await getChartEditionEntries(chartProgramSlug, result.data.slug, chartMarketSlug);
           rawEntries = entriesResult.data;
@@ -175,29 +186,8 @@ export default function ChartEdition() {
 
       // Load all editions for archive and navigation
       const { data: allEditions } = await getChartEditionsForFamily(chartProgramSlug, chartMarketSlug);
-      const sortedEditions = [...allEditions].sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-      const archiveEditions = sortedEditions.slice(0, 4);
-
-      const entriesMap: Record<string, import("@/services/chartsPublic/types").ChartEditionEntry[]> = {
-        [editionResult.data.slug]: rawEntries,
-      };
-
-      const otherArchiveEditions = archiveEditions.filter(
-        (e) => e.slug !== editionResult.data!.slug
-      );
-      await Promise.all(
-        otherArchiveEditions.slice(0, 3).map(async (ed) => {
-          try {
-            const { data: edEntries } = await getChartEditionEntries(chartProgramSlug, ed.slug, chartMarketSlug);
-            entriesMap[ed.slug] = edEntries;
-          } catch {
-            entriesMap[ed.slug] = [];
-          }
-        })
-      );
-
+      const entriesMap: Record<string, ChartEditionEntry[]> = { [editionResult.data.slug]: rawEntries };
+      if (generation !== loadGeneration.current) return;
       const archive = toChartArchiveViewModel(allEditions, entriesMap);
 
       setState({
@@ -214,7 +204,11 @@ export default function ChartEdition() {
         canonicalized,
         requestedSlug: chartProgramSlug,
       });
+      void hydrateChartArchiveEntries(chartProgramSlug, chartMarketSlug, allEditions, entriesMap, 9,
+        () => generation === loadGeneration.current,
+        next => setState(previous => previous.status === "loaded" && generation === loadGeneration.current ? {...previous,archive:toChartArchiveViewModel(allEditions,next)} : previous));
     } catch (err) {
+      if (generation !== loadGeneration.current) return;
       const isRetryable = err instanceof Error && (err.message.includes("timeout") || err.message.includes("Network error"));
       setState({
         status: "error",
@@ -225,7 +219,7 @@ export default function ChartEdition() {
     }
   }, [chartProgramSlug, chartMarketSlug, series, editionSlug, navigate]);
 
-  useEffect(() => { load(); setDisplayedCount(20); }, [load]);
+  useEffect(() => { load(); setDisplayedCount(20); return () => { loadGeneration.current++; }; }, [load]);
   const handleRetry = () => load();
 
   const loadedState = state.status === "loaded" ? state : null;
@@ -244,7 +238,7 @@ export default function ChartEdition() {
   );
 
   const newEntries = useMemo(
-    () => loadedState?.entries.filter((e) => e.movement === "new").slice(0, 5) ?? [],
+    () => loadedState?.entries.filter((e) => e.comparisonAvailable !== false && (e.movement === "new" || e.movement === "re_entry")).slice(0, 5) ?? [],
     [loadedState?.entries]
   );
   const climbers = useMemo(
@@ -345,7 +339,7 @@ export default function ChartEdition() {
 
   const playAt = useCallback((idx: number, sourceSection = "chart_leaderboard") => {
     const track = chartTracks[idx];
-    if (!track) return;
+    if (!track || track.isPlayable === false) return;
     playTrack(track, chartTracks, {
       pageType: "charts_edition",
       entitySlug: editionSlug,
@@ -369,14 +363,7 @@ export default function ChartEdition() {
     entry: ChartEntryRowViewModel,
     chartLabel?: string,
   ) => {
-    const movement =
-      entry.movement === "new"
-        ? "New entry"
-        : entry.movement === "up"
-          ? `Up ${entry.movementAmount ?? 0}`
-          : entry.movement === "down"
-            ? `Down ${entry.movementAmount ?? 0}`
-            : "Holding";
+    const movement = describeChartMovement(entry);
 
     setSelectedChartAnchor({
       anchorType: "chart_entry",
@@ -561,11 +548,7 @@ export default function ChartEdition() {
     });
   };
 
-  const metaLine = meta.isStale
-    ? `Updated ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta.dataSource === "cache"
-    ? `Refreshed ${new Date(meta.fetchedAt).toLocaleString()}`
-    : `Live · ${new Date(meta.fetchedAt).toLocaleTimeString()}`;
+  const metaLine = meta.isStale ? "Showing previously retrieved information" : "";
 
   // diagnostics kept server-side only
 
@@ -602,7 +585,9 @@ export default function ChartEdition() {
           <h1 className="chart-hero-v2-title">{edition.publicLabel}</h1>
 
           <p className="chart-hero-v2-sub">
-            {edition.label}. {edition.totalEntries} ranked positions across {edition.totalArtists} artists, with {edition.newEntries} new entries in this edition.
+            {edition.recordingGoverned
+              ? `${edition.totalEntries} ranked recordings. ${edition.comparisonAvailable === false ? "No comparable previous edition." : `${edition.newEntries + edition.reEntries} arrivals since the previous edition.`}`
+              : `${edition.label}. ${edition.totalEntries} ranked positions across ${edition.totalArtists} artists, with ${edition.newEntries} new entries in this edition.`}
           </p>
 
           {/* Metadata pills */}
@@ -617,10 +602,10 @@ export default function ChartEdition() {
 
           {/* CTAs */}
           <div className="chart-hero-v2-actions">
-            <button onClick={() => playChart("chart_hero")} className="chart-hero-v2-cta">
+            <button disabled={!chartTracks.some(track => track.isPlayable !== false)} onClick={() => playChart("chart_hero")} className="chart-hero-v2-cta">
               <WkIcon name="ListMusic" size={16} /> Play chart
             </button>
-            <button onClick={() => playAt(0, "chart_no1")} className="chart-hero-v2-cta chart-hero-v2-cta-ghost">
+            <button disabled={!topTrack.isPlayable} onClick={() => playAt(0, "chart_no1")} className="chart-hero-v2-cta chart-hero-v2-cta-ghost">
               <WkIcon name="Play" size={16} /> Play #1
             </button>
             <AddToPlaylistButton
@@ -661,7 +646,7 @@ export default function ChartEdition() {
             {familyLabel} · {edition.date}
           </div>
           <div className="chart-subnav-actions">
-            <button onClick={() => playChart("chart_subnav")} className="chart-subnav-btn">
+            <button disabled={!chartTracks.some(track => track.isPlayable !== false)} onClick={() => playChart("chart_subnav")} className="chart-subnav-btn">
               <WkIcon name="ListMusic" size={13} /> Play chart
             </button>
             <Link to="/charts" className="chart-subnav-btn">
@@ -692,25 +677,7 @@ export default function ChartEdition() {
                   <span className="chart-archive-card-badge">Latest</span>
                   <span className="chart-archive-card-label">{archive.latest.label}</span>
                   <span className="chart-archive-card-date">{archive.latest.date} · {archive.latest.entryCount} entries</span>
-                  {(archive.latest.newCount !== undefined || archive.latest.droppedCount !== undefined) && (
-                    <div className="flex items-center gap-2 mt-1.5">
-                      {archive.latest.newCount !== undefined && archive.latest.newCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--wk-success)]">
-                          <i className="ri-arrow-up-line text-[10px]" />
-                          {archive.latest.newCount} new
-                        </span>
-                      )}
-                      {archive.latest.droppedCount !== undefined && archive.latest.droppedCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--wk-danger)]">
-                          <i className="ri-arrow-down-line text-[10px]" />
-                          {archive.latest.droppedCount} out
-                        </span>
-                      )}
-                      {archive.latest.newCount === 0 && archive.latest.droppedCount === 0 && (
-                        <span className="text-[10px] text-[var(--wk-text-faint)]">No changes</span>
-                      )}
-                    </div>
-                  )}
+                  {<ChartArchiveMovement item={archive.latest} />}
                   {archive.latest.no1Track && (
                     <div className="chart-archive-card-no1">
                       <div className="chart-archive-card-art">
@@ -733,25 +700,7 @@ export default function ChartEdition() {
                 >
                   <span className="chart-archive-card-label">{item.label}</span>
                   <span className="chart-archive-card-date">{item.date} · {item.entryCount} songs</span>
-                  {(item.newCount !== undefined || item.droppedCount !== undefined) && (
-                    <div className="flex items-center gap-2 mt-1.5">
-                      {item.newCount !== undefined && item.newCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--wk-success)]">
-                          <i className="ri-arrow-up-line text-[10px]" />
-                          {item.newCount} new
-                        </span>
-                      )}
-                      {item.droppedCount !== undefined && item.droppedCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--wk-danger)]">
-                          <i className="ri-arrow-down-line text-[10px]" />
-                          {item.droppedCount} out
-                        </span>
-                      )}
-                      {item.newCount === 0 && item.droppedCount === 0 && (
-                        <span className="text-[10px] text-[var(--wk-text-faint)]">No changes</span>
-                      )}
-                    </div>
-                  )}
+                  {<ChartArchiveMovement item={item} />}
                   {item.no1Track && (
                     <div className="chart-archive-card-no1">
                       <div className="chart-archive-card-art">
@@ -778,34 +727,30 @@ export default function ChartEdition() {
           </div>
           <div className="chart-podium-v2">
             {top3.map((entry, idx) => (
-              <Link
-                key={`${entry.rank}-${entry.slug}`}
-                to={trackUrl(entry.slug, entry.artistSlugs)}
-                className="chart-podium-v2-card"
-              >
-                <img src={entry.artworkUrl} alt="" className="chart-podium-v2-img" />
+              <article key={`${entry.rank}-${entry.slug}`} className="chart-podium-v2-card">
+                <img src={entry.artworkUrl} alt="" className="chart-podium-v2-img object-contain" />
                 <div className="chart-podium-v2-overlay" />
                 <div className={`chart-podium-v2-rank ${rankTone(entry.rank)}`}>{entry.rank}</div>
                 <div className="chart-podium-v2-body">
-                  <div className="chart-podium-v2-title">{entry.title}</div>
+                  <ChartRecordingLink inline slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId} className="chart-podium-v2-title">{entry.title}</ChartRecordingLink>
                   <div className="chart-podium-v2-artist">
                     {entry.artist}
-                    {entry.movement === "new" ? " · NEW" : entry.movement === "up" ? ` · +${entry.movementAmount ?? 0}` : entry.movement === "down" ? ` · -${entry.movementAmount ?? 0}` : ""}
+                    {" "}<ChartMovement movement={entry.movement} movementAmount={entry.movementAmount} comparisonAvailable={entry.comparisonAvailable} />
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={(e) => { e.preventDefault(); playAt(idx); }}
+                      disabled={!entry.isPlayable} onClick={() => playAt(idx)}
                       className="chart-podium-v2-play"
                     >
                       <WkIcon name="Play" size={13} /> Play
                     </button>
                     <button
-                      onClick={(e) => { e.preventDefault(); openChartEntryDiscussion(entry, edition.publicLabel); }}
+                      onClick={() => openChartEntryDiscussion(entry, edition.publicLabel)}
                       className="chart-podium-v2-play"
                     >
                       <WkIcon name="MessageCircle" size={13} /> Discuss
                     </button>
-                    <div onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+                    <div>
                       <AddToPlaylistButton
                         trackId={entry.registryTrackId}
                         trackTitle={entry.title}
@@ -815,7 +760,7 @@ export default function ChartEdition() {
                     </div>
                   </div>
                 </div>
-              </Link>
+              </article>
             ))}
           </div>
         </section>
@@ -826,9 +771,9 @@ export default function ChartEdition() {
             <div className="chart-section-eyebrow">Movement radar</div>
             <h2 className="chart-section-title">Biggest Movers in This Edition</h2>
             {hasMovementData ? (
-              <p className="chart-section-sub">The tracks with the biggest rank changes in this edition. One moved up, one moved down.</p>
+              <p className="chart-section-sub">The largest confirmed rank changes since the previous comparable edition.</p>
             ) : (
-              <p className="chart-section-sub">This is the earliest edition available. Movement data will appear once a second edition is published.</p>
+              <p className="chart-section-sub">{edition.comparisonAvailable === true ? "No continuing recordings changed rank in this edition." : "No verified rank comparison is available for this edition."}</p>
             )}
           </div>
 
@@ -836,8 +781,8 @@ export default function ChartEdition() {
             <div className="chart-movers-duet">
               {/* ── Biggest climber ── */}
               {biggestUpMover ? (
-                <Link
-                  to={trackUrl(biggestUpMover.slug, biggestUpMover.artistSlugs)}
+                <ChartRecordingLink
+                  slug={biggestUpMover.slug} artistSlugs={biggestUpMover.artistSlugs} registryTrackId={biggestUpMover.registryTrackId}
                   className="chart-mover-card chart-mover-card--up"
                 >
                   <div className="chart-mover-card-badge chart-mover-card-badge--up">
@@ -875,13 +820,13 @@ export default function ChartEdition() {
                       </p>
 
                       <div className="chart-mover-card-context">
-                        <span>{biggestUpMover.weeksOnChart || 0} weeks on chart</span>
+                        <span>{biggestUpMover.weeksOnChart} {biggestUpMover.recordingGoverned ? "editions charted" : "weeks on chart"}</span>
                         <span className="opacity-40">·</span>
                         <span>Peak #{biggestUpMover.peakPosition}</span>
                       </div>
                     </div>
                   </div>
-                </Link>
+                </ChartRecordingLink>
               ) : (
                 <div className="chart-mover-card chart-mover-card--empty">
                   <div className="chart-mover-card-badge chart-mover-card-badge--neutral">
@@ -895,8 +840,8 @@ export default function ChartEdition() {
 
               {/* ── Biggest fall ── */}
               {biggestDownMover ? (
-                <Link
-                  to={trackUrl(biggestDownMover.slug, biggestDownMover.artistSlugs)}
+                <ChartRecordingLink
+                  slug={biggestDownMover.slug} artistSlugs={biggestDownMover.artistSlugs} registryTrackId={biggestDownMover.registryTrackId}
                   className="chart-mover-card chart-mover-card--down"
                 >
                   <div className="chart-mover-card-badge chart-mover-card-badge--down">
@@ -934,13 +879,13 @@ export default function ChartEdition() {
                       </p>
 
                       <div className="chart-mover-card-context">
-                        <span>{biggestDownMover.weeksOnChart || 0} weeks on chart</span>
+                        <span>{biggestDownMover.weeksOnChart} {biggestDownMover.recordingGoverned ? "editions charted" : "weeks on chart"}</span>
                         <span className="opacity-40">·</span>
                         <span>Peak #{biggestDownMover.peakPosition}</span>
                       </div>
                     </div>
                   </div>
-                </Link>
+                </ChartRecordingLink>
               ) : (
                 <div className="chart-mover-card chart-mover-card--empty">
                   <div className="chart-mover-card-badge chart-mover-card-badge--neutral">
@@ -979,6 +924,8 @@ export default function ChartEdition() {
                     artistNames={entry.artistNames}
                     artistSlugs={entry.artistSlugs}
                     movement={entry.movement}
+                    recordingGoverned={entry.recordingGoverned}
+                    comparisonAvailable={entry.comparisonAvailable}
                     movementAmount={entry.movementAmount ?? undefined}
                     previousRank={entry.previousRank}
                     weeksOnChart={entry.weeksOnChart}
@@ -1006,14 +953,14 @@ export default function ChartEdition() {
             <aside className="chart-sidebar-v2">
               {/* New entries */}
               <div className="chart-sidebox-v2">
-                <div className="chart-sidebox-v2-title">New entries</div>
+                <div className="chart-sidebox-v2-title">{edition.recordingGoverned ? "Arrivals" : "New entries"}</div>
                 {newEntries.map((entry) => (
-                  <Link
+                  <ChartRecordingLink
                     key={`new-${entry.rank}-${entry.slug}`}
-                    to={trackUrl(entry.slug, entry.artistSlugs)}
+                    slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId}
                     className="chart-sidebox-v2-row"
                   >
-                    <span className="chart-sidebox-v2-row-metric">NEW</span>
+                    <ChartMovement movement={entry.movement} movementAmount={entry.movementAmount} comparisonAvailable={entry.comparisonAvailable} />
                     <div className="chart-sidebox-v2-row-art">
                       <img src={entry.artworkUrl} alt="" />
                     </div>
@@ -1022,10 +969,10 @@ export default function ChartEdition() {
                       <div className="chart-sidebox-v2-row-sub">{entry.artist}</div>
                     </div>
                     <WkIcon name="ArrowRightS" size={13} />
-                  </Link>
+                  </ChartRecordingLink>
                 ))}
                 {newEntries.length === 0 && (
-                  <p className="text-[12px] text-[var(--wk-text-faint)] py-2">No new entries in this edition.</p>
+                  <p className="text-[12px] text-[var(--wk-text-faint)] py-2">{edition.comparisonAvailable === false ? "No comparable previous edition." : "No arrivals in this edition."}</p>
                 )}
               </div>
 
@@ -1042,9 +989,9 @@ export default function ChartEdition() {
               <div className="chart-sidebox-v2">
                 <div className="chart-sidebox-v2-title">Biggest climbers</div>
                 {climbers.map((entry) => (
-                  <Link
+                  <ChartRecordingLink
                     key={`climb-${entry.rank}-${entry.slug}`}
-                    to={trackUrl(entry.slug, entry.artistSlugs)}
+                    slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId}
                     className="chart-sidebox-v2-row"
                   >
                     <span className="chart-sidebox-v2-row-metric">+{entry.movementAmount ?? 0}</span>
@@ -1056,10 +1003,10 @@ export default function ChartEdition() {
                       <div className="chart-sidebox-v2-row-sub">{entry.artist}</div>
                     </div>
                     <WkIcon name="ArrowRightS" size={13} />
-                  </Link>
+                  </ChartRecordingLink>
                 ))}
                 {climbers.length === 0 && (
-                  <p className="text-[12px] text-[var(--wk-text-faint)] py-2">No climbers in this edition.</p>
+                  <p className="text-[12px] text-[var(--wk-text-faint)] py-2">{edition.comparisonAvailable === false ? "No comparable previous edition." : "No climbers in this edition."}</p>
                 )}
               </div>
 
@@ -1145,6 +1092,8 @@ export default function ChartEdition() {
           familyLabel={familyLabel}
         />
 
+        <ChartEditionMethodology edition={edition} />
+
         {/* ── Newsletter ── */}
         <section className="chart-reveal">
           <NewsletterSubscribe
@@ -1182,7 +1131,7 @@ export default function ChartEdition() {
       {/* data freshness bar */}
       <div className="chart-meta-bar">
         <div className="chart-meta-bar-inner">
-          <span className="chart-meta-bar-text">{metaLine}</span>
+          {metaLine && <span className="chart-meta-bar-text">{metaLine}</span>}
         </div>
       </div>
     </main>

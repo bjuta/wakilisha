@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { TERMS_V2_RELEASE } from "../../src/services/legal/termsRelease";
 
 /**
  * Do not mistake an in-flight public content request for an empty page.
@@ -519,3 +520,37 @@ for (const width of [390, 1440]) {
     await expect(page.locator("#article-state")).toHaveValue("preserve-this");
   });
 }
+
+
+// Real text-first route acceptance, without credentials or database writes.
+test("Workbook methodology header and enacted legal document remain readable on mobile", async ({ page }, testInfo) => {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/charts/methodology", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Chart methodology", exact: true })).toBeVisible();
+  const header = page.locator('[data-wk-mobile-app-header="v4"]');
+  await expect(header.getByRole("button", { name: "Open WAKILISHA menu" })).toBeVisible();
+  await expect(page.locator('[data-wk-mobile-content-offset="text-first"]')).toBeVisible();
+  const eyebrow = page.locator(".wk-editorial-intro .wk-editorial-eyebrow");
+  await expect.poll(async () => {
+    const top = await eyebrow.evaluate(node => node.getBoundingClientRect().top);
+    const bottom = await header.evaluate(node => node.getBoundingClientRect().bottom);
+    return top - bottom;
+  }).toBeGreaterThanOrEqual(0);
+  await expect(page.getByRole("link", { name: "contact WAKILISHA" })).toHaveAttribute("href", "/contact");
+  expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: testInfo.outputPath("workbook-v4-methodology-mobile-header.png"), animations: "disabled" });
+
+  expect(TERMS_V2_RELEASE).not.toBeNull();
+  await page.goto("/terms", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Terms and Conditions", exact: true })).toBeVisible();
+  await expect(page.locator("time")).toHaveAttribute("datetime", TERMS_V2_RELEASE!.effectiveDate);
+  await expect(page.locator("article .wk-editorial-section")).toHaveCount(15);
+  await expect(page.getByRole("button", { name: "Accept Terms and continue" })).toHaveCount(0);
+  expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: testInfo.outputPath("workbook-v4-terms-enacted-mobile.png"), animations: "disabled" });
+  await page.getByRole("link", { name: "Previous Terms of Service (19 June 2026)" }).click();
+  await expect(page).toHaveURL(/\/terms\?version=2026-06-19$/);
+  await expect(page.getByRole("heading", { name: "Terms of Service", exact: true })).toBeVisible();
+  await expect(page.getByText("Last updated: 2026-06-19", { exact: true })).toBeVisible();
+});

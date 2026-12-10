@@ -23,7 +23,8 @@ import type { ChartEdition, ChartEditionEntry } from "@/services/chartsPublic/ty
 import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { PlayableArtwork } from "@/components/design-system/music/PlayableArtwork";
-import { trackUrl } from "@/utils/trackUrl";
+import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
+import { TOP100_METHODOLOGY } from "@/services/chartsPublic/publicMethodology";
 
 // ─── Constants ───
 
@@ -157,7 +158,7 @@ function LeaderboardRow({
           className="h-10 w-10 rounded-lg bg-[var(--wk-surface-raised)] md:h-12 md:w-12"
         >
           {entry.artworkUrl ? (
-            <img src={entry.artworkUrl} alt="" className="h-full w-full object-cover object-top" loading="lazy" />
+            <img src={entry.artworkUrl} alt="" className="h-full w-full object-contain" loading="lazy" />
           ) : (
             <Ch19GradientImage slug={entry.slug} name={entry.title} />
           )}
@@ -167,13 +168,13 @@ function LeaderboardRow({
         <div className="min-w-0 flex-1 py-0.5">
           {/* Title row */}
           <div className="flex items-center gap-1.5">
-            <Link
-              to={trackUrl(entry.slug, entry.artistSlugs)}
+            <ChartRecordingLink
+              slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId}
               onClick={(e) => e.stopPropagation()}
               className="truncate text-[13px] font-bold text-[var(--wk-text)] hover:text-[var(--wk-brand)] transition-colors leading-tight md:text-[14px]"
             >
               {entry.title}
-            </Link>
+            </ChartRecordingLink>
             {entry.movement === "new" && (
               <span className="shrink-0 rounded-full bg-[var(--wk-brand-soft)] px-1.5 py-px text-[8px] font-black uppercase tracking-wider text-[var(--wk-brand)]">
                 NEW
@@ -199,7 +200,7 @@ function LeaderboardRow({
             <span className="truncate text-[11px] text-[var(--wk-text-muted)] md:text-[12px]">{entry.artist}</span>
             {/* Mobile-only: weeks count inline */}
             <span className="md:hidden ml-auto shrink-0 text-[10px] text-[var(--wk-text-faint)] tabular-nums">
-              {entry.weeksOnChart}w
+              {entry.weeksOnChart}{entry.recordingGoverned ? " ed" : "w"}
             </span>
           </div>
         </div>
@@ -236,7 +237,7 @@ function LeaderboardRow({
         {/* Weeks + Peak — desktop only */}
         <div className="hidden w-16 shrink-0 flex-col items-end gap-0.5 md:flex">
           <span className="text-[11px] text-[var(--wk-text-soft)] tabular-nums">
-            {entry.weeksOnChart} wk{entry.weeksOnChart !== 1 ? "s" : ""}
+            {entry.weeksOnChart} {entry.recordingGoverned ? "ed" : "wk"}{entry.weeksOnChart !== 1 ? "s" : ""}
           </span>
           <span className="text-[10px] text-[var(--wk-text-faint)] tabular-nums">
             #{entry.peakPosition}
@@ -302,8 +303,8 @@ function MiniEntryRow({
   badge: string;
 }) {
   return (
-    <Link
-      to={trackUrl(entry.slug, entry.artistSlugs)}
+    <ChartRecordingLink
+      slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId}
       className="flex items-center gap-2.5 rounded-lg p-2 transition-colors hover:bg-[var(--wk-bg)] group"
     >
       <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--wk-brand)] text-[10px] font-black text-[var(--wk-brand-on)] tabular-nums">
@@ -311,7 +312,7 @@ function MiniEntryRow({
       </div>
       <div className="h-8 w-8 shrink-0 overflow-hidden rounded-md bg-[var(--wk-surface-raised)]">
         {entry.artworkUrl ? (
-          <img src={entry.artworkUrl} alt="" className="h-full w-full object-cover object-top" loading="lazy" />
+          <img src={entry.artworkUrl} alt="" className="h-full w-full object-contain" loading="lazy" />
         ) : (
           <Ch19GradientImage slug={entry.slug} name={entry.title} />
         )}
@@ -323,7 +324,7 @@ function MiniEntryRow({
         <div className="truncate text-[10px] text-[var(--wk-text-muted)] mt-0.5">{entry.artist}</div>
       </div>
       <span className="shrink-0 text-[10px] font-bold text-[var(--wk-brand)] uppercase">{badge}</span>
-    </Link>
+    </ChartRecordingLink>
   );
 }
 
@@ -584,21 +585,6 @@ export default function ChartsDirectory() {
     return () => { cancelled = true; };
   }, [loadFamilyEntry, searchParams]);
 
-  // ── compute merged entries from all cached families for highlights ──
-  const mergedHighlightEntries = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: ChartEntryRowViewModel[] = [];
-    for (const key of Object.keys(cache)) {
-      const data = cache[key];
-      if (!data?.entries) continue;
-      for (const entry of data.entries) {
-        if (seen.has(entry.slug)) continue;
-        seen.add(entry.slug);
-        merged.push(entry);
-      }
-    }
-    return merged;
-  }, [cache]);
 
   // ── derived ──
   const activeFamily = useMemo(
@@ -690,13 +676,7 @@ export default function ChartsDirectory() {
   const totalEditions = families.reduce((sum, f) => sum + (f.editionCount ?? 0), 0);
   const totalEntries = families.reduce((sum, f) => sum + (f.entryCount ?? 0), 0);
 
-  const metaLine = meta?.isStale
-    ? `Cached (stale) · ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta?.dataSource === "cache"
-    ? `Cached · ${new Date(meta.fetchedAt).toLocaleString()}`
-    : meta
-    ? `Live · ${new Date(meta.fetchedAt).toLocaleTimeString()}`
-    : "";
+  const metaLine = meta?.isStale ? "Showing previously retrieved information" : "";
 
   // ── render: loading ──
   if (phase === "loading") {
@@ -910,9 +890,9 @@ export default function ChartsDirectory() {
       {/* ═══════════════════════════════════════════
           WAYS INTO THE CHARTS
           ═══════════════════════════════════════════ */}
-      {mergedHighlightEntries.length > 0 && (
+      {activeEntries.length > 0 && (
         <ChartHighlights
-          entries={mergedHighlightEntries}
+          entries={activeEntries}
           onJumpTo={handleJumpTo}
         />
       )}
@@ -993,7 +973,7 @@ export default function ChartsDirectory() {
                             <span className="text-[14px] font-bold text-[var(--wk-text-muted)] tabular-nums">{entry.rank}</span>
                           </div>
                           <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-[var(--wk-surface-raised)]">
-                            {entry.artworkUrl && <img src={entry.artworkUrl} alt="" className="h-full w-full object-cover object-top" />}
+                            {entry.artworkUrl && <img src={entry.artworkUrl} alt="" className="h-full w-full object-contain" />}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[14px] font-bold text-[var(--wk-text)]">{entry.title}</div>
@@ -1038,7 +1018,7 @@ export default function ChartsDirectory() {
               <div className="grid grid-cols-2 gap-2 md:gap-2.5">
                 <StatTile value={entryCount} label="Songs ranked" />
                 <StatTile value={sourceGroups.length} label="Chart series" />
-                <StatTile value={totalEditions} label="Past charts" />
+                <StatTile value={totalEditions} label="Published editions" />
                 <StatTile value={newEntries.length} label="New entries" />
               </div>
             </div>
@@ -1073,9 +1053,9 @@ export default function ChartsDirectory() {
                 <i className="ri-shield-check-line text-lg" />
               </div>
               <div>
-                <div className="text-[13px] font-bold text-[var(--wk-text)] mb-1">How the charts work</div>
+                <Link to="/charts/methodology" className="block text-[13px] font-bold text-[var(--wk-text)] mb-1 hover:underline">How the charts work</Link>
                 <div className="text-[12px] leading-relaxed text-[var(--wk-text-muted)] max-w-[640px]">
-                  Combined streaming data from Spotify, Apple Music, YouTube, and Boomplay. Radio airplay monitored across African countries. All tracks independently verified.
+                  {activeEdition?.recordingGoverned ? TOP100_METHODOLOGY : "Rankings reflect the evidence available for each edition. Coverage and reporting periods may differ."}
                 </div>
               </div>
             </div>
@@ -1093,11 +1073,7 @@ export default function ChartsDirectory() {
       {/* ═══════════════════════════════════════════
           FOOTER META
           ═══════════════════════════════════════════ */}
-      <div className="border-t border-[var(--wk-border)] bg-[var(--wk-bg)]">
-        <div className="wk-container px-4 py-3 md:px-6 text-center">
-          <span className="text-[11px] text-[var(--wk-text-faint)]">{metaLine}</span>
-        </div>
-      </div>
+      {metaLine && <p className="wk-container px-4 py-3 text-center text-[11px] text-[var(--wk-text-faint)]">{metaLine}</p>}
     </div>
   );
 }

@@ -1,11 +1,14 @@
-import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
-import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, validateReplay } from "../../scripts/seo/collect-governed-managed-sql.mjs";
-
-import crypto from "node:crypto";
+import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
+import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay } from "../../scripts/seo/collect-governed-managed-sql.mjs";
 import tls from "node:tls";
+import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { SURFACES, verifyReceipt, differences, extractSeo, auditArtifact } from "../../scripts/seo/verify-governed-publication.mjs";
+import { readGovernedOfflineProjection, assertFreshGovernedViteShell, activateGovernedOfflineProjection, seoBlockForPath, htmlForPath } from "../../scripts/seo/prerender-metadata.mjs";
+import { assemble as assembleGovernedProjection, managedMagazineSql, verifyManagedMagazineEvidence } from "../../scripts/seo/assemble-governed-publication-projection.mjs";
+import { sql as magazinePublicationSql, validateCapture as validateMagazinePublicationCapture, verifySourcePair as verifyMagazinePublicationReplay, makeArticleMetadata as makeMagazinePublicationMetadata } from "../../scripts/seo/publish-magazine-snapshots.mjs";
+import { canonicalArticleShareUrl, publishedArticleCardUrl } from "../../src/components/design-system/share/sharePresentation";
 
 import {
   readFileSync,
@@ -65,7 +68,414 @@ const adminSeo =
     "utf8",
   );
 
+describe("bounded, immutable Magazine publication onto accepted static HTML", () => {
+  const article={
+    id:"cfbcb1a2-f9e7-4d6c-8db9-aa0b2ffed343",
+    slug:"album-review-alusa-continua",title:"Album Review: Alusa Continua",
+    author:"Hafare Segelan",excerpt:"Published description",
+    seo:{title:"Social review",description:"Published review"},
+    heroUrl:"https://media.wakilisha.africa/uploads/selected.webp",
+    publishedAt:"2026-11-22T07:59:32.784Z",modifiedAt:"2026-11-22T08:05:00.000Z",
+  };
+  const capture=(time="2026-11-22T09:00:00.000Z")=>({
+    evidence:{protocol:"wakilisha-public-article-read-v1",
+      projectRef:"pgzizndxdyhqmtyywjmt",role:"supabase_read_only_user",
+      transactionReadOnly:"on",capturedAt:time,
+      count:1,articles:[structuredClone(article)],overrides:[]},
+  });
+  it("emits exactly a bounded SELECT on published snapshots and approved overrides",()=>{
+    const sql=magazinePublicationSql();
+    expect(sql).toContain("FROM public.wk_article_publication_snapshots");
+    expect(sql).toContain("WHERE is_active = true AND wp_status = 'publish'");
+    expect(sql).toContain("FROM public.seo_content_overrides");
+    expect(sql).toContain("LIMIT 501");
+    expect(sql).not.toMatch(/\\b(?:INSERT|UPDATE|DELETE|TRUNCATE|CALL|PERFORM)\\b/i);
+    expect(sql).not.toMatch(/registry_artists|registry_releases|registry_tracks|publish_due_article_publications/);
+  });
+  it("replays identical entire published Magazine source under managed read-only role",()=>{
+    const evidence=verifyMagazinePublicationReplay(
+      capture(),capture("2026-11-22T09:02:00.000Z"));
+    expect(evidence.capture.articles).toHaveLength(1);
+    expect(evidence.sourceEpoch).toMatch(/^[a-f0-9]{64}$/);
+  });
+  it("rejects writer privilege, incomplete rowset and changed source epoch",()=>{
+    const writer=capture();writer.evidence.role="postgres";
+    expect(()=>validateMagazinePublicationCapture(writer)).toThrow("unauthorised");
+    const torn=capture();torn.evidence.count=2;
+    expect(()=>validateMagazinePublicationCapture(torn)).toThrow("Incomplete");
+    const revised=capture("2026-11-22T09:02:00.000Z");
+    revised.evidence.articles[0].heroUrl="https://media.wakilisha.africa/uploads/other.webp";
+    expect(()=>verifyMagazinePublicationReplay(capture(),revised)).toThrow("changed during");
+  });
+  it("keeps unrelated Registry metadata intact and detects retired Article routes",()=>{
+    const live=capture().evidence;
+    live.overrides=[{
+      targetUrl:"https://wakilisha.africa/magazine/album-review-alusa-continua",
+      title:"Approved SEO title",description:"Approved description",
+      socialTitle:"Approved social",socialDescription:"Approved social copy",
+    }];
+    const baseline={
+      "/artists/unchanged":{title:"Keep this Artist unchanged"},
+      "/magazine/old-removed":{sourceTable:"wk_articles",kind:"article",title:"Prior"},
+    };
+    const result=makeMagazinePublicationMetadata(live,baseline);
+    expect(result.retired).toEqual(["/magazine/old-removed"]);
+    expect(result.metadata["/artists/unchanged"]).toEqual(baseline["/artists/unchanged"]);
+    const updated=result.metadata["/magazine/album-review-alusa-continua"];
+    expect(updated.sourceTable).toBe("wk_article_publication_snapshots");
+    expect(updated.sourceId).toBe(article.id);
+    expect(updated.image).toBe(article.heroUrl);
+    expect(updated.description).toBe("Approved description");
+    expect(updated.socialTitle).toBe("Approved social");
+  });
+  it("rejects an unsafe selected image without inventing one where none exists",()=>{
+    const absent=capture();absent.evidence.articles[0].heroUrl="";
+    expect(validateMagazinePublicationCapture(absent).articles).toHaveLength(1);
+    const invalid=capture();invalid.evidence.articles[0].heroUrl="http://unsafe.example/image.jpg";
+    expect(()=>validateMagazinePublicationCapture(invalid)).toThrow("Invalid");
+  });
+});
+
+describe("governed offline SEO projection and selected Article image authority", () => {
+  it("assembles public route membership only between identical managed source epochs", () => {
+    const metadata: Record<string, Record<string, unknown>> = {};
+    for (let i=0; i<3000; i+=1) metadata["/genres/fixture-"+i] = {
+      title: "Genre "+i,sourceTable:"registry_genres",sourceId:"genre-"+i,
+    };
+    const baseline={...metadata};
+    const snapshotId="cfbcb1a2-f9e7-4d6c-8db9-aa0b2ffed343";
+    const slug="album-review-alusa-continua";
+    const route="/magazine/"+slug;
+    const hero="https://media.wakilisha.africa/uploads/selected.webp";
+    metadata[route]={title:"Album Review: Alusa Continua",sourceTable:"wk_article_publication_snapshots",
+      sourceId:snapshotId,image:hero};
+    const scan=verifyManagedEvidence({
+      protocol:MANAGED_SCAN_FORMAT,projectRef:"pgzizndxdyhqmtyywjmt",
+      role:"supabase_read_only_user",transactionReadOnly:"on",isolation:"read committed",
+      capturedAt:"2026-11-22T09:00:00.000Z",transactionSnapshot:"11:11:",
+      roleFlags:{superuser:false,bypassRls:true,createRole:false,createDb:false,replication:false},
+      tables:SOURCE_SCAN_TABLES.map(d=>({
+        name:d.name,table:d.schema+"."+d.table,
+        rowCount:0,uniqueCount:0,digest:"a".repeat(64),
+        privileges:{select:true,insert:false,update:false,delete:false,truncate:false},
+      })),
+    },process.cwd());
+    const sourceEpoch=scan.sourceEpoch;
+    const metaCapture={capturedAt:"2026-11-22T09:02:00.000Z",httpStatus:200,
+      projectRef:"pgzizndxdyhqmtyywjmt",response:{ok:true,data:{
+        count:Object.keys(metadata).length,metadata,
+      }}};
+    const articleCapture={evidence:{
+      protocol:"wk-governed-magazine-managed-read-v1",projectRef:"pgzizndxdyhqmtyywjmt",
+      role:"supabase_read_only_user",transactionReadOnly:"on",
+      capturedAt:"2026-11-22T09:03:00.000Z",count:1,stories:[{
+        id:snapshotId,slug,title:"Album Review: Alusa Continua",heroUrl:hero,
+        dek:"Public editorial description",author:"Hafare Segelan",date:"2026-11-22",
+      }],
+    }};
+    const opts={first:scan,second:{...scan,capturedAt:"2026-11-22T09:05:00.000Z"},
+      metaCapture,articleCapture,acceptedManifest:baseline,secondSha:"e".repeat(64)};
+    const readOnlySql=managedMagazineSql();
+    expect(readOnlySql).toContain("FROM public.wk_article_publication_snapshots");
+    expect(readOnlySql).toContain("WHERE is_active = true AND wp_status = 'publish'");
+    expect(readOnlySql).toContain("LIMIT 501");
+    expect(readOnlySql).not.toMatch(/\\b(?:INSERT|UPDATE|DELETE|TRUNCATE|CALL)\\b/);
+    expect(readOnlySql).not.toContain("public-content-read/magazine");
+    expect(readOnlySql).not.toContain("publish_due_article_publications(");
+    expect(verifyManagedMagazineEvidence(articleCapture).count).toBe(1);
+    const wrongRole={evidence:{...articleCapture.evidence,role:"postgres"}};
+    expect(() => verifyManagedMagazineEvidence(wrongRole)).toThrow("approved read-only role");
+    expect(() => verifyManagedMagazineEvidence({
+      evidence:{...articleCapture.evidence,count:2},
+    })).toThrow("incomplete");
+    const assembled=assembleGovernedProjection(opts);
+    expect(assembled.articles).toHaveLength(1);
+    expect(assembled.metadata[route].image).toBe(hero);
+    expect(assembled.sourceEpoch).toBe(sourceEpoch);
+    expect(assembled.publicationActivationAuthority).toBe(false);
+    const forgedTables={...scan.tables, unrelated:scan.tables.articles};
+    delete forgedTables.articles;
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,tables:forgedTables}})).toThrow("Missing exact managed source");
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,rowCount:1}})).toThrow("row count");
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,surfaces:{...scan.surfaces,static:{...scan.surfaces.static,digest:"b".repeat(64)}}}})).toThrow("surface fingerprints");
+    expect(() => assembleGovernedProjection({
+      ...opts,
+      metaCapture:{...metaCapture,response:{ok:true,data:{count:Object.keys(metadata).length,
+        metadata:{...metadata,[route]:{...metadata[route],image:"https://media.wakilisha.africa/uploads/wrong.jpg"}}}}},
+    })).toThrow("selected image divergence");
+    expect(() => assembleGovernedProjection({
+      ...opts,acceptedManifest:{...baseline,"/people/withdrawn":{title:"Withdrawn"}},
+    })).toThrow("route retirement");
+    expect(() => assembleGovernedProjection({
+      ...opts,second:{...opts.second,sourceEpoch:"0".repeat(64)},
+    })).toThrow("source epoch");
+  });
+
+
+  const fixture = () => ({
+    format: 1,
+    origin: "https://wakilisha.africa",
+    complete: true,
+    sourceEpoch: "a".repeat(64),
+    sourceScanSha256: "b".repeat(64),
+    metadata: {
+      "/magazine/album-review-alusa-continua": {
+        sourceTable: "wk_article_publication_snapshots",
+        sourceId: "review-record",
+        title: "Album Review: Alusa Continua",
+        description: "A complete editorial review of Bien's Alusa Continua.",
+        image: "https://media.wakilisha.africa/uploads/wrong.jpg",
+        kind: "article",
+        ogType: "article",
+      },
+    },
+    articles: [{
+      id: "review-record",
+      slug: "album-review-alusa-continua",
+      title: "Album Review: Alusa Continua",
+      author: "Hafare Segelan",
+      dek: "A complete editorial review of Bien's Alusa Continua.",
+      date: "2026-11-22",
+      heroUrl: "https://media.wakilisha.africa/uploads/selected.webp",
+    }],
+    artists: {},
+    releases: {},
+    tracks: {},
+    charts: {},
+    nonCanonicalPaths: [],
+  });
+
+  it("requires independent projection, scan and source-epoch SHA pins", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "wk-offline-projection-"));
+    try {
+      const filename = path.join(root, "projection.json");
+      const source = fixture();
+      const data = JSON.stringify(source);
+      writeFileSync(filename, data);
+      const inputs = {
+        WAKILISHA_GOVERNED_SEO_PROJECTION: filename,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: crypto.createHash("sha256").update(data).digest("hex"),
+        WAKILISHA_APPROVED_SOURCE_EPOCH: source.sourceEpoch,
+        WAKILISHA_APPROVED_SOURCE_SCAN_SHA256: source.sourceScanSha256,
+      };
+      const accepted = readGovernedOfflineProjection(inputs);
+      expect(accepted.articles).toHaveLength(1);
+      const legacy = fixture();
+      legacy.metadata["/"] = { title: "WAKILISHA" };
+      legacy.articles.push({
+        ...legacy.articles[0],
+        id: "legacy-id",
+        slug: "album-review-time2023-by-h_art-the-band",
+      });
+      legacy.metadata["/magazine/album-review-time2023-by-h_art-the-band"] = {
+        ...legacy.metadata["/magazine/album-review-alusa-continua"],
+        sourceId: "legacy-id",
+      };
+      const legacyData = JSON.stringify(legacy);
+      writeFileSync(filename, legacyData);
+      expect(readGovernedOfflineProjection({
+        ...inputs,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: crypto.createHash("sha256").update(legacyData).digest("hex"),
+      }).articles).toHaveLength(2);
+      writeFileSync(filename, data);
+      const untrustedSource = fixture();
+      untrustedSource.metadata["/magazine/album-review-alusa-continua"].sourceId = "wrong-working-copy";
+      const badBytes = JSON.stringify(untrustedSource);
+      writeFileSync(filename,badBytes);
+      expect(() => readGovernedOfflineProjection({
+        ...inputs,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: crypto.createHash("sha256").update(badBytes).digest("hex"),
+      })).toThrow("active immutable publication snapshot");
+      writeFileSync(filename,data);
+      expect(() => readGovernedOfflineProjection({
+        ...inputs, WAKILISHA_APPROVED_SOURCE_EPOCH: "c".repeat(64),
+      })).toThrow("unapproved");
+      expect(() => readGovernedOfflineProjection({
+        ...inputs, WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: "0".repeat(64),
+      })).toThrow("checksum mismatch");
+      const spoofed = { ...source, complete: false };
+      const payload = JSON.stringify(spoofed);
+      writeFileSync(filename, payload);
+      expect(() => readGovernedOfflineProjection({
+        ...inputs,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: crypto.createHash("sha256").update(payload).digest("hex"),
+      })).toThrow("Incomplete or unapproved");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to carry retired or stale route HTML into a new governed candidate", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "wk-fresh-vite-seo-"));
+    try {
+      writeFileSync(path.join(root, "index.html"), "<html><head></head></html>");
+      mkdirSync(path.join(root, "assets"));
+      writeFileSync(path.join(root, "assets", "index-hash.js"), "/* fixture */");
+      expect(() => assertFreshGovernedViteShell(root)).not.toThrow();
+      mkdirSync(path.join(root, "magazine", "retired"), { recursive: true });
+      writeFileSync(path.join(root, "magazine", "retired", "index.html"), "stale");
+      expect(() => assertFreshGovernedViteShell(root)).toThrow("fresh Vite shell");
+      rmSync(path.join(root, "magazine"), { recursive: true, force: true });
+      writeFileSync(path.join(root, "seo-metadata-manifest.json"), "{}");
+      expect(() => assertFreshGovernedViteShell(root)).toThrow("fresh Vite shell");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("materializes the exact selected image in zero-network Magazine fallback and homepage from one pinned source epoch", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "wk-offline-fallback-"));
+    try {
+      const dist = path.join(root, "dist");
+      mkdirSync(path.join(dist, "magazine"), { recursive: true });
+      const shell = "<!doctype html><html><head></head><body><div id=\"root\"></div></body></html>";
+      writeFileSync(path.join(dist, "index.html"), shell);
+      writeFileSync(path.join(dist, "magazine", "index.html"), shell);
+      const projection = {
+        format: 1, origin: "https://wakilisha.africa", complete: true,
+        sourceEpoch: "a".repeat(64), sourceScanSha256: "b".repeat(64),
+        capturedAt: "2026-11-22T09:01:00.000Z",
+        metadata: { "/magazine/album-review-alusa-continua": {
+          title: "Album Review: Alusa Continua", sourceTable: "wk_article_publication_snapshots", sourceId: "article-1",
+        }},
+        articles: [{
+          id: "article-1", slug: "album-review-alusa-continua", title: "Album Review: Alusa Continua",
+          author: "Hafare Segelan", heroUrl: "https://media.wakilisha.africa/uploads/selected.webp",
+          date: "2026-11-22", dek: "Editorial review", section: "Review",
+        }],
+        artists: {}, releases: {}, tracks: {}, charts: {}, nonCanonicalPaths: [],
+      };
+      const bytes = JSON.stringify(projection);
+      const input = path.join(root, "source.json");
+      writeFileSync(input, bytes);
+      const result = spawnSync("node", [
+        path.resolve("scripts/seo/build-public-magazine-fallback.mjs"), "--governed-offline",
+      ], {
+        cwd: root, encoding: "utf8", env: {
+          ...process.env,
+          WAKILISHA_GOVERNED_SEO_PROJECTION: input,
+          WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256: crypto.createHash("sha256").update(bytes).digest("hex"),
+          WAKILISHA_APPROVED_SOURCE_EPOCH: projection.sourceEpoch,
+          WAKILISHA_APPROVED_SOURCE_SCAN_SHA256: projection.sourceScanSha256,
+          VITE_PUBLIC_SUPABASE_URL: "",
+          VITE_PUBLIC_SUPABASE_ANON_KEY: "",
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("GOVERNED_MAGAZINE_FALLBACK_NETWORK_READS=0");
+      const fallback = JSON.parse(readFileSync(path.join(dist,"public-magazine-fallback.json"),"utf8"));
+      expect(fallback.generatedAt).toBe("2026-11-22T09:01:00.000Z");
+      expect(fallback.stories[0].title).toBe("Album Review: Alusa Continua");
+      expect(fallback.stories[0].heroUrl).toBe("https://media.wakilisha.africa/uploads/selected.webp");
+      const magazine = readFileSync(path.join(dist,"magazine","index.html"),"utf8");
+      expect(magazine).toContain('data-wakilisha-lcp-preload="magazine"');
+      expect(magazine).toContain("selected.webp");
+      expect(readFileSync(path.join(dist,"index.html"),"utf8")).toContain('id="wk-magazine-fallback"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("renders a new Article's exact editor-selected image in initial HTTP SEO and Article JSON-LD without network fetches", () => {
+    const input = fixture();
+    activateGovernedOfflineProjection(input);
+    const articlePath = "/magazine/album-review-alusa-continua";
+    const block = seoBlockForPath(articlePath);
+    expect(block).toContain("Album Review: Alusa Continua | WAKILISHA");
+    expect(block).toContain('property="og:type" content="article"');
+    expect(block).toContain('property="og:url" content="https://wakilisha.africa/magazine/album-review-alusa-continua"');
+    expect(block).toContain('property="og:image" content="https://media.wakilisha.africa/uploads/selected.webp"');
+    expect(block).toContain('name="twitter:image" content="https://media.wakilisha.africa/uploads/selected.webp"');
+    expect(block).not.toContain("wrong.jpg");
+    expect(block).not.toContain('property="og:image:width"');
+    expect(block).toContain('"author":{"@type":"Person","name":"Hafare Segelan"}');
+    expect(block).toContain("2026-11-22");
+    expect(block).toContain('"@type":"Article"');
+    const model = input.metadata[articlePath];
+    model.socialTitle = "A Special Published Social Headline";
+    model.socialDescription = "This is the deliberately approved social summary.";
+    activateGovernedOfflineProjection(input);
+    const social = seoBlockForPath(articlePath);
+    expect(social).toContain('property="og:title" content="A Special Published Social Headline | WAKILISHA"');
+    expect(social).toContain('name="twitter:description" content="This is the deliberately approved social summary."');
+    expect(social).toContain('<title>Album Review: Alusa Continua | WAKILISHA</title>');
+    expect(social).toContain('property="og:image" content="https://media.wakilisha.africa/uploads/selected.webp"');
+
+    const html = htmlForPath("<html><head></head><body><main></main></body></html>", articlePath);
+    expect(html).toContain("selected.webp");
+    expect(html).not.toContain('content="https://wakilisha.africa/"');
+  });
+});
+
 describe("incident-safe offline SEO build", () => {
+  it("uses exact active publication snapshots for Article social metadata and excludes drafts", () => {
+    expect(seoEdge).toContain('db.from("wk_article_publication_snapshots").select(');
+    expect(seoEdge).toContain('.eq("is_active", true).limit(5000)');
+    expect(seoEdge).toContain('source_table: "wk_article_publication_snapshots"');
+    expect(seoEdge).toContain('sourceTable === "wk_article_publication_snapshots"');
+    expect(seoEdge).toContain('wk_article_publication_snapshots: "id, article_id, resource_id, version_id, slug, title, excerpt, seo');
+    expect(seoEdge).toContain('const publishedSeoDescription');
+    expect(seoEdge).toContain('const publishedSeoTitle');
+    expect(seoEdge).toContain('"hero_image_url"');
+    expect(seoEdge).toContain("Published Article sitemap authority unavailable");
+    expect(seoEdge).toContain("SEO metadata lookup failed closed");
+    expect(seoEdge).not.toContain('db.from("wk_articles").select("id, slug, modified_at, published_at").eq("wp_status", "publish")');
+    // Social crawlers cache by shared URL: a newly published immutable Article
+    // version must get a fresh URL without changing canonical SEO or UTM.
+    const canonical = canonicalArticleShareUrl("album-review-alusa-continua");
+    const first = "cfbcb1a2-f9e7-4d6c-8db9-aa0b2ffed343";
+    const next = "11bcb1a2-f9e7-4d6c-8db9-aa0b2ffed343";
+    const tracked = canonical + "?utm_source=x&utm_medium=share&utm_campaign=wakilisha_share&utm_content=article";
+    expect(publishedArticleCardUrl(tracked, first)).toBe(tracked + "&wk_card_v=" + first);
+    expect(publishedArticleCardUrl(tracked, next)).not.toBe(publishedArticleCardUrl(tracked, first));
+    expect(publishedArticleCardUrl(tracked, first)).toBe(publishedArticleCardUrl(tracked, first));
+    expect(publishedArticleCardUrl(canonical + "?preview=nonce", first))
+      .toBe(canonical + "?preview=nonce");
+    expect(publishedArticleCardUrl("https://wakilisha.africa/artists/bien", first))
+      .toBe("https://wakilisha.africa/artists/bien");
+    expect(publishedArticleCardUrl(canonical, "draft-id")).toBe(canonical);
+    const share = readFileSync("src/components/design-system/share/ShareSheet.tsx","utf8");
+    expect(share.match(/publishedArticleCardUrl\(/g)).toHaveLength(2);
+    const action = readFileSync("src/components/feature/community/CommunityActionSheet.tsx","utf8");
+    expect(action).toContain('publishedSnapshotId: entity.type === "article" ? entity.publishedSnapshotId : undefined');
+    for (const page of [
+      "src/pages/magazine/article/page.tsx",
+      "src/pages/mobile/magazine/article/page.tsx",
+    ]) {
+      expect(readFileSync(page,"utf8")).toContain(
+        "publishedSnapshotId: previewNonce ? undefined : article.id",
+      );
+    }
+
+  });
+
+
+  it("preserves the exact library-selected media identity in Article versions", () => {
+    const panel = readFileSync(
+      "src/pages/admin/content/articles/detail/components/ArticleMetaPanel.tsx", "utf8",
+    );
+    const editor = readFileSync(
+      "src/pages/admin/content/articles/detail/ArticleEditorWorkspace.tsx", "utf8",
+    );
+    const service = readFileSync(
+      "src/services/articles/articleAdminService.ts", "utf8",
+    );
+    expect(panel).toContain("onHeroImageSave?.(url, assetId)");
+    expect(panel).toContain("onHeroImageSave?.(heroUrlInput, null)");
+    expect(panel).toContain('onHeroImageSave?.("", null)');
+    expect(editor).toContain("hero_image_url: url || null, hero_image_id: assetId");
+    expect(service).toContain("hero_image_id?: string | null");
+  });
+
+  it("does not invent social-image dimensions for editorial media", () => {
+    const client = readFileSync("src/components/seo/MetaTags.tsx", "utf8");
+    expect(client).not.toContain('setMetaTag("og:image:width", "1200")');
+    expect(client).not.toContain('setMetaTag("og:image:height", "630")');
+    expect(prerender).not.toContain('<meta property="og:image:width" content="1200" />');
+    expect(prerender).not.toContain('<meta property="og:image:height" content="630" />');
+    expect(prerender).toContain('<meta property="og:image" content="${escapeAttr(image)}" />');
+  });
+
   it("keeps the default build entirely off live SEO and public-content functions", () => {
     const build = JSON.parse(readFileSync("package.json", "utf8")).scripts.build as string;
     const restore = readFileSync("scripts/seo/restore-accepted-prerender.mjs", "utf8");
@@ -75,6 +485,47 @@ describe("incident-safe offline SEO build", () => {
     expect(build).not.toContain("node scripts/seo/build-public-magazine-fallback.mjs");
     expect(restore).not.toContain("fetch(");
     expect(restore).toContain("WAKILISHA_ACCEPTED_PRERENDER_SHA256");
+  });
+
+  it("stops frontend deployment before dependencies, tests or SSH if accepted SEO inputs are absent or invalid", () => {
+    const runner = path.resolve("scripts/deploy/production-frontend.sh");
+    const run = (envOverrides: Record<string, string>) => spawnSync("bash", [
+      runner,
+      "--expected-main", "a".repeat(40),
+      "--label", "seo-preflight-test",
+    ], {
+      cwd: process.cwd(),
+      env: { ...process.env, ...envOverrides },
+      encoding: "utf8",
+    });
+
+    const missingDir = run({
+      WAKILISHA_ACCEPTED_PRERENDER_DIR: "",
+      WAKILISHA_ACCEPTED_PRERENDER_SHA256: "",
+    });
+    expect(missingDir.status).not.toBe(0);
+    expect(missingDir.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_DIR_UNSET");
+
+    const missingPin = run({
+      WAKILISHA_ACCEPTED_PRERENDER_DIR: path.resolve("."),
+      WAKILISHA_ACCEPTED_PRERENDER_SHA256: "",
+    });
+    expect(missingPin.status).not.toBe(0);
+    expect(missingPin.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_PIN_UNSET");
+
+    const invalidSource = run({
+      WAKILISHA_ACCEPTED_PRERENDER_DIR: path.resolve("."),
+      WAKILISHA_ACCEPTED_PRERENDER_SHA256: "0".repeat(64),
+    });
+    expect(invalidSource.status).not.toBe(0);
+    expect(invalidSource.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_CHECK");
+
+    for (const result of [missingDir, missingPin, invalidSource]) {
+      expect(result.stdout).not.toContain("EXACT_MERGED_MAIN=PASS");
+      expect(result.stdout).not.toContain("MERGED_MAIN_DEPENDENCIES=PASS");
+      expect(result.stdout).not.toContain("ROLLBACK_SNAPSHOT=PASS");
+      expect(result.stdout).not.toContain("FRONTEND_ACTIVATION=COMPLETE");
+    }
   });
 
   it("rehydrates an accepted SEO snapshot with new app assets, and fails on tampering", () => {
@@ -676,11 +1127,10 @@ describe("governed publication receipt parity", () => {
   });
 });
 
-
 describe("governed source scanning is an out-of-band read-only transaction", () => {
   const fixture = () => {
     const root = mkdtempSync(path.join(tmpdir(), "wk-source-scan-"));
-    for (const name of ["src/router/config.tsx", "public/seo-prerender-routes.txt", "scripts/seo/prerender-metadata.mjs"]) {
+    for (const name of SOURCE_STATIC_INPUTS) {
       const target = path.join(root, name);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, name + "\n");
@@ -737,6 +1187,9 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       expect(accepted.sourceEpoch).toMatch(/^[a-f0-9]{64}$/);
       expect(accepted.publicationReceipt).toBe(false);
       expect(accepted.publicationActivationAuthority).toBe(false);
+      expect(verifyManagedScan(accepted)).toEqual(accepted);
+      expect(()=>verifyManagedScan({...accepted,publicationReceipt:true})).toThrow("provenance");
+      expect(()=>verifyManagedScan({...accepted,querySha256:"0".repeat(64)})).toThrow("source query");
       expect(JSON.stringify(accepted)).not.toContain("secret");
       expect(verifyManagedEvidence({ evidence: make() }, root).sourceEpoch)
         .toBe(accepted.sourceEpoch);
@@ -747,7 +1200,7 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       expect(validateReplay(accepted,replay).sourceEpoch).toBe(accepted.sourceEpoch);
       expect(validateReplay(accepted,replay).publicationActivationAuthority).toBe(false);
       expect(() => validateReplay(accepted,{...replay,sourceEpoch:"b".repeat(64)}))
-        .toThrow("state changed");
+        .toThrow("source epoch mismatch");
       expect(() => validateReplay(accepted,{...replay,capturedAt:"2026-11-22T12:20:00.000Z"}))
         .toThrow("too far apart");
 

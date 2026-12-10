@@ -41,8 +41,15 @@ import {
   type AdminArticleDetail,
   type ArticleSavePayload,
   type ArticleLifecycleEvent,
+  type ArticleVersionFingerprintStatus,
 } from "@/services/articles/articleAdminService";
 import { processArticleContent } from "@/services/articles/contentPipeline";
+import {
+  deriveArticleEditorialGate,
+  canPublishArticleWithCapability,
+  currentArticleReviewProof,
+  type ArticleReviewProofLease,
+} from "@/services/articles/articleEditorialGate";
 import { syncInstituteArticlePublicationState } from "@/services/institute/institutePublicationSyncService";
 import {
   acceptArticleSuggestion,
@@ -229,9 +236,13 @@ export function ArticleEditorWorkspace({
     const canDelete =
       !isInstituteMode &&
       (isAdmin || (isOwner && userCanEditOthers));
-    const canPublish =
-      !isInstituteMode &&
-      (isAdmin || (isOwner && userCanPublish));
+    // Match editorial.current_user_can_publish_article(): capability is global.
+    // Article ownership limits editing, not governed publication.
+    const canPublish = canPublishArticleWithCapability({
+      isInstituteMode,
+      isAdmin,
+      userCanPublish,
+    });
     const canAutosave = canEdit;
     const reason = !canEdit
       ? "You do not have permission to edit this Article."
@@ -283,12 +294,7 @@ export function ArticleEditorWorkspace({
   const [showPublishChecklist, setShowPublishChecklist] = useState(false);
   const [lifecycleEvents, setLifecycleEvents] = useState<ArticleLifecycleEvent[]>([]);
   const [approvedVersionFingerprintStatus, setApprovedVersionFingerprintStatus] =
-    useState<{
-      latestVersionNumber: number | null;
-      latestContentFingerprint: string | null;
-      approvedVersionNumber: number | null;
-      approvedContentFingerprint: string | null;
-    } | null>(null);
+    useState<ArticleReviewProofLease | null>(null);
   const [reviewActionModal, setReviewActionModal] = useState<null | "request_changes" | "approve">(null);
   const [reviewActionNote, setReviewActionNote] = useState("");
   const [isReviewActionBusy, setIsReviewActionBusy] = useState(false);
@@ -337,47 +343,45 @@ export function ArticleEditorWorkspace({
     return lifecycleEvents.find((event) => event.action === "approved") ?? null;
   }, [lifecycleEvents]);
 
+  const latestPublishedLifecycleEvent = useMemo(() => {
+    return lifecycleEvents.find((event) => event.action === "published") ?? null;
+  }, [lifecycleEvents]);
+
+  const latestSubmittedLifecycleEvent = useMemo(() => {
+    return lifecycleEvents.find((event) => event.action === "submitted") ?? null;
+  }, [lifecycleEvents]);
+
   useEffect(() => {
-    if (!article?.id || !latestApprovedLifecycleEvent?.versionNumber) {
+    if (!article?.id || !latestReviewAction) {
       setApprovedVersionFingerprintStatus(null);
       return;
     }
 
     let alive = true;
-
+    // Both the current immutable approval and submission are version-bound.
+    // A pending wp_status does not mean that the current submission is unreviewed.
     void (async () => {
       const status = await fetchArticleVersionFingerprintStatus(
         article.id,
-        latestApprovedLifecycleEvent.versionNumber,
+        latestApprovedLifecycleEvent?.versionNumber ?? null,
+        latestSubmittedLifecycleEvent?.versionNumber ?? null,
       );
-
       if (alive) {
-        setApprovedVersionFingerprintStatus(status);
+        setApprovedVersionFingerprintStatus({
+          articleId: article.id,
+          draftVersion: article.draftVersion,
+          approvedVersionNumber: latestApprovedLifecycleEvent?.versionNumber ?? null,
+          submittedVersionNumber: latestSubmittedLifecycleEvent?.versionNumber ?? null,
+          proof: status,
+        });
       }
     })();
 
-    return () => {
-      alive = false;
-    };
-  }, [article?.draftVersion, article?.id, latestApprovedLifecycleEvent?.versionNumber]);
-
-  const hasChangesAfterLatestApproval = useMemo(() => {
-    if (!latestApprovedLifecycleEvent) return false;
-    if (isDirty) return true;
-
-    const approvedVersionNumber = latestApprovedLifecycleEvent.versionNumber;
-    const latestVersionNumber =
-      approvedVersionFingerprintStatus?.latestVersionNumber ?? null;
-
-    if (approvedVersionNumber && latestVersionNumber) {
-      return latestVersionNumber !== approvedVersionNumber;
-    }
-
-    return true;
+    return () => { alive = false; };
   }, [
-    approvedVersionFingerprintStatus,
-    isDirty,
-    latestApprovedLifecycleEvent,
+    article?.draftVersion, article?.id, latestReviewAction,
+    latestApprovedLifecycleEvent?.versionNumber,
+    latestSubmittedLifecycleEvent?.versionNumber,
   ]);
 
   const articleWpStatus =
@@ -394,6 +398,7 @@ export function ArticleEditorWorkspace({
     useArticleDocumentModeState({
       articleId: article?.id ?? null,
       wpStatus: article?.wpStatus ?? null,
+      latestReviewAction,
       draftVersion:
         article?.draftVersion ?? null,
     });
@@ -477,95 +482,36 @@ export function ArticleEditorWorkspace({
     documentModeState.mode,
     submittedDocument?.id,
   ]);
-  const canSubmitCurrentArticleForReview = Boolean(
-    article &&
-      allowSubmitForReview &&
-      articlePermissions.canEdit &&
-      !isPendingReview &&
-      !isLiveOrScheduled &&
-      (
-        hasChangesAfterLatestApproval ||
-        latestReviewAction !== "approved"
-      ) &&
-      (
-        articleWpStatus === "draft" ||
-        articleWpStatus === "" ||
-        latestReviewAction === "changes_requested" ||
-        hasChangesAfterLatestApproval
-      ),
-  );
   const canManageArticleReview = Boolean(article && (isAdmin || userCanManageReviewQueue));
-  const canRequestArticleChanges = Boolean(
-    article &&
-      canManageArticleReview &&
-      isPendingReview &&
-      (latestReviewAction === "submitted" || latestReviewAction === null),
-  );
-  const canApproveCurrentArticleVersion = Boolean(
-    article &&
-      canManageArticleReview &&
-      isPendingReview &&
-      (latestReviewAction === "submitted" || latestReviewAction === null),
-  );
-  const canPublishApprovedArticleVersion = Boolean(
-    article &&
-      articlePermissions.canPublish &&
-      latestReviewAction === "approved" &&
-      !hasChangesAfterLatestApproval,
-  );
-  const submittedReviewLabel =
-    submittedDocument?.versionNumber
-      ? `submitted version ${submittedDocument.versionNumber}`
-      : "the submitted version";
-
-  const publishDisabledReason =
-    article &&
-    articlePermissions.canPublish &&
-    isPendingReview
-      ? `Review ${submittedReviewLabel} before approving it or requesting changes.`
-      : article &&
-          articlePermissions.canPublish &&
-          hasChangesAfterLatestApproval
-        ? "Submit this draft for review before publishing."
-        : article &&
-            articlePermissions.canPublish &&
-            !canPublishApprovedArticleVersion
-          ? "Approve the submitted version before publishing."
-          : null;
-
-  const editorialStatusLabel =
-    articleWpStatus === "publish"
-      ? "Published"
-      : articleWpStatus === "future"
-        ? "Scheduled"
-        : articleWpStatus === "trash"
-          ? "Archived"
-          : hasChangesAfterLatestApproval
-            ? "Changes Need Review"
-            : latestReviewAction === "approved"
-              ? "Approved for Publication"
-              : latestReviewAction === "changes_requested"
-              ? "Changes Requested"
-              : latestReviewAction === "submitted" || articleWpStatus === "pending"
-                ? "Pending Review"
-                : "Draft";
-
-  const editorialStatusColorKey =
-    articleWpStatus === "publish"
-      ? "publish"
-      : articleWpStatus === "future"
-        ? "future"
-        : articleWpStatus === "trash"
-          ? "trash"
-          : hasChangesAfterLatestApproval
-            ? "changes_requested"
-            : latestReviewAction === "approved"
-              ? "approved"
-              : latestReviewAction === "changes_requested"
-              ? "changes_requested"
-              : latestReviewAction === "submitted" || articleWpStatus === "pending"
-                ? "pending"
-                : "draft";
+  const currentVersionProof: ArticleVersionFingerprintStatus | null =
+    currentArticleReviewProof({
+      articleId: article?.id ?? null,
+      draftVersion: article?.draftVersion ?? null,
+      approvedVersionNumber: latestApprovedLifecycleEvent?.versionNumber ?? null,
+      submittedVersionNumber: latestSubmittedLifecycleEvent?.versionNumber ?? null,
+    }, approvedVersionFingerprintStatus);
+  const reviewGate = deriveArticleEditorialGate({
+    wpStatus: article?.wpStatus ?? null,
+    latestReviewAction,
+    latestApprovedVersionNumber: latestApprovedLifecycleEvent?.versionNumber ?? null,
+    latestPublishedVersionNumber: latestPublishedLifecycleEvent?.versionNumber ?? null,
+    latestSubmittedVersionId: latestSubmittedLifecycleEvent?.versionId ?? null,
+    reviewTargetVersionId: submittedDocument?.id ?? null,
+    isDirty,
+    canEdit: articlePermissions.canEdit,
+    allowSubmitForReview,
+    canReview: isAdmin || userCanManageReviewQueue,
+    canPublish: articlePermissions.canPublish,
+    proof: currentVersionProof,
+  });
+  const hasChangesAfterLatestApproval = reviewGate.hasChangesAfterApproval;
+  const canSubmitCurrentArticleForReview = reviewGate.canSubmitWorkingVersion;
+  const canRequestArticleChanges = reviewGate.canRequestChanges;
+  const canApproveCurrentArticleVersion = reviewGate.canApproveSubmittedVersion;
+  const canPublishApprovedArticleVersion = reviewGate.canPublishApprovedVersion;
+  const publishDisabledReason = reviewGate.publishDisabledReason;
+  const editorialStatusLabel = reviewGate.editorialStatusLabel;
+  const editorialStatusColorKey = reviewGate.editorialStatusColorKey;
 
   // Refs for optimistic locking
   const articleUpdatedAtRef = useRef<string | null>(null);
@@ -1300,9 +1246,9 @@ export function ArticleEditorWorkspace({
     addToast("error", `Unsupported lifecycle status: ${newStatus}`);
   }
 
-  async function handleSubmitForReview() {
-    if (!article || !articlePermissions.canEdit) {
-      addToast("error", articlePermissions.reason ?? "Permission denied.");
+  async function handleSubmitForReview(note: string | null = null) {
+    if (!article || !canSubmitCurrentArticleForReview || isSaving) {
+      addToast("error", "This Article has no unreviewed working changes eligible for submission.");
       return;
     }
 
@@ -1312,7 +1258,7 @@ export function ArticleEditorWorkspace({
       if (!saved) return;
 
       const expectedDraftVersion = articleDraftVersionRef.current ?? article.draftVersion;
-      const result = await submitArticleForReview(article.id, expectedDraftVersion);
+      const result = await submitArticleForReview(article.id, expectedDraftVersion, note);
 
       if (!result.ok) {
         addToast("error", result.error ?? "Failed to submit for review.");
@@ -1337,7 +1283,7 @@ export function ArticleEditorWorkspace({
             categories: draft.categories,
             tags: draft.tags,
             seo: draft.seo,
-            wpStatus: "pending",
+            wpStatus: article.wpStatus === "publish" ? "publish" : "pending",
           });
         } catch (error) {
           addToast("error", error instanceof Error ? error.message : "Failed to submit for review.");
@@ -1345,6 +1291,7 @@ export function ArticleEditorWorkspace({
         }
       }
 
+      setReviewActionNote("");
       addToast("success", "Submitted for review.");
     } finally {
       setIsSaving(false);
@@ -1368,7 +1315,7 @@ export function ArticleEditorWorkspace({
     setTimeout(() => navigate(returnPath), 1000);
   }
 
-  async function handleSaveHeroImage(url: string) {
+  async function handleSaveHeroImage(url: string, assetId: string | null = null) {
     if (!articlePermissions.canEdit) {
       addToast("error", articlePermissions.reason ?? "Permission denied.");
       return;
@@ -1381,7 +1328,7 @@ export function ArticleEditorWorkspace({
     try {
       const result = await saveArticle(
         article.id,
-        { hero_image_url: url || null },
+        { hero_image_url: url || null, hero_image_id: assetId },
         articleDraftVersionRef.current ?? article.draftVersion,
       );
 
@@ -2297,7 +2244,7 @@ export function ArticleEditorWorkspace({
   const articleMetaPanel = (
     <ArticleMetaPanel
       activeMode={activeWorkbenchMode}
-      hasChangesAfterApproval={hasChangesAfterLatestApproval}
+      hasChangesAfterApproval={reviewGate.workingChangesNeedReview}
       author={draft.author}
       categories={draft.categories}
       tags={draft.tags}
@@ -2340,7 +2287,7 @@ export function ArticleEditorWorkspace({
       onStatusChange={
         isInstituteMode ? undefined : handleStatusChange
       }
-      onSubmitForReview={handleSubmitForReview}
+      onSubmitForReview={() => void handleSubmitForReview()}
       onRequestChanges={openRequestChanges}
       onApproveVersion={openApproveVersion}
       canSubmitForReview={canSubmitCurrentArticleForReview}
@@ -2401,7 +2348,7 @@ export function ArticleEditorWorkspace({
         onToggleFocusMode={() =>
           setFocusMode((current) => !current)
         }
-        onSubmitForReview={handleSubmitForReview}
+        onSubmitForReview={() => void handleSubmitForReview()}
         allowSubmitForReview={allowSubmitForReview}
         canSubmitForReview={canSubmitCurrentArticleForReview}
         canRequestChanges={activeWorkbenchMode !== "review" && canRequestArticleChanges}
@@ -3308,13 +3255,21 @@ export function ArticleEditorWorkspace({
           <div className="w-full max-w-6xl">
             <ArticleReviewDecisionWorkspace
               title={documentTitle}
-              status={article.wpStatus}
+              status={editorialStatusLabel}
               submittedVersionNumber={submittedDocument?.versionNumber ?? null}
+              workingVersionNumber={currentVersionProof?.latestVersionNumber ?? null}
+              latestApprovedVersionNumber={latestApprovedLifecycleEvent?.versionNumber ?? null}
+              latestPublishedVersionNumber={latestPublishedLifecycleEvent?.versionNumber ?? null}
+              isPublished={article?.wpStatus === "publish"}
+              canEditArticle={articlePermissions.canEdit}
+              onEditArticle={() => setActiveWorkbenchMode("write")}
+              canResubmitWorkingVersion={canSubmitCurrentArticleForReview}
+              onResubmitWorkingVersion={(note) => void handleSubmitForReview(note)}
               note={reviewActionNote}
               onNoteChange={setReviewActionNote}
               canRequestChanges={canRequestArticleChanges}
               canApprove={canApproveCurrentArticleVersion}
-              busy={isReviewActionBusy}
+              busy={isReviewActionBusy || isSaving}
               events={lifecycleEvents}
               onRequestChanges={async () => {
                 if (!article) return;

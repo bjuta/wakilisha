@@ -4,6 +4,8 @@
  * text-first routes reserve its 56px height exactly once.
  */
 export function shouldReserveWakilishaHeaderSpace(pathname: string): boolean {
+  // Methodology is a text-first document, not a chart edition hero.
+  if (/^\/charts\/methodology\/?$/.test(pathname)) return true;
   const heroRoute = pathname === "/"
     || ["/magazine", "/music", "/video", "/audio", "/shows", "/charts", "/releases", "/genres", "/labels", "/guides", "/artists"].includes(pathname)
     || /^\/magazine\/[^/]+\/?$/.test(pathname)

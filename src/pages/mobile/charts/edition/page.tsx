@@ -1,7 +1,9 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { usePlayer } from "@/context/PlayerContext";
 import { ChartRow } from "@/components/design-system/music/ChartRow";
+import { ChartMovement, describeChartMovement } from "@/components/design-system/music/ChartMovement";
+import { ChartArchiveMovement } from "@/components/charts/ChartArchiveMovement";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
 import { SkeletonChartRow } from "@/components/skeletons/Skeletons";
 import {
@@ -10,6 +12,7 @@ import {
   getChartEdition,
   getChartEditionEntries,
   getChartEditionsForFamily,
+  hydrateChartArchiveEntries,
 } from "@/services/chartsPublic/client";
 import {
   toChartEditionViewModel,
@@ -28,8 +31,9 @@ import {
   getCanonicalChartPathFromSlugs,
 } from "@/services/chartsPublic/chartRoutes";
 import { ChartRefreshButton } from "@/components/charts/ChartRefreshButton";
+import { ChartEditionMethodology } from "@/components/charts/ChartEditionMethodology";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
-import { trackUrl } from "@/utils/trackUrl";
+import { ChartRecordingLink } from "@/components/charts/ChartRecordingLink";
 import { enrichChartEntriesWithPlaybackData } from "@/services/chartsPublic/playbackEnrichment";
 import { PlaybackAccessNotice } from "@/components/playback/PlaybackAccessNotice";
 import {
@@ -46,47 +50,6 @@ const RANK_COLORS: Record<number, string> = {
   2: "#A8A8A8",
   3: "#B87333",
 };
-
-// ─── Movement delta badge ─────────────────────────────────────────────────────
-
-function MovBadge({
-  movement,
-  amount,
-  size = "md",
-}: {
-  movement?: ChartEntryRowViewModel["movement"];
-  amount?: number | null;
-  size?: "sm" | "md";
-}) {
-  const textSize = size === "sm" ? "text-[9px]" : "text-[11px]";
-  const amt = amount ?? 0;
-
-  if (movement === "up")
-    return (
-      <span className={`flex items-center gap-0.5 font-bold tabular-nums ${textSize}`} style={{ color: "var(--wk-success)" }}>
-        <i className="ri-arrow-up-line" />+{amt > 0 ? amt : "—"}
-      </span>
-    );
-  if (movement === "down")
-    return (
-      <span className={`flex items-center gap-0.5 font-bold tabular-nums ${textSize}`} style={{ color: "var(--wk-danger)" }}>
-        <i className="ri-arrow-down-line" />−{amt > 0 ? amt : "—"}
-      </span>
-    );
-  if (movement === "new")
-    return (
-      <span className={`rounded-full px-1.5 py-0.5 font-black uppercase tracking-wide ${size === "sm" ? "text-[8px]" : "text-[10px]"}`} style={{ background: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>
-        NEW
-      </span>
-    );
-  if (movement === "re_entry")
-    return (
-      <span className={`flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-black uppercase tracking-wide ${size === "sm" ? "text-[8px]" : "text-[10px]"}`} style={{ background: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>
-        <i className="ri-refresh-line" />RE
-      </span>
-    );
-  return <span className={`font-bold ${textSize}`} style={{ color: "var(--wk-text-faint)" }}>—</span>;
-}
 
 // ─── Fresh arrival card ───────────────────────────────────────────────────────
 
@@ -125,8 +88,8 @@ function FreshCard({ entry, onJump }: { entry: ChartEntryRowViewModel; onJump: (
 function MoverCard({ entry, direction }: { entry: ChartEntryRowViewModel; direction: "up" | "down" }) {
   const isUp = direction === "up";
   return (
-    <Link
-      to={trackUrl(entry.slug, entry.artistSlugs)}
+    <ChartRecordingLink
+      slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId}
       className="flex flex-col overflow-hidden rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] active:scale-[0.98] transition-transform"
     >
       {/* Artwork header */}
@@ -166,7 +129,7 @@ function MoverCard({ entry, direction }: { entry: ChartEntryRowViewModel; direct
           </span>
         </div>
       </div>
-    </Link>
+    </ChartRecordingLink>
   );
 }
 
@@ -207,7 +170,9 @@ export default function MobileChartEdition() {
 
   const { playTrack } = usePlayer();
 
+  const loadGeneration = useRef(0);
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
     if (!chartProgramSlug) { setNotFound("family"); setLoading(false); return; }
     setLoading(true);
     setError(null);
@@ -238,34 +203,33 @@ export default function MobileChartEdition() {
         return;
       }
 
+      if (generation !== loadGeneration.current) return;
+      if (editionSlug && edResult.data.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" && editionSlug !== edResult.data.slug) {
+        navigate(`/charts/${familyPublicSlug}/${edResult.data.slug}`, { replace: true });
+        return;
+      }
       setMeta(edResult.meta);
       const { data: rawEntries } = await getChartEditionEntries(chartProgramSlug, edResult.data.slug, chartMarketSlug);
       const enrichedEntries = await enrichChartEntriesWithPlaybackData(rawEntries);
+      if (generation !== loadGeneration.current) return;
       setEdition(toChartEditionViewModel(edResult.data, family, enrichedEntries));
       setEntries(enrichedEntries.map(toChartEntryRowViewModel));
 
       const { data: allEditions } = await getChartEditionsForFamily(chartProgramSlug, chartMarketSlug);
-      const sorted = [...allEditions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      const archiveEditions = sorted.slice(0, 4);
       const entriesMap: Record<string, import("@/services/chartsPublic/types").ChartEditionEntry[]> = { [edResult.data.slug]: enrichedEntries };
-      await Promise.all(
-        archiveEditions
-          .filter((e) => e.slug !== edResult.data!.slug)
-          .slice(0, 3)
-          .map(async (ed) => {
-            try { const { data: edEntries } = await getChartEditionEntries(chartProgramSlug, ed.slug, chartMarketSlug); entriesMap[ed.slug] = edEntries; }
-            catch { entriesMap[ed.slug] = []; }
-          })
-      );
+      if (generation !== loadGeneration.current) return;
       setArchive(toChartArchiveViewModel(allEditions, entriesMap));
+      void hydrateChartArchiveEntries(chartProgramSlug, chartMarketSlug, allEditions, entriesMap, 6,
+        () => generation === loadGeneration.current,
+        next => { if (generation === loadGeneration.current) setArchive(toChartArchiveViewModel(allEditions,next)); });
     } catch (err) {
-      setError("Could not load this chart right now.");
+      if (generation === loadGeneration.current) setError("Could not load this chart right now.");
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }, [chartProgramSlug, chartMarketSlug, series, editionSlug, navigate]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return () => { loadGeneration.current++; }; }, [load]);
 
   const chartTracks = useMemo(() => entries.map(toChartTrackPlayerModel), [entries]);
   const top3 = useMemo(() => entries.slice(0, 3), [entries]);
@@ -276,7 +240,7 @@ export default function MobileChartEdition() {
   const totalRemaining = leaderboardRows.length - displayedCount;
 
   const freshArrivals = useMemo(
-    () => entries.filter((e) => e.movement === "new" || e.movement === "re_entry").slice(0, 15),
+    () => entries.filter((e) => e.comparisonAvailable !== false && (e.movement === "new" || e.movement === "re_entry")),
     [entries]
   );
   const biggestClimber = useMemo(() => {
@@ -336,14 +300,7 @@ export default function MobileChartEdition() {
     (
       entry: ChartEntryRowViewModel,
     ) => {
-      const movement =
-        entry.movement === "new"
-          ? "New entry"
-          : entry.movement === "up"
-            ? `Up ${entry.movementAmount ?? 0}`
-            : entry.movement === "down"
-              ? `Down ${entry.movementAmount ?? 0}`
-              : "Holding";
+      const movement = describeChartMovement(entry);
 
       setSelectedChartAnchor({
         anchorType: "chart_entry",
@@ -501,7 +458,7 @@ export default function MobileChartEdition() {
           {/* CTAs */}
           <div className="mt-5 flex gap-3">
             <button
-              onClick={() => { const t = chartTracks[0]; if (t) playTrack(t, chartTracks.slice(0, 10), { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "hero" }); }}
+              disabled={!chartTracks.slice(0, 10).some(track => track.isPlayable !== false)} onClick={() => { const t = chartTracks.slice(0, 10).find(track => track.isPlayable !== false); if (t) playTrack(t, chartTracks.slice(0, 10), { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "hero" }); }}
               className="flex items-center gap-2 rounded-full bg-[var(--wk-brand)] px-5 py-2.5 text-[13px] font-bold text-[var(--wk-brand-on)] whitespace-nowrap active:scale-[0.96] transition-transform"
             >
               <i className="ri-play-fill" /> Play top 10
@@ -534,8 +491,8 @@ export default function MobileChartEdition() {
                 <div className="truncate text-[15px] font-black text-[var(--wk-text)]">{topTrack.title}</div>
                 <div className="truncate text-[12px] text-[var(--wk-text-muted)]">{topTrack.artist}</div>
                 <div className="mt-0.5 flex items-center gap-2">
-                  <MovBadge movement={topTrack.movement} amount={topTrack.movementAmount} size="sm" />
-                  <span className="text-[10px] text-[var(--wk-text-faint)]">{topTrack.weeksOnChart} wks</span>
+                  <ChartMovement movement={topTrack.movement} movementAmount={topTrack.movementAmount} comparisonAvailable={topTrack.comparisonAvailable} />
+                  <span className="text-[10px] text-[var(--wk-text-faint)]">{topTrack.weeksOnChart} {topTrack.recordingGoverned ? "editions" : "wks"}</span>
                   {topTrack.peakPosition === topTrack.rank && (
                     <span className="text-[9px] font-bold" style={{ color: "#C9A96E" }}><i className="ri-vip-crown-line" /> Peak</span>
                   )}
@@ -548,7 +505,7 @@ export default function MobileChartEdition() {
                 iconOnly
               />
               <button
-                onClick={() => { const t = chartTracks[0]; if (t) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "hero" }); }}
+                disabled={!topTrack.isPlayable} aria-label={`Play ${topTrack.title}`} onClick={() => { const t = chartTracks[0]; if (t && t.isPlayable !== false) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "hero" }); }}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wk-brand)] text-[var(--wk-brand-on)] active:scale-[0.93] transition-transform"
               >
                 <i className="ri-play-fill" />
@@ -562,8 +519,8 @@ export default function MobileChartEdition() {
       <div className="grid grid-cols-3 gap-px border-y border-[var(--wk-border)]" style={{ background: "var(--wk-border)" }}>
         {[
           { label: "Positions", value: edition.totalEntries },
-          { label: "Artists", value: edition.totalArtists },
-          { label: "New", value: edition.newEntries },
+          { label: edition.recordingGoverned ? "Artist credits" : "Artists", value: edition.totalArtists },
+          { label: edition.recordingGoverned ? "Arrivals" : "New", value: edition.comparisonAvailable === false ? "N/A" : edition.newEntries + (edition.recordingGoverned ? edition.reEntries : 0) },
         ].map((s) => (
           <div key={s.label} className="bg-[var(--wk-surface)] px-3 py-3.5 text-center">
             <div className="text-[20px] font-black tabular-nums text-[var(--wk-brand)]">{s.value}</div>
@@ -571,6 +528,7 @@ export default function MobileChartEdition() {
           </div>
         ))}
       </div>
+
 
       {/* ══ ARCHIVE CAROUSEL ════════════════════════════════════════════ */}
       {archive && (archive.previous.length > 0 || archive.latest) && (
@@ -585,16 +543,7 @@ export default function MobileChartEdition() {
                 <div className="text-[9px] font-bold uppercase text-[var(--wk-brand)] mb-0.5">Latest</div>
                 <div className="text-[12px] font-bold text-[var(--wk-text)] truncate">{archive.latest.label}</div>
                 <div className="text-[10px] text-[var(--wk-text-muted)]">{archive.latest.entryCount} entries</div>
-                {(archive.latest.newCount ?? 0) > 0 || (archive.latest.droppedCount ?? 0) > 0 ? (
-                  <div className="mt-1.5 flex items-center gap-2">
-                    {(archive.latest.newCount ?? 0) > 0 && (
-                      <span className="text-[9px] font-bold" style={{ color: "var(--wk-success)" }}>+{archive.latest.newCount} new</span>
-                    )}
-                    {(archive.latest.droppedCount ?? 0) > 0 && (
-                      <span className="text-[9px] font-bold" style={{ color: "var(--wk-danger)" }}>−{archive.latest.droppedCount} out</span>
-                    )}
-                  </div>
-                ) : null}
+                <ChartArchiveMovement item={archive.latest} />
               </Link>
             )}
             {archive.previous.slice(0, 5).map((item) => (
@@ -605,16 +554,7 @@ export default function MobileChartEdition() {
               >
                 <div className="text-[12px] font-bold text-[var(--wk-text)] truncate">{item.label}</div>
                 <div className="text-[10px] text-[var(--wk-text-muted)]">{item.date} · {item.entryCount}</div>
-                {(item.newCount ?? 0) > 0 || (item.droppedCount ?? 0) > 0 ? (
-                  <div className="mt-1.5 flex items-center gap-2">
-                    {(item.newCount ?? 0) > 0 && (
-                      <span className="text-[9px] font-bold" style={{ color: "var(--wk-success)" }}>+{item.newCount} new</span>
-                    )}
-                    {(item.droppedCount ?? 0) > 0 && (
-                      <span className="text-[9px] font-bold" style={{ color: "var(--wk-danger)" }}>−{item.droppedCount} out</span>
-                    )}
-                  </div>
-                ) : null}
+                <ChartArchiveMovement item={item} />
               </Link>
             ))}
           </div>
@@ -628,11 +568,7 @@ export default function MobileChartEdition() {
           {top3.map((entry, i) => {
             const rankColor = RANK_COLORS[entry.rank] ?? "var(--wk-text)";
             return (
-              <Link
-                key={entry.rank}
-                to={trackUrl(entry.slug, entry.artistSlugs)}
-                className="group flex items-center gap-3.5 overflow-hidden rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] active:scale-[0.98] active:bg-[var(--wk-surface-raised)] transition-all"
-              >
+              <article key={entry.rank} className="group flex items-center gap-3.5 overflow-hidden rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)]">
                 {/* Artwork */}
                 <div className="relative h-[72px] w-[72px] shrink-0 overflow-hidden">
                   {entry.artworkUrl ? <img src={entry.artworkUrl} alt="" className="h-full w-full object-cover object-top" /> : <Ch19GradientImage slug={entry.slug} name={entry.title} />}
@@ -645,7 +581,7 @@ export default function MobileChartEdition() {
                 {/* Info */}
                 <div className="min-w-0 flex-1 py-3">
                   <div className="flex items-center gap-2 mb-0.5">
-                    <span className="truncate text-[14px] font-black text-[var(--wk-text)]">{entry.title}</span>
+                    <ChartRecordingLink inline slug={entry.slug} artistSlugs={entry.artistSlugs} registryTrackId={entry.registryTrackId} className="truncate text-[14px] font-black text-[var(--wk-text)]">{entry.title}</ChartRecordingLink>
                     {entry.peakPosition === entry.rank && entry.movement !== "new" && (
                       <span className="shrink-0 text-[9px] font-bold" style={{ color: "#C9A96E" }}>
                         <i className="ri-vip-crown-line" />
@@ -654,12 +590,12 @@ export default function MobileChartEdition() {
                   </div>
                   <div className="truncate text-[12px] text-[var(--wk-text-muted)]">{entry.artist}</div>
                   <div className="mt-1 flex items-center gap-2">
-                    <MovBadge movement={entry.movement} amount={entry.movementAmount} size="sm" />
-                    <span className="text-[10px] text-[var(--wk-text-faint)]">{entry.weeksOnChart} wks</span>
+                    <ChartMovement movement={entry.movement} movementAmount={entry.movementAmount} comparisonAvailable={entry.comparisonAvailable} />
+                    <span className="text-[10px] text-[var(--wk-text-faint)]">{entry.weeksOnChart} {entry.recordingGoverned ? "editions" : "wks"}</span>
                   </div>
                 </div>
 
-                <div onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+                <div>
                   <AddToPlaylistButton
                     trackId={entry.registryTrackId}
                     trackTitle={entry.title}
@@ -670,12 +606,12 @@ export default function MobileChartEdition() {
 
                 {/* Play */}
                 <button
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); const t = chartTracks[i]; if (t) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "top3" }); }}
-                  className="mr-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wk-brand)] text-[var(--wk-brand-on)] opacity-0 group-active:opacity-100 active:scale-[0.93] transition-all"
+                  disabled={!entry.isPlayable} aria-label={`Play ${entry.title}`} onClick={() => { const t = chartTracks[i]; if (t && t.isPlayable !== false) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "top3" }); }}
+                  className="mr-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wk-brand)] text-[var(--wk-brand-on)] disabled:opacity-40 active:scale-[0.93] transition-all"
                 >
                   <i className="ri-play-fill" />
                 </button>
-              </Link>
+              </article>
             );
           })}
         </div>
@@ -697,15 +633,14 @@ export default function MobileChartEdition() {
         <div className="py-4 border-t border-[var(--wk-border)]">
           <div className="px-5 mb-3 flex items-center justify-between">
             <div>
-              <div className="text-[9px] font-black uppercase tracking-widest text-[var(--wk-text-faint)]">Fresh arrivals</div>
-              <div className="text-[15px] font-black text-[var(--wk-text)]">New in This Edition</div>
+              <div className="text-[15px] font-black text-[var(--wk-text)]">{edition.recordingGoverned ? "Arrivals in This Edition" : "New in This Edition"}</div>
             </div>
             <span className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--wk-brand-on)] text-[11px] font-black" style={{ background: "var(--wk-brand)" }}>
               {freshArrivals.length}
             </span>
           </div>
           <div className="flex gap-3 overflow-x-auto scrollbar-hide px-5">
-            {freshArrivals.map((entry) => (
+            {freshArrivals.slice(0, 15).map((entry) => (
               <FreshCard key={entry.slug} entry={entry} onJump={handleJumpTo} />
             ))}
           </div>
@@ -740,6 +675,8 @@ export default function MobileChartEdition() {
                   artistNames={entry.artistNames}
                   artistSlugs={entry.artistSlugs}
                   movement={entry.movement}
+                  recordingGoverned={entry.recordingGoverned}
+                  comparisonAvailable={entry.comparisonAvailable}
                   movementAmount={entry.movementAmount ?? undefined}
                   previousRank={entry.previousRank}
                   weeksOnChart={entry.weeksOnChart}
@@ -751,7 +688,7 @@ export default function MobileChartEdition() {
                   registryTrackId={entry.registryTrackId}
                   score={entry.score}
                   duration={entry.duration}
-                  onPlay={() => { const t = chartTracks[idx + 3]; if (t) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "leaderboard" }); }}
+                  onPlay={() => { const t = chartTracks[idx + 3]; if (t && t.isPlayable !== false) playTrack(t, chartTracks, { pageType: "charts_edition", entitySlug: editionSlug, entityType: "chart_edition", sourceSection: "leaderboard" }); }}
                   onDiscuss={() =>
                     openChartEntryDiscussion(
                       entry,
@@ -809,11 +746,12 @@ export default function MobileChartEdition() {
         </div>
       )}
 
+      <ChartEditionMethodology edition={edition} />
+
       {/* ══ META ════════════════════════════════════════════════════════ */}
       <div className="border-t border-[var(--wk-border)] px-5 py-3 flex items-center justify-between gap-3">
         <span className="text-[10px] text-[var(--wk-text-faint)]">
-          {meta?.isStale ? "Cached (stale)" : meta?.dataSource === "cache" ? "From cache" : "Live data"}
-          {meta ? ` · ${new Date(meta.fetchedAt).toLocaleTimeString()}` : ""}
+          {meta?.isStale ? "Showing previously retrieved information" : ""}
         </span>
         <ChartRefreshButton onRefresh={load} size="sm" />
       </div>

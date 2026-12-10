@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   describe,
   expect,
@@ -140,6 +141,7 @@ describe("artist discography release credits", () => {
 describe("reviewed discography plan freezing", () => {
   it("binds the exact Artist and immutable provider album snapshot", () => {
     const observation = providerObservation();
+    observation.albums.push({ ...observation.albums[0], apple_music_id: "apple-album-unselected", title: "Unselected album" });
     const plan = freezeReviewedDiscographyPlan({
       exact_artist_id: CURRENT_ARTIST_ID,
       provider_source_payload_fingerprint: "a".repeat(64),
@@ -235,13 +237,13 @@ describe("reviewed discography plan freezing", () => {
     expect(plan.selected_albums).toEqual([]);
   });
 
-  it("rejects an incomplete review decision set", () => {
+  it("rejects a request with no reviewed selections", () => {
     expect(() => freezeReviewedDiscographyPlan({
       exact_artist_id: CURRENT_ARTIST_ID,
       provider_source_payload_fingerprint: "f".repeat(64),
       observation: providerObservation(),
       selections: [],
-    })).toThrow("Every observed release must be explicitly reviewed before Apply");
+    })).toThrow("At least one reviewed selection is required.");
   });
 
   it("rejects inconsistent canonical identity for the same co-primary Artist", () => {
@@ -268,5 +270,20 @@ describe("reviewed discography plan freezing", () => {
         },
       ],
     })).toThrow("identity is inconsistent inside one reviewed plan");
+  });
+});
+
+describe("discography nonretryable governed SQL conflict transport", () => {
+  it("retains PT409 SQLSTATE in an explicit broker error class and returns HTTP 409", () => {
+    const broker = readFileSync(
+      "supabase/functions/ingest-artist-discography/governedBroker.ts", "utf8",
+    );
+    const handler = readFileSync(
+      "supabase/functions/ingest-artist-discography/governedHandler.ts", "utf8",
+    );
+    expect(broker).toContain("class DiscographyRpcError extends Error");
+    expect(broker).toContain("new DiscographyRpcError(error.message, error.code)");
+    expect(handler).toContain('error.pgCode === "PT409"');
+    expect(handler).toContain("? 409");
   });
 });

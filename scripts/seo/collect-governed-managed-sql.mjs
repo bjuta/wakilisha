@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson } from "./collect-governed-publication-source.mjs";
+import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPUTS } from "./collect-governed-publication-source.mjs";
 
 const ORIGIN = "https://wakilisha.africa";
 const FORMAT = "pg-jsonb-row-sha256-v2";
@@ -49,7 +49,7 @@ function managedSourceSql() {
   const joins = DEFINITIONS.map((_,i)=>"source_"+i).join(" CROSS JOIN ");
   // One SELECT, one snapshot. Never embed service credentials or row contents.
   return `/* WAKILISHA governed SEO source fingerprint. READ ONLY, single statement.
-   Generated from the exact 40-table reviewed source allowlist.
+   Generated from the exact ${DEFINITIONS.length}-table reviewed source allowlist.
    Protocol ${FORMAT}; output contains digests, row counts and role checks only.
    Run under the approved managed SQL read-only execution class. */
 WITH ${fragments.join(",\n")}
@@ -68,6 +68,59 @@ SELECT jsonb_build_object(
 ) AS evidence
 FROM ${joins};
 `;
+}
+
+function deriveManagedSurfaces(tables, staticFiles) {
+  const surfaces = {};
+  for (const surface of SURFACES) {
+    const refs = DEFINITIONS.filter(d=>d.surfaces.includes(surface))
+      .map(d=>({table:d.schema+"."+d.table,...tables[d.name]}));
+    if (["static","briefings","taxonomy"].includes(surface))
+      refs.push({table:"repository.static-SEO-authority",...staticFiles});
+    surfaces[surface] = {
+      rowCount:refs.reduce((n,x)=>n+x.rowCount,0),
+      digest:sha(stableJson(refs)),
+      tableCount:refs.length,
+    };
+  }
+  return surfaces;
+}
+
+// Recompute the scan envelope from the exact current allowlist, rather than
+// trusting a table count or self-asserted epoch. This is integrity, not
+// authentication of a caller-provided scan or publication authorization.
+function verifyManagedScan(scan) {
+  if (!scan || scan.format !== 1 || scan.kind !== "wakilisha-governed-source-scan" ||
+      scan.origin !== ORIGIN || scan.projectRef !== PROJECT || scan.protocol !== FORMAT ||
+      scan.databaseRole !== EXPECTED_ROLE || scan.readOnly !== true ||
+      scan.isolation !== "single-managed-readonly-statement" ||
+      scan.completeAllowlistScan !== true || scan.sourceAuthorityCoverage !== "review-required" ||
+      scan.publicationReceipt !== false || scan.publicationActivationAuthority !== false ||
+      scan.queryCount !== 1 || scan.querySha256 !== sha(managedSourceSql()) ||
+      typeof scan.transactionSnapshot !== "string" || !scan.transactionSnapshot ||
+      typeof scan.capturedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(scan.capturedAt) ||
+      !Number.isFinite(Date.parse(scan.capturedAt))) {
+    fail("Untrusted managed scan provenance or source query");
+  }
+  if (!scan.tables || Object.keys(scan.tables).length !== DEFINITIONS.length ||
+      !scan.static || scan.static.rowCount !== STATIC_INPUTS.length ||
+      !HEX.test(scan.static.digest || "")) fail("Incomplete managed scan inventory");
+  let rows = 0;
+  for (const def of DEFINITIONS) {
+    if (!Object.hasOwn(scan.tables, def.name)) fail("Missing exact managed source: " + def.name);
+    const record = scan.tables[def.name];
+    if (!record || !Number.isSafeInteger(record.rowCount) || record.rowCount < 0 ||
+        record.rowCount > MAX_PER_TABLE || !HEX.test(record.digest || "") ||
+        Object.keys(record).length !== 2) fail("Malformed managed table fingerprint: " + def.name);
+    rows += record.rowCount;
+  }
+  if (rows > MAX_TOTAL || scan.rowCount !== rows) fail("Managed scan row count or budget mismatch");
+  const surfaces = deriveManagedSurfaces(scan.tables, scan.static);
+  if (!scan.surfaces || stableJson(scan.surfaces) !== stableJson(surfaces))
+    fail("Managed scan surface fingerprints mismatch");
+  if (scan.sourceEpoch !== sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces})))
+    fail("Managed scan source epoch mismatch");
+  return scan;
 }
 
 function verifyManagedEvidence(raw, repositoryRoot) {
@@ -117,18 +170,7 @@ function verifyManagedEvidence(raw, repositoryRoot) {
 
   const root = fs.realpathSync(repositoryRoot);
   const staticFiles = staticEvidence(root);
-  const surfaces = {};
-  for (const surface of SURFACES) {
-    const refs = DEFINITIONS.filter(d=>d.surfaces.includes(surface))
-      .map(d=>({table:d.schema+"."+d.table,...tables[d.name]}));
-    if (["static","briefings","taxonomy"].includes(surface))
-      refs.push({table:"repository.static-SEO-authority",...staticFiles});
-    surfaces[surface] = {
-      rowCount:refs.reduce((n,x)=>n+x.rowCount,0),
-      digest:sha(stableJson(refs)),
-      tableCount:refs.length,
-    };
-  }
+  const surfaces = deriveManagedSurfaces(tables, staticFiles);
   const sourceEpoch = sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces}));
   return {
     format:1,kind:"wakilisha-governed-source-scan",origin:ORIGIN,projectRef:PROJECT,
@@ -142,25 +184,8 @@ function verifyManagedEvidence(raw, repositoryRoot) {
 }
 
 function validateReplay(first, second) {
-  if (!first || !second || first.protocol !== FORMAT || second.protocol !== FORMAT ||
-      first.publicationActivationAuthority !== false || second.publicationActivationAuthority !== false ||
-      first.completeAllowlistScan !== true || second.completeAllowlistScan !== true ||
-      first.databaseRole !== EXPECTED_ROLE || second.databaseRole !== EXPECTED_ROLE ||
-      first.projectRef !== PROJECT || second.projectRef !== PROJECT ||
-      first.querySha256 !== sha(managedSourceSql()) ||
-      second.querySha256 !== sha(managedSourceSql())) {
-    fail("Untrusted replay provenance or source query");
-  }
-  for (const item of [first, second]) {
-    if (!Number.isSafeInteger(item.rowCount) || item.rowCount < 0 || item.rowCount > MAX_TOTAL ||
-        !item.readOnly || item.isolation !== "single-managed-readonly-statement" ||
-        typeof item.capturedAt !== "string" || !Number.isFinite(Date.parse(item.capturedAt)) ||
-        !item.tables || Object.keys(item.tables).length !== DEFINITIONS.length ||
-        !item.surfaces || Object.keys(item.surfaces).length !== SURFACES.length ||
-        !HEX.test(item.sourceEpoch || "")) {
-      fail("Incomplete managed replay evidence");
-    }
-  }
+  verifyManagedScan(first);
+  verifyManagedScan(second);
   const elapsed = Date.parse(second.capturedAt) - Date.parse(first.capturedAt);
   if (elapsed < 0 || elapsed > 15 * 60 * 1000)
     fail("Managed source replays are reversed or too far apart");
@@ -236,7 +261,7 @@ function main() {
   }
   fail("Use --emit-sql /absolute/query.sql or --verify-replay FIRST.json SECOND.json or --verify-result /absolute/query.sql /absolute/result.json /absolute/scan.json");
 }
-export {FORMAT,managedSourceSql,verifyManagedEvidence,validateReplay};
+export {FORMAT,managedSourceSql,verifyManagedEvidence,verifyManagedScan,validateReplay};
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {main();} catch(error) {console.error(error instanceof Error?error.message:String(error)); process.exitCode=1;}
 }

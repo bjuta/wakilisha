@@ -53,13 +53,13 @@ export function Modal({
         if (!nextOpen) onClose();
       }}
       isDismissable={dismissable}
-      className="fixed inset-0 flex h-dvh min-h-0 items-center justify-center overflow-hidden bg-[var(--wk-overlay)] p-4"
+      className="fixed inset-0 flex h-dvh min-h-0 items-center justify-center overflow-clip bg-[var(--wk-overlay)] p-4"
       style={{ zIndex: "var(--wk-z-modal)" }}
     >
       <AriaModal
         data-scroll-lock="container"
         data-wk-modal-panel
-        className={`wk-panel relative flex max-h-[calc(100dvh-2rem)] min-h-0 w-full ${maxWidths[maxWidth]} flex-col overflow-hidden outline-none ${panelClassName}`.trim()}
+        className={`wk-panel relative flex max-h-[calc(100dvh-2rem)] min-h-0 w-full ${maxWidths[maxWidth]} flex-col overflow-clip outline-none ${panelClassName}`.trim()}
       >
         <Dialog
           aria-label={title || "Dialog"}
@@ -83,14 +83,14 @@ export function Modal({
           ) : null}
           <div
             data-wk-modal-body
-            className={`min-h-0 flex-1 overflow-y-auto p-5 ${bodyClassName}`.trim()}
+            className={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 ${bodyClassName}`.trim()}
           >
             {children}
           </div>
           {footer ? (
             <div
               data-wk-modal-footer
-              className="shrink-0 border-t border-[var(--wk-border)] bg-wk-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4"
+              className="relative shrink-0 border-t border-[var(--wk-border)] bg-wk-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-4"
             >
               {footer}
             </div>

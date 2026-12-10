@@ -1,5 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { shouldReserveWakilishaHeaderSpace } from "../../src/components/navigation/wakilishaHeaderSpace";
+import { canonicalArticleShareUrl, publishedArticleCardUrl, shareImageUrl, shareTextForItem } from "../../src/components/design-system/share/sharePresentation";
+import { ARTICLE_STORY_WIDTH, ARTICLE_STORY_HEIGHT, articleStoryCoverCrop } from "../../src/components/design-system/share/articleStoryImage";
 
 const read = (name: string) => readFileSync(name, "utf8");
 
@@ -88,8 +91,6 @@ describe("Workbook v4 is the only active product design authority", () => {
   it("does not fabricate photos for chart data, registry or design specimens", () => {
     for (const path of [
       "src/data/registry/registry.ts",
-      "scripts/charts/generate-public-csv-data.ts",
-      "scripts/charts/repaired-content-details-api.ts",
       "src/pages/admin/design-system/components/RichSpecimenBoards.ts",
       "src/design-system/wakilisha.elements.foundation.css",
     ]) expect(read(path)).not.toContain("picsum.photos");
@@ -138,11 +139,18 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(desktop).not.toContain("<aside");
     expect(desktop).not.toContain("sidebarCollapsed");
     expect(desktop).toContain("shouldReserveWakilishaHeaderSpace");
+    expect(mobile).toContain("shouldReserveWakilishaHeaderSpace");
+    for (const path of ["/charts/methodology", "/charts/methodology/", "/terms", "/privacy"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(true);
+    }
+    for (const path of ["/charts", "/charts/top100", "/charts/top100/2026-12-08", "/magazine"]) {
+      expect(shouldReserveWakilishaHeaderSpace(path)).toBe(false);
+    }
     expect(drawer).toContain("navigation.map");
     expect(drawer).toContain("visibleWakilishaNavigation");
     const menu = read("src/components/navigation/wakilishaNavigation.ts");
     expect(menu).not.toContain('{ label: "Settings", to: "/settings"');
-    expect(read("src/components/mobile/MobileAccountDrawer.tsx")).toContain('to="/settings"');
+    expect(drawer).toContain('{ to: "/settings", icon: "Settings" as const, label: "Settings", available: signedIn }');
     expect(drawer).toContain('startInYou');
 
 
@@ -186,6 +194,153 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(card).not.toContain('ri-bookmark-line');
     expect(card).toContain('const why = story.dek || ""');
     expect(card.match(/data-wk-magazine-story/g)).toHaveLength(4);
+  });
+
+  it("keeps Magazine sharing headline-first, canonical and image-bound across devices", () => {
+    const mobile = read("src/pages/mobile/magazine/article/page.tsx");
+    const desktop = read("src/pages/magazine/article/page.tsx");
+    const share = read("src/components/design-system/share/ShareSheet.tsx");
+
+    expect(shareTextForItem({
+      type: "article",
+      title: "Album Review: Alusa Continua",
+      subtitle: "Hafare Segelan",
+      description: "An editorial teaser, not the headline",
+    })).toBe("Album Review: Alusa Continua");
+    expect(shareTextForItem({
+      type: "track",
+      title: "A Track",
+      subtitle: "Its Artist",
+      description: "Ignore an unrelated description",
+    })).toBe("A Track by Its Artist");
+    expect(shareTextForItem({
+      type: "album",
+      title: "An Album",
+      subtitle: "Its Artist",
+    })).toBe("An Album by Its Artist");
+    expect(shareTextForItem({
+      type: "post",
+      title: "Post from Artist",
+      description: "The artist's actual message",
+    })).toBe("The artist's actual message");
+    expect(shareTextForItem({
+      type: "playlist",
+      title: "Best of the Year",
+      subtitle: "A Curator",
+    })).toBe("Best of the Year");
+
+    expect(canonicalArticleShareUrl("album-review-alusa-continua"))
+      .toBe("https://wakilisha.africa/magazine/album-review-alusa-continua");
+    const canonical = canonicalArticleShareUrl("album-review-alusa-continua");
+    const snapshotA = "cfbcb1a2-f9e7-4d6c-8db9-aa0b2ffed343";
+    const snapshotB = "11bcb1a2-f9e7-4d6c-8db9-aa0b2ffed343";
+    expect(publishedArticleCardUrl(canonical, snapshotA))
+      .toBe(canonical + "?wk_card_v=" + snapshotA);
+    expect(publishedArticleCardUrl(canonical, snapshotA))
+      .toBe(publishedArticleCardUrl(canonical, snapshotA));
+    expect(publishedArticleCardUrl(canonical, snapshotA))
+      .not.toBe(publishedArticleCardUrl(canonical, snapshotB));
+    expect(publishedArticleCardUrl(
+      canonical + "?utm_source=x&utm_medium=share&utm_campaign=wakilisha_share&utm_content=article",
+      snapshotA,
+    )).toContain("&wk_card_v=" + snapshotA);
+    expect(publishedArticleCardUrl(canonical, "")).toBe(canonical);
+    expect(publishedArticleCardUrl(canonical, "working-article-id")).toBe(canonical);
+    expect(publishedArticleCardUrl("https://evil.example/magazine/album-review-alusa-continua", snapshotA))
+      .toBe("https://evil.example/magazine/album-review-alusa-continua");
+    expect(publishedArticleCardUrl(canonical + "?preview=private-nonce", snapshotA))
+      .toBe(canonical + "?preview=private-nonce");
+    expect(publishedArticleCardUrl("https://wakilisha.africa/artists/bien", snapshotA))
+      .toBe("https://wakilisha.africa/artists/bien");
+    expect(share.match(/publishedArticleCardUrl\(/g)).toHaveLength(2);
+    const actions = read("src/components/feature/community/CommunityActionSheet.tsx");
+    expect(actions).toContain('publishedSnapshotId: entity.type === "article" ? entity.publishedSnapshotId : undefined');
+    const api = read("supabase/functions/public-content-read/index.ts");
+    expect(api).toContain("id: String(a.id)");
+    expect(api).toContain('from("wk_article_publication_snapshots")');
+
+    expect(shareImageUrl("https://media.wakilisha.africa/uploads/published.webp"))
+      .toBe("https://media.wakilisha.africa/uploads/published.webp");
+    expect(shareImageUrl("javascript:alert(1)")).toBeUndefined();
+    expect(share).toContain('&media=${image}');
+    for (const page of [desktop, mobile]) {
+      expect(page).toContain("url: canonicalArticleShareUrl(article.slug)");
+      expect(page).toContain("imageUrl: article.heroUrl");
+      expect(page).toContain("url: canonicalArticleShareUrl(article.slug),");
+      expect(page).not.toContain('url: typeof window !== "undefined" ? window.location.href : ""');
+    }
+    expect(mobile).toContain("subtitle: article.author");
+    for (const page of [desktop, mobile]) {
+      expect(page).toContain("publishedSnapshotId: previewNonce ? undefined : article.id");
+    }
+    expect(read("src/services/community/types.ts")).toContain("publishedSnapshotId?: string | null");
+    expect(desktop).toContain("subtitle: article.dek");
+    expect(share.match(/shareTextForItem\(item\)/g)).toHaveLength(2);
+    expect(share).not.toContain('key: "messenger"');
+    expect(share).not.toContain("app_id=0");
+  });
+
+  it("exports published Articles as full-bleed WAKILISHA Stories with truthful handoffs", () => {
+    const exportSource = read("src/components/design-system/share/articleStoryImage.ts");
+    const share = read("src/components/design-system/share/ShareSheet.tsx");
+    const actions = read("src/components/feature/community/CommunityActionSheet.tsx");
+    const desktop = read("src/pages/magazine/article/page.tsx");
+    const mobile = read("src/pages/mobile/magazine/article/page.tsx");
+
+    expect([ARTICLE_STORY_WIDTH, ARTICLE_STORY_HEIGHT]).toEqual([1080, 1920]);
+    expect(articleStoryCoverCrop(2000, 2000)).toEqual({
+      sx: 437.5, sy: 0, sw: 1125, sh: 2000,
+    });
+    expect(articleStoryCoverCrop(1080, 1920)).toEqual({
+      sx: 0, sy: 0, sw: 1080, sh: 1920,
+    });
+    expect(() => articleStoryCoverCrop(0, 2000)).toThrow();
+
+    expect(exportSource).toContain('getPropertyValue("--wk-font-display")');
+    expect(exportSource).toContain('getPropertyValue("--wk-font-body")');
+    expect(exportSource).toContain('getPropertyValue("--wk-brand-dot")');
+    expect(exportSource).toContain('document.fonts.load');
+    expect(exportSource).toContain('image.crossOrigin = "anonymous"');
+    expect(exportSource).toContain('ctx.drawImage(image, crop.sx, crop.sy, crop.sw, crop.sh');
+    expect(exportSource).toContain('logo.src = "/assets/logos/wakilisha-logo-dark.svg"');
+    expect(exportSource).toContain('ctx.drawImage(logo, 88, 260, 286, 43)');
+    expect(exportSource).not.toContain('drawTrackedText(ctx, "WAKILISHA"');
+    const logo = read("public/assets/logos/wakilisha-logo-dark.svg");
+    expect(logo).toContain('viewBox="0 0 199.05 29.87"');
+    expect(logo).toContain("#85C441");
+    expect(exportSource).toContain('ctx.fillText(source.author.trim()');
+    expect(exportSource).toContain('String(source.readingTime) + " min read"');
+    expect(exportSource).toContain('source.section.trim().toUpperCase()');
+    expect(exportSource).toContain('"image/jpeg"');
+
+    // One Instagram destination lives alongside Copy, X, WhatsApp, and the
+    // other platforms. It is not a separate, full-width share entry point.
+    expect(share).toContain('key: "instagram_story"');
+    expect(share).toContain('name: "Instagram"');
+    expect(share).toContain('icon: "ri-instagram-line"');
+    expect(share.match(/<ArticleStoryShare\s/g)).toHaveLength(2);
+    expect(share.match(/platforms=\{sharePlatformsForItem\(item\)\}/g)).toHaveLength(2);
+    // Both hosts select Story mode, initiate the existing counter, and return before URL handoff.
+    expect(share.match(/const isInstagramStory = platform\.key === "instagram_story";\s*if \(isInstagramStory\) \{\s*setStoryCountError\(false\);\s*setStorySelected\(true\);\s*\}/g)).toHaveLength(2);
+    expect(share.match(/incrementShareCount\(baseUrl, platform\.key,[\s\S]*?if \(isInstagramStory\) return;\s*const imageUrl = shareImageUrl\(item\.imageUrl\);/g)).toHaveLength(2);
+    expect(share.match(/storySelected && canShareArticleStory\(item\)/g)).toHaveLength(2);
+    expect(share).toContain('platform.key !== "instagram_story" || canShareArticleStory(item)');
+    expect(share).toContain('aria-label="Back to share options"');
+    expect(share).not.toContain('setExpanded((current)');
+    expect(share).toContain('item.type === "article"');
+    expect(share).toContain('!!item.publishedSnapshotId');
+    expect(share).toContain('Share the image, then add the article link using Instagram’s Link sticker.');
+    expect(share).toContain("navigator.share({ files: [rendered.file], title: item.title })");
+    expect(share).toContain('await navigator.clipboard.writeText(trackedUrl)');
+    expect(share).not.toContain("instagram.com/stories/create");
+    expect(actions).toContain('articleStory: entity.type === "article" ? storyMetadata : undefined');
+
+    for (const page of [desktop, mobile]) {
+      expect(page).toContain('storyMetadata={previewNonce ? undefined : {');
+      expect(page).toContain("author: article.author");
+      expect(page).toContain("readingTime: article.readingTime");
+      expect(page).toContain("section: article.section");
+    }
   });
 
   it("presents one share affordance on each article route without rounded paper", () => {
@@ -313,7 +468,8 @@ describe("Workbook v4 is the only active product design authority", () => {
 
     expect(video).toContain('getPublicVideoIndex()');
     expect(video).toContain('aria-label="Video formats"');
-    expect(video).toContain('const latestItems = query.trim() || format !== "all" ? items : items.slice(1)');
+    expect(video).toContain('const featured = query.trim() || format !== "all" ? null : items[0] ?? null;');
+    expect(video).toContain('const remaining = featured ? items.slice(1) : items;');
     expect(audio).toContain('getPublicAudioIndex(24)');
     expect(audio).toContain('publicAudioPlayerItem(publication)');
     expect(shows).toContain('getPublicShowIndex(48)');

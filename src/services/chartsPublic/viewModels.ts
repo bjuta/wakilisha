@@ -3,6 +3,7 @@ import type {
   ChartEdition,
   ChartEditionEntry,
 } from "./types";
+import { TOP100_METHODOLOGY } from "./publicMethodology";
 
 // ─── Metadata for page-level source awareness ───
 
@@ -51,6 +52,8 @@ export interface ChartEditionViewModel {
   periodEnd: string;
   totalEntries: number;
   totalArtists: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   newEntries: number;
   reEntries: number;
   methodology: string;
@@ -91,6 +94,8 @@ export interface ChartEntryRowViewModel {
   isPlayable: boolean;
   source: string;
   score: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   duration?: number;
   previewUrl?: string;
   appleMusicId?: string | null;
@@ -142,6 +147,8 @@ export interface ChartEditionArchiveItem {
   };
   newCount?: number;
   droppedCount?: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
 }
 
 export interface ChartArchiveViewModel {
@@ -244,11 +251,9 @@ export function toChartEntryRowViewModel(
       ? entry.previousRank
       : null;
 
-  const movementAmount =
-    rich.movementAmount ??
-    (effectivePreviousRank !== null
-      ? Math.abs(effectivePreviousRank - entry.rank)
-      : null);
+  const movementAmount = entry.comparisonAvailable === false ? null :
+    entry.recordingGoverned ? (effectivePreviousRank !== null ? Math.abs(effectivePreviousRank - entry.rank) : null) :
+    rich.movementAmount ?? (effectivePreviousRank !== null ? Math.abs(effectivePreviousRank - entry.rank) : null);
 
   // Normalize slug for URLs: replace spaces with hyphens, strip non-URL chars
   const normalizedSlug = entry.trackSlug
@@ -268,7 +273,8 @@ export function toChartEntryRowViewModel(
     artistNames: entry.artistNames,
     artistSlugs: entry.artistSlugs ?? [],
     artworkUrl: entry.artworkUrl,
-    slug: normalizedSlug || entry.trackSlug,
+    // Unlinked rows still need a stable in-page key, not a Registry route.
+    slug: entry.canonicalTrackId ? (normalizedSlug || entry.trackSlug) : `chart-entry-${entry.id}`,
     registryTrackId: entry.canonicalTrackId ?? null,
     genre: rich.genre ?? null,
     peakPosition: entry.peakPosition ?? entry.rank,
@@ -276,7 +282,9 @@ export function toChartEntryRowViewModel(
     isPlayable: rich.isPlayable ?? Boolean(rich.previewUrl || rich.appleMusicCatalogId || rich.appleMusicId),
     source: rich.source ?? "WAKILISHA chart data",
     score: entry.score,
-    duration: rich.duration ?? 180 + ((entry.trackTitle.length * 7) % 120),
+    recordingGoverned: entry.recordingGoverned,
+    comparisonAvailable: entry.comparisonAvailable,
+    duration: rich.duration,
     previewUrl: rich.previewUrl,
     appleMusicId: rich.appleMusicId ?? rich.appleMusicCatalogId ?? null,
     appleMusicCatalogId: rich.appleMusicCatalogId ?? rich.appleMusicId ?? null,
@@ -325,8 +333,9 @@ export function toChartEditionViewModel(
   entries: ChartEditionEntry[]
 ): ChartEditionViewModel {
   const artists = new Set(entries.flatMap((e) => e.artistNames));
-  const newEntries = entries.filter((e) => e.movement === "new").length;
-  const reEntries = entries.filter((e) => e.movement === "re_entry").length;
+  const comparableEntries = edition.comparisonAvailable === false ? [] : entries.filter((e) => e.comparisonAvailable !== false);
+  const newEntries = comparableEntries.filter((e) => e.movement === "new").length;
+  const reEntries = comparableEntries.filter((e) => e.movement === "re_entry").length;
   const sourceFamilySlug = family.sourceFamilySlug ?? family.familyKey ?? family.id;
   const publicSlug = familyPublicSlug(family);
 
@@ -344,12 +353,11 @@ export function toChartEditionViewModel(
     null as { title: string; artist: string; weeks: number } | null
   );
 
-  const biggestMover = entries
+  const biggestMover = comparableEntries
     .filter((e) => e.movement === "up")
     .reduce(
       (biggest, e) => {
-        const rich = e as ChartEditionEntry & { movementAmount?: number };
-        const amt = rich.movementAmount ?? 0;
+        const amt = toChartEntryRowViewModel(e).movementAmount ?? 0;
         return amt > (biggest?.amount ?? 0)
           ? {
               title: e.trackTitle,
@@ -383,10 +391,13 @@ export function toChartEditionViewModel(
     totalArtists: artists.size,
     newEntries,
     reEntries,
-    methodology:
-      `Methodology ${family.methodologyVersion ?? family.defaultScoringModel}: ranked from WAKILISHA chart source data with immutable edition partitioning and preserved source provenance.`,
-    methodologyVersion: family.methodologyVersion ?? family.defaultScoringModel,
-    eligibilityRulesVersion: family.eligibilityRulesVersion ?? family.defaultRuleset,
+    recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",
+    comparisonAvailable: edition.comparisonAvailable,
+    methodology: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2"
+      ? TOP100_METHODOLOGY
+      : "Rankings reflect the evidence available for the edition. Coverage and reporting periods may differ.",
+    methodologyVersion: edition.methodologyVersion ?? family.methodologyVersion ?? family.defaultScoringModel,
+    eligibilityRulesVersion: edition.eligibilityRulesVersion ?? family.eligibilityRulesVersion ?? family.defaultRuleset,
     chartMode: family.chartMode ?? "data",
     periodType: family.periodType ?? "weekly",
     biggestMover: biggestMover ?? undefined,
@@ -465,12 +476,22 @@ export function toChartArchiveViewModel(
     // Compute new/dropped counts by comparing with the chronologically prior edition
     let newCount: number | undefined;
     let droppedCount: number | undefined;
+    const recordingGoverned = edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2";
+    let comparisonAvailable = edition.comparisonAvailable;
 
-    if (idx < sorted.length - 1) {
+    if (recordingGoverned) {
+      // Never use Registry slugs for recording-aware comparisons.
+      if (entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === false)) comparisonAvailable = false;
+      if (comparisonAvailable !== false && entries.length === 100 && entries.every((e) => e.recordingGoverned && e.comparisonAvailable === true)) {
+        comparisonAvailable = true;
+        newCount = entries.filter((e) => e.movement === "new" || e.movement === "re_entry").length;
+        droppedCount = newCount; // Both comparable governed editions contain exactly 100 recordings.
+      }
+    } else if (idx < sorted.length - 1 && sorted[idx + 1].scoringPolicyVersion !== "charts2-private-ordinal-determination-v2") {
       const priorEdition = sorted[idx + 1];
       const priorEntries = entriesMap[priorEdition.slug];
 
-      if (priorEntries && priorEntries.length > 0) {
+      if (entries.length > 0 && priorEntries && priorEntries.length > 0) {
         const currentSlugs = new Set(entries.map((e) => e.trackSlug));
         const priorSlugs = new Set(priorEntries.map((e) => e.trackSlug));
 
@@ -497,6 +518,8 @@ export function toChartArchiveViewModel(
         : undefined,
       newCount,
       droppedCount,
+      recordingGoverned,
+      comparisonAvailable,
     };
   });
 
@@ -519,7 +542,7 @@ export function toChartTrackPlayerModel(entry: ChartEntryRowViewModel): ChartTra
     appleMusicId: entry.appleMusicId ?? entry.appleMusicCatalogId ?? null,
     appleMusicCatalogId: entry.appleMusicCatalogId ?? entry.appleMusicId ?? null,
     registryTrackId: entry.registryTrackId,
-    trackSlug: entry.slug,
+    trackSlug: entry.recordingGoverned && !entry.registryTrackId ? undefined : entry.slug,
     artistSlug: entry.artistSlugs?.[0],
   };
 }
@@ -568,6 +591,7 @@ export function computeMovementFromPriorEdition(
   priorRankMap: Map<string, number>,
 ): ChartEditionEntry[] {
   return currentEntries.map((entry) => {
+    if (entry.recordingGoverned) return entry;
     const priorRank = priorRankMap.get(entry.trackSlug);
     
     if (priorRank === undefined) {

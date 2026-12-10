@@ -8,6 +8,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { useAuthUser } from "@/hooks/useAuthUser";
+import { termsAccessRemainsAvailable } from "@/services/legal/termsRelease";
 import {
   getRegistryOnboardingState,
 } from "@/services/community/registryOnboarding";
@@ -24,8 +25,11 @@ export function RegistryOnboardingGate({
 }) {
   const authUser = useAuthUser();
   const location = useLocation();
-  const onAuthPage =
-    location.pathname === "/auth";
+  // The enacted Terms gate allows legal and account-management access.
+  // Onboarding must not redirect those routes before a user can decide.
+  const bypassOnboarding =
+    location.pathname === "/auth" ||
+    (__WK_TERMS_V2_ENACTED__ && termsAccessRemainsAvailable(location.pathname));
   const hasGuestFollowIntent =
     location.pathname === "/following"
     && new URLSearchParams(
@@ -39,7 +43,7 @@ export function RegistryOnboardingGate({
 
     if (
       authUser.loading
-      || onAuthPage
+      || bypassOnboarding
     ) {
       return () => {
         alive = false;
@@ -85,7 +89,7 @@ export function RegistryOnboardingGate({
   }, [
     authUser.id,
     authUser.loading,
-    onAuthPage,
+    bypassOnboarding,
     hasGuestFollowIntent,
   ]);
 
@@ -93,7 +97,7 @@ export function RegistryOnboardingGate({
     !authUser.loading
     && authUser.id
     && gate === "checking"
-    && !onAuthPage
+    && !bypassOnboarding
   ) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--wk-bg)] text-[var(--wk-text)]">
@@ -111,7 +115,7 @@ export function RegistryOnboardingGate({
     !authUser.loading
     && authUser.id
     && gate === "onboarding"
-    && !onAuthPage
+    && !bypassOnboarding
   ) {
     return (
       <Navigate

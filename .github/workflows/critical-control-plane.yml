@@ -195,26 +195,6 @@ jobs:
       - name: Run critical security and lifecycle tests
         run: npm run test:critical
 
-      - name: Verify WK100 local confidential preview fail-closed contract
-        run: node --test test/charts/wk100-private-preview.test.mjs
-
-      - name: Verify WK100 offline authority-bound intake
-        run: |
-          node --test test/charts/wk100-offline-intake-authority.test.mjs
-          node --test test/charts/wk100-shazam-research-evidence.test.mjs
-          node --test test/charts/wk100-source-admin-projection.test.mjs
-
-      - name: Verify WK100 server-only Admin preview and confidentiality
-        run: |
-          node --test test/charts/wk100-private-admin-preview.test.mjs
-          npx vitest run test/charts/wk100-admin-role-expiry.test.ts
-
-      - name: Verify WK100 W4 to W6 source identity and filter recheck contracts
-        run: |
-          node --test test/charts/wk100-identify-observations.test.mjs
-          node --test test/charts/wk100-eligibility-preview.test.mjs
-          node --test test/charts/wk100-eligibility-recheck.test.mjs
-
       - name: Enforce Post draft and authored Thread authority
         run: >-
           npx vitest run
@@ -244,7 +224,7 @@ jobs:
         run: npm run schema:verify
 
       - name: Build application
-        run: npm run performance:audit && npm run build:app
+        run: npm run performance:audit && npm run performance:audit:routes && npm run performance:audit:public-routes && npm run build:app
 
   critical-browser:
     name: critical-browser
@@ -268,20 +248,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefer-offline --no-audit --no-fund
 
-      # One-shot, PR-scoped source qualification on a credential-free runner.
-      # Outputs only nonsecret status, byte counts and SHA-256 in the logs.
-      # No new workflow, Supabase credentials, hosted Preview, persisted
-      # artifacts, collector admission, scheduling or Production mutation.
-      - name: WK100 five primary plus four editorial public source preflight
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 1345 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          private_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/wk100-public-source.XXXXXXXX")"
-          trap 'rm -rf -- "$private_dir"' EXIT
-          WK100_PROBE_PRIVATE_DIR="$private_dir" \
-            node scripts/acceptance/wk100-phase1-six-source-live-probe.mjs --fetch
-
       - name: Run WAKILISHA real-browser interaction acceptance
         run: npm run test:ui-browser
 
@@ -295,6 +261,14 @@ jobs:
           path: test-results/**/workbook-v4-*.png
           if-no-files-found: error
           retention-days: 7
+
+      - name: Prove Discography selection and Article Credits in real Chromium
+        env:
+          WK_DISCOGRAPHY_UI_FIXTURE: "1"
+          WK_ARTICLE_CREDIT_UI_FIXTURE: "1"
+          VITE_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+          VITE_PUBLIC_SUPABASE_ANON_KEY: "wk-synthetic-browser-only-no-credentials"
+        run: npm run test:ui-browser -- test/ui-browser/interaction-primitives.spec.ts --grep "Discography selected-only drawer|Article Credit selects"
 
       - name: Exercise shared authoring editor in isolated real Chromium
         env:

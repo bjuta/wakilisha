@@ -83,42 +83,22 @@ const lazyImportCount = (
  * Dedicated MIZIZI Admin workflow adds one lazy Review route:
  * - AdminMiziziWorkspacePage
  *
- * PR #1274 adds one private WK100 Charts Admin route:
- * - Wk100PrivateAdminPreview
+ * PR #1274 and the WK100 Operations workbook added Wk100PrivateAdminPreview
+ * and Wk100OperationsPage. The 2026-11-17 Charts reset retired both, the
+ * legacy Admin Charts engine (layout plus 18 pages) and the two Chart Defaults
+ * settings pages.
  *
- * It remains lazy-loaded inside the existing guarded Admin Charts tree.
- *
- * The native WK100 Operations workbook adds one canonical lazy module:
- * - Wk100OperationsPage (reused by W1/W2/W3 through three guarded routes).
- *
- * The current authority is therefore 103 lazy imports.
+ * The post-reset authority was therefore 80 lazy imports.
+ * Charts 2.0 Phase 2 adds the guarded AdminChartsStudioPage, bringing the
+ * accepted Admin Studio route authority to 81 lazy imports.
  */
-const expectedLazyImportCount = 103;
+// 2026-11-17 reset: 103 -> 80; Charts 2.0 private Admin Studio: 80 -> 81.
+const expectedLazyImportCount = 81;
 
 if (lazyImportCount !== expectedLazyImportCount) {
   fail(
     `expected ${expectedLazyImportCount} lazy Admin Studio imports, found ${lazyImportCount}`,
   );
-}
-
-if (
-  !lazyAdmin.includes("export const Wk100PrivateAdminPreview = lazy(") ||
-  !lazyAdmin.includes("import('../pages/admin/charts/wk100-preview/page')") ||
-  !config.includes('{ path: "wk100-preview", element: <Wk100PrivateAdminPreview /> }')
-) {
-  fail("accepted WK100 Admin Charts route is missing or no longer lazy");
-}
-
-// One lazy workbook module serves all three already-guarded WK100 Admin views.
-// Check the actual lazy import and route bindings, not only the total count.
-if (
-  !lazyAdmin.includes("export const Wk100OperationsPage = lazy(") ||
-  !lazyAdmin.includes('import("../pages/admin/charts/wk100-operations/page")') ||
-  !config.includes('{ path: "wk100-operations", element: <Wk100OperationsPage view="overview" /> }') ||
-  !config.includes('{ path: "wk100-operations/sources", element: <Wk100OperationsPage view="sources" /> }') ||
-  !config.includes('{ path: "wk100-operations/collection", element: <Wk100OperationsPage view="collection" /> }')
-) {
-  fail("WK100 Operations workbook routes must remain lazily loaded inside Admin Charts");
 }
 
 for (const retiredMarker of [
@@ -139,6 +119,22 @@ for (const retiredMarker of [
   }
 }
 
+for (const retiredChartsMarker of [
+  "Wk100PrivateAdminPreview",
+  "Wk100OperationsPage",
+  "AdminChartsLayout",
+  "AdminChartsIngest",
+  "AdminChartsScoringRuns",
+  "AdminSettingsChartDefaults",
+]) {
+  if (
+    lazyAdmin.includes(`export const ${retiredChartsMarker}`) ||
+    config.includes(retiredChartsMarker)
+  ) {
+    fail(`retired Charts Admin route returned: ${retiredChartsMarker}`);
+  }
+}
+
 for (const marker of [
   "AdminShell",
   "AdminLoginPage",
@@ -147,6 +143,7 @@ for (const marker of [
   "AdminFieldPage",
   "AdminArtistClaimsPage",
   "AdminMiziziWorkspacePage",
+  "AdminChartsStudioPage",
   "AdminAudioPage",
   "AdminAudioDetailPage",
   "AdminVideoPage",
@@ -154,7 +151,6 @@ for (const marker of [
   "AdminPlaylistsPage",
   "AdminNewPlaylistPage",
   "AdminPlaylistDetailPage",
-  "AdminChartsLayout",
   "AdminSettingsLayout",
   "AdminApiDocsPage",
 ]) {
@@ -169,13 +165,13 @@ if (!lazyAdmin.includes("export const AdminTrackIntakePage")) {
   fail("lazy Admin Studio module is missing AdminTrackIntakePage");
 }
 
-if (
-  !app.includes(
-    'import { Suspense } from "react"',
-  ) ||
-  !app.includes("<Suspense") ||
-  !app.includes("Loading page.")
-) {
+// Accept Suspense as one of several named React imports. Check the actual
+// accessible fallback as well, rather than requiring a particular import layout.
+const importsSuspense = [...app.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*["']react["']/g)]
+  .some((match) => match[1].split(",").some((name) => name.trim() === "Suspense"));
+const hasAccessibleFallback = /<Suspense\s+fallback=\{\s*<div\s+role="status"\s+aria-live="polite"[\s\S]*?>\s*Loading page\.\s*<\/div>\s*\}/.test(app);
+
+if (!importsSuspense || !hasAccessibleFallback) {
   fail(
     "the application lacks an accessible lazy-route loading boundary",
   );

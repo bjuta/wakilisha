@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { usePlayer, type PlaySource } from "@/context/PlayerContext";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { PlayableArtwork } from "@/components/design-system/music/PlayableArtwork";
+import { ChartMovement } from "@/components/design-system/music/ChartMovement";
 import { ChartRowExpandedPanel } from "@/components/design-system/music/ChartRowExpandedPanel";
 import { AddToPlaylistButton } from "@/components/playlists/AddToPlaylistButton";
-import { trackUrl } from "@/utils/trackUrl";
+import { getChartRecordingPath } from "@/components/charts/ChartRecordingLink";
 
 export interface ChartRowProps {
   rank: number;
@@ -18,6 +19,8 @@ export interface ChartRowProps {
   movementAmount?: number;
   previousRank?: number | null;
   weeksOnChart?: number;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
   peakPosition?: number;
   isPlayable?: boolean;
   source?: string;
@@ -55,6 +58,8 @@ export function ChartRow({
   movementAmount,
   previousRank,
   weeksOnChart,
+  recordingGoverned,
+  comparisonAvailable,
   peakPosition,
   isPlayable,
   source,
@@ -74,6 +79,7 @@ export function ChartRow({
   const { currentTrack, isPlaying, playTrack } = usePlayer();
   const [isExpanded, setIsExpanded] = useState(false);
 
+  const recordingPath = getChartRecordingPath(registryTrackId, slug, artistSlugs);
   const trackId = slug || `${title}-${artist}`.toLowerCase().replace(/\s+/g, "-");
   const isCurrentTrack = currentTrack?.id === trackId;
   const isTop3 = rank <= 3;
@@ -85,7 +91,7 @@ export function ChartRow({
     e.stopPropagation();
     if (!playable) return;
     if (onPlay) { onPlay(); return; }
-    const track = { id: trackId, registryTrackId, title, artist, artworkUrl, isPlayable: playable, source, previewUrl, trackSlug: slug };
+    const track = { id: trackId, registryTrackId, title, artist, artworkUrl, isPlayable: playable, source, previewUrl, trackSlug: recordingPath ? slug : undefined };
     playTrack(track, [track], playSource);
   };
 
@@ -94,6 +100,10 @@ export function ChartRow({
   };
 
   // Resolve artist names array from the artist string if not provided explicitly
+  const visibleDuration = typeof duration === "number" && Number.isFinite(duration) &&
+    duration > 0 && duration < 3600
+    ? Math.floor(duration / 60) + ":" + String(Math.floor(duration % 60)).padStart(2, "0")
+    : null;
   const resolvedArtistNames = artistNames ?? artist.split(", ");
   const resolvedArtistSlugs = artistSlugs ?? [];
   const resolvedArtistLinks = resolvedArtistNames
@@ -124,7 +134,7 @@ export function ChartRow({
           iconClassName="h-6 w-6 text-[11px]"
         >
           {artworkUrl ? (
-            <img src={artworkUrl} alt="" className="h-full w-full object-cover object-top" />
+            <img src={artworkUrl} alt="" className="h-full w-full object-contain" />
           ) : (
             <Ch19GradientImage slug={slug || trackId} name={title} />
           )}
@@ -143,19 +153,7 @@ export function ChartRow({
             />
           </div>
         ) : null}
-        {movement === "up" && (
-          <span className="flex items-center gap-0.5 text-[10px] font-bold" style={{ color: "var(--wk-success)" }}>
-            <i className="ri-arrow-up-line text-[10px]" />+{movementAmount && movementAmount > 0 ? movementAmount : ""}
-          </span>
-        )}
-        {movement === "down" && (
-          <span className="flex items-center gap-0.5 text-[10px] font-bold" style={{ color: "var(--wk-danger)" }}>
-            <i className="ri-arrow-down-line text-[10px]" />−{movementAmount && movementAmount > 0 ? movementAmount : ""}
-          </span>
-        )}
-        {movement === "new" && (
-          <span className="rounded-full px-1 py-px text-[8px] font-black uppercase" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>N</span>
-        )}
+        {(movement || comparisonAvailable === false) && <ChartMovement movement={movement} movementAmount={movementAmount} comparisonAvailable={comparisonAvailable} />}
       </div>
     );
   }
@@ -178,27 +176,7 @@ export function ChartRow({
           >
             {rank}
           </span>
-          {movement === "up" && (
-            <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: "var(--wk-success)" }}>
-              <i className="ri-arrow-up-line text-[11px]" />
-              +{movementAmount && movementAmount > 0 ? movementAmount : ""}
-            </span>
-          )}
-          {movement === "down" && (
-            <span className="mt-0.5 flex items-center gap-0.5 text-[11px] font-bold" style={{ color: "var(--wk-danger)" }}>
-              <i className="ri-arrow-down-line text-[11px]" />
-              −{movementAmount && movementAmount > 0 ? movementAmount : ""}
-            </span>
-          )}
-          {movement === "new" && (
-            <span className="mt-0.5 rounded-full px-1 py-px text-[9px] font-black uppercase tracking-wider" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>NEW</span>
-          )}
-          {movement === "re_entry" && (
-            <span className="mt-0.5 rounded-full px-1 py-px text-[9px] font-black uppercase tracking-wider" style={{ backgroundColor: "var(--wk-brand-soft)", color: "var(--wk-brand)" }}>RE</span>
-          )}
-          {movement === "same" && (
-            <span className="mt-0.5 text-[11px] font-bold" style={{ color: "var(--wk-text-faint)" }}>—</span>
-          )}
+          {(movement || comparisonAvailable === false) && <ChartMovement movement={movement} movementAmount={movementAmount} comparisonAvailable={comparisonAvailable} />}
         </div>
 
         {/* Artwork owns playback. */}
@@ -210,7 +188,7 @@ export function ChartRow({
           className="h-14 w-14 rounded-lg bg-[var(--wk-surface-raised)]"
         >
           {artworkUrl ? (
-            <img src={artworkUrl} alt="" className="h-full w-full object-cover object-top" />
+            <img src={artworkUrl} alt="" className="h-full w-full object-contain" />
           ) : (
             <Ch19GradientImage slug={slug || trackId} name={title} />
           )}
@@ -219,9 +197,9 @@ export function ChartRow({
         {/* Info */}
         <div className="min-w-0 flex-1">
           <div className="mb-0.5 flex min-w-0 items-start gap-2">
-            {slug ? (
+            {recordingPath ? (
               <Link
-                to={trackUrl(slug, artistSlugs)}
+                to={recordingPath}
                 onClick={(e) => e.stopPropagation()}
                 className="min-w-0 flex-1 line-clamp-2 text-[14px] font-bold leading-tight text-[var(--wk-text)] hover:underline md:line-clamp-1"
               >
@@ -258,6 +236,11 @@ export function ChartRow({
               <span>{artist}</span>
             )}
           </div>
+          {visibleDuration && (
+            <p className="mt-1 text-[11px] font-semibold tabular-nums text-[var(--wk-text-muted)]">
+              {visibleDuration}
+            </p>
+          )}
           {(genre || label || previousWeek !== undefined) && (
             <div className="mt-1 hidden items-center gap-2 text-[11px] md:flex" style={{ color: "var(--wk-text-faint)" }}>
               {genre && <span>{genre}</span>}
@@ -309,6 +292,8 @@ export function ChartRow({
           artistNames={resolvedArtistNames}
           artistSlugs={artistSlugs}
           peakPosition={peakPosition ?? rank}
+          recordingGoverned={recordingGoverned}
+          comparisonAvailable={comparisonAvailable}
           weeksOnChart={weeksOnChart ?? 1}
           movement={movement}
           movementAmount={movementAmount}

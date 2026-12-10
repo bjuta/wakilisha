@@ -18,6 +18,9 @@ const NAV_GROUPS: NavGroup[] = [
     { path: "/admin", label: "Overview", icon: "LayoutDashboard", requiredCapability: "view_dashboard" },
     { path: "/admin/analytics", label: "Analytics", icon: "BarChart3", requiredCapability: "view_dashboard" },
   ] },
+  { label: "Charts", icon: "BarChart3", visible: (can) => can("manage_charts"), items: [
+    { path: "/admin/charts/studio", label: "Charts Studio", icon: "BarChart3", requiredCapability: "manage_charts" },
+  ] },
   { label: "Field", icon: "Upload", visible: (can) => can("view_field_intake"), items: [
     { path: "/admin/field", label: "Intake", icon: "Upload", requiredCapability: "view_field_intake" },
   ] },
@@ -56,16 +59,6 @@ const NAV_GROUPS: NavGroup[] = [
     { path: "/admin/registry/artist-aliases", label: "Artist Aliases", icon: "Link", requiredCapability: "view_registry" },
     { path: "/admin/registry/authors", label: "Authors", icon: "PenLine", requiredCapability: "view_registry" },
   ] },
-  { label: "Charts Engine", icon: "BarChart3", visible: (can) => can("view_charts_admin"), items: [
-    { path: "/admin/charts/dashboard", label: "Dashboard", icon: "LayoutDashboard", requiredCapability: "view_charts_admin" },
-    { path: "/admin/charts/ingest", label: "Ingest Studio", icon: "Database", requiredCapability: "manage_ingest" },
-    { path: "/admin/charts/ingest-runs", label: "Ingest Runs", icon: "ListChecks", requiredCapability: "view_charts_admin" },
-    { path: "/admin/charts/editions", label: "Editions", icon: "Layers", requiredCapability: "manage_charts" },
-    { path: "/admin/charts/scoring-runs", label: "Scoring Runs", icon: "Rocket", requiredCapability: "view_charts_admin" },
-    { path: "/admin/charts/families", label: "Chart Families", icon: "FolderTree", requiredCapability: "manage_charts" },
-    { path: "/admin/charts/snapshots", label: "Snapshots", icon: "Camera", requiredCapability: "view_charts_admin" },
-    { path: "/admin/charts/ingest-health", label: "Ingest Health", icon: "HeartPulse", requiredCapability: "view_charts_admin" },
-  ] },
   { label: "Media", icon: "Image", visible: (can) => can("manage_media_library"), items: [
     { path: "/admin/media/library", label: "Media Library", icon: "Image", requiredCapability: "manage_media_library" },
     { path: "/admin/media/missing", label: "Missing Images", icon: "ImageOff", badgeKey: "missingImages", requiredCapability: "view_missing_images" },
@@ -83,7 +76,6 @@ const NAV_GROUPS: NavGroup[] = [
     { path: "/admin/settings/frontend-appearance", label: "Appearance", icon: "Palette", requiredCapability: "manage_appearance" },
     { path: "/admin/settings/navigation", label: "Navigation", icon: "Compass", requiredCapability: "manage_appearance" },
     { path: "/admin/settings/design-system", label: "Design System", icon: "PanelTop", requiredCapability: "view_settings" },
-    { path: "/admin/settings/chart-defaults", label: "Chart Defaults", icon: "BarChart3", requiredCapability: "view_settings" },
     { path: "/admin/settings/airplay", label: "Airplay", icon: "Radio", requiredCapability: "view_settings" },
     { path: "/admin/settings/player-playback", label: "Player & Playback", icon: "Play", requiredCapability: "view_settings" },
     { path: "/admin/settings/registry", label: "Registry Settings", icon: "Database", requiredCapability: "view_settings" },

@@ -105,8 +105,7 @@ const PUBLIC_READ_TABLES = [
   'registry_tracks',
   'wk_articles',
   'wk_chart_programs_v2',
-  'wk_chart_editions_v2',
-  'wk_chart_entries_v2',
+  // Chart edition/entry privacy is verified under real roles in the Charts SQL verifier.
 ];
 
 // ══════════════════════════════════════════════════════════════════════════════

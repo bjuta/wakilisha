@@ -1022,6 +1022,12 @@ components:
         periodStart: { type: string, nullable: true }
         periodEnd: { type: string, nullable: true }
         entryCount: { type: integer }
+        methodologyVersion: {"type":"string"}
+        scoringPolicyVersion: {"type":"string"}
+        eligibilityRulesVersion: {"type":"string"}
+        comparisonAvailable: {"type":"boolean"}
+        newCount: {"type":"integer","nullable":true}
+        droppedCount: {"type":"integer","nullable":true}
 
     ChartEntry:
       type: object
@@ -1037,6 +1043,11 @@ components:
         artworkUrl: { type: string, nullable: true }
         score: { type: number, nullable: true }
         sourceEntryId: { type: string }
+        canonicalTrackId: {"type":"string","nullable":true}
+        recordingGoverned: {"type":"boolean"}
+        comparisonAvailable: {"type":"boolean"}
+        peakPosition: {"type":"integer"}
+        editionAppearances: {"type":"integer"}
 
     ChartEntryRef:
       type: object

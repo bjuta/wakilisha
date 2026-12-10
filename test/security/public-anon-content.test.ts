@@ -51,7 +51,6 @@ describe('production public content — anonymous read contract', () => {
     for (const table of [
       'registry_release_artists',
       'registry_track_artists',
-      'wk_chart_editions_v2',
     ]) {
       const { data, error } = await anonClient
         .from(table)

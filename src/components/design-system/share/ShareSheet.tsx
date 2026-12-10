@@ -4,6 +4,10 @@ import { incrementShareCount, getShareCounts, getTotalShareCount } from "@/servi
 import { trackEvent } from "@/services/analytics";
 import { buildUtmUrl, getUtmContextForUrl } from "@/services/attribution";
 import { Portal } from "@/components/base/Portal";
+import { publishedArticleCardUrl, shareImageUrl, shareTextForItem } from "./sharePresentation";
+import { renderArticleStoryImage, type ArticleStoryMetadata } from "./articleStoryImage";
+import { SharePlatformIcon } from "./sharePlatformIcons";
+import { copyShareLink } from "./copyShareLink";
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  WAKILISHA SHARE — Unified share infrastructure across all surfaces
@@ -17,7 +21,7 @@ export interface SharePlatform {
   icon: string;
   brandBg: string;
   brandText: string;
-  buildUrl: (encodedUrl: string, encodedText: string) => string;
+  buildUrl: (encodedUrl: string, encodedText: string, encodedImageUrl?: string) => string;
 }
 
 export const SHARE_PLATFORMS: SharePlatform[] = [
@@ -27,6 +31,15 @@ export const SHARE_PLATFORMS: SharePlatform[] = [
     icon: "ri-link",
     brandBg: "#888888",
     brandText: "#ffffff",
+    buildUrl: () => "",
+  },
+  {
+    key: "instagram_story",
+    name: "Instagram",
+    icon: "ri-instagram-line",
+    brandBg: "linear-gradient(135deg, #833AB4, #C13584 45%, #E1306C 68%, #F77737)",
+    brandText: "#ffffff",
+    // A Story image requires a user-driven native file handoff, not a share URL.
     buildUrl: () => "",
   },
   {
@@ -83,15 +96,7 @@ export const SHARE_PLATFORMS: SharePlatform[] = [
     icon: "ri-pinterest-line",
     brandBg: "#BD081C",
     brandText: "#ffffff",
-    buildUrl: (u, t) => `https://pinterest.com/pin/create/button/?url=${u}&description=${t}`,
-  },
-  {
-    key: "messenger",
-    name: "Messenger",
-    icon: "ri-messenger-line",
-    brandBg: "#00B2FF",
-    brandText: "#ffffff",
-    buildUrl: (u) => `https://www.facebook.com/dialog/send?link=${u}&app_id=0`,
+    buildUrl: (u, t, image) => `https://pinterest.com/pin/create/button/?url=${u}&description=${t}${image ? `&media=${image}` : ""}`,
   },
   {
     key: "email",
@@ -111,8 +116,28 @@ export type ShareObject = {
   description?: string;
   imageUrl?: string | null;
   url?: string;
+  publishedSnapshotId?: string | null;
+  articleStory?: ArticleStoryMetadata | null;
   type?: "track" | "album" | "article" | "chart" | "artist" | "artist_update" | "post" | "playlist" | "page";
 };
+
+/** A Story destination is available only for a real published Article snapshot. */
+export function canShareArticleStory(item: ShareObject): boolean {
+  const story = item.articleStory;
+  return item.type === "article"
+    && !!item.publishedSnapshotId
+    && !!item.imageUrl
+    && !!story?.author?.trim()
+    && !!story?.section?.trim()
+    && Number.isFinite(story?.readingTime)
+    && Number(story?.readingTime) > 0;
+}
+
+/** Keep platform order and rendering consistent across desktop and mobile. */
+export function sharePlatformsForItem(item: ShareObject): SharePlatform[] {
+  return SHARE_PLATFORMS.filter((platform) =>
+    platform.key !== "instagram_story" || canShareArticleStory(item));
+}
 
 const objectTypeLabel: Record<NonNullable<ShareObject["type"]>, string> = {
   track: "track",
@@ -368,6 +393,34 @@ function SharePreview({ item }: { item: ShareObject }) {
   );
 }
 
+type ShareCopyStatus = "idle" | "copying" | "copied" | "manual" | "count_error";
+
+/** Feedback is shared by the desktop popover and mobile bottom sheet. */
+function ShareCopyFeedback({ status, url }: { status: ShareCopyStatus; url: string }) {
+  if (status === "idle") return null;
+  return (
+    <div role="status" aria-live="polite" className="mt-3 rounded-xl border border-[var(--wk-border)] px-3 py-2 text-[12px] text-[var(--wk-text-muted)]">
+      {status === "copying" && <span>Copying link…</span>}
+      {status === "copied" && <span>Link copied</span>}
+      {status === "count_error" && <span>Link copied, but the share count could not be updated.</span>}
+      {status === "manual" && (
+        <>
+          <p className="mb-2">Your browser blocked copying. Select the link below and choose Copy.</p>
+          <input
+            type="text"
+            readOnly
+            value={url}
+            aria-label="Article link for manual copying"
+            onFocus={(event) => event.currentTarget.select()}
+            onClick={(event) => event.currentTarget.select()}
+            className="w-full rounded-lg border border-[var(--wk-border-strong)] bg-[var(--wk-surface)] px-2 py-2 text-[13px] text-[var(--wk-text)]"
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Platform grid — shared rendering logic ─────────────────────────────────
 
 function SharePlatformGrid({
@@ -376,6 +429,7 @@ function SharePlatformGrid({
   pendingPlatforms,
   onShare,
   onCopy,
+  copyStatus = "idle",
   size = "md",
 }: {
   platforms: SharePlatform[];
@@ -383,9 +437,10 @@ function SharePlatformGrid({
   pendingPlatforms: Set<string>;
   onShare: (p: SharePlatform) => void;
   onCopy: () => void;
+  copyStatus?: ShareCopyStatus;
   size?: "sm" | "md";
 }) {
-  const iconSize = size === "sm" ? "text-[16px]" : "text-[18px]";
+  const iconSize = size === "sm" ? 16 : 18;
   const squareSize = size === "sm" ? "w-10 h-10" : "w-11 h-11";
   const labelSize = size === "sm" ? "text-[9px]" : "text-[10px]";
 
@@ -399,7 +454,10 @@ function SharePlatformGrid({
         return (
           <button
             key={p.key}
+            type="button"
             className="share-grid-item"
+            aria-label={p.key === "instagram_story" ? "Instagram Story" : p.name}
+            aria-busy={isCopy && copyStatus === "copying"}
             onClick={() => {
               if (isCopy) onCopy();
               else onShare(p);
@@ -409,10 +467,14 @@ function SharePlatformGrid({
               className={`${squareSize} rounded-xl flex items-center justify-center transition-transform share-grid-icon`}
               style={{ background: p.brandBg, color: p.brandText }}
             >
-              <i className={`${p.icon} ${iconSize}`} />
+              <SharePlatformIcon icon={p.icon} size={iconSize} />
             </div>
             <span className={`${labelSize} font-semibold text-[var(--wk-text-muted)]`}>
-              {p.name}
+              {isCopy && (copyStatus === "copied" || copyStatus === "count_error")
+                ? "Copied"
+                : isCopy && copyStatus === "copying"
+                  ? "Copying"
+                  : p.name}
             </span>
             {count > 0 && (
               <span className="share-grid-badge">
@@ -427,6 +489,158 @@ function SharePlatformGrid({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+
+/**
+ * A website cannot place an Instagram Link sticker or guarantee that the
+ * Instagram app appears in the OS share chooser. The image and article link
+ * are separate, honest handoffs. This is the second view of the normal
+ * share destinations grid, not a competing top-level share action.
+ */
+function ArticleStoryShare({
+  item,
+  trackedUrl,
+  onBack,
+  countError,
+}: {
+  item: ShareObject;
+  trackedUrl: string;
+  onBack: () => void;
+  countError?: boolean;
+}) {
+  const [rendered, setRendered] = useState<{ file: File; url: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const [linkCopied, setLinkCopied] = useState(false);
+  const story = item.articleStory;
+  const ready = canShareArticleStory(item);
+
+  useEffect(() => {
+    if (!ready || !story || !item.imageUrl) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    setLoading(true);
+    setRendered(null);
+    setMessage("");
+    renderArticleStoryImage({
+      title: item.title,
+      imageUrl: item.imageUrl,
+      author: story.author,
+      readingTime: story.readingTime,
+      section: story.section,
+    }).then((blob) => {
+      if (!active) return;
+      const file = new File([blob], "wakilisha-" + (new URL(item.url || trackedUrl, window.location.origin)).pathname.split("/").pop() + "-story.jpg", { type: "image/jpeg" });
+      objectUrl = URL.createObjectURL(blob);
+      setRendered({ file, url: objectUrl });
+    }).catch((error: unknown) => {
+      if (active) setMessage(error instanceof Error ? error.message : "Could not prepare the Story image.");
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [ready, item.title, item.imageUrl, item.url, trackedUrl, story?.author, story?.readingTime, story?.section]);
+
+  if (!ready) return null;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(trackedUrl);
+      setLinkCopied(true);
+      setMessage("");
+      trackEvent("share_copy", { pageType: "article", context: { action: "copy", platform: "instagram_story", target_url: trackedUrl } });
+    } catch {
+      setMessage("Could not copy the link. Open the article and copy its address instead.");
+    }
+  };
+
+  const saveImage = () => {
+    if (!rendered) return;
+    const anchor = document.createElement("a");
+    anchor.href = rendered.url;
+    anchor.download = rendered.file.name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    // The grid tap already records one share intent before iOS can suspend
+    // the page for a download or operating-system handoff.
+    trackEvent("share_click", { pageType: "article", context: { action: "save_image", platform: "instagram_story" } });
+  };
+
+  const shareImage = async () => {
+    if (!rendered) return;
+    if (!navigator.share || (navigator.canShare && !navigator.canShare({ files: [rendered.file] }))) {
+      setMessage("Save the image, then add it to a Story in Instagram.");
+      return;
+    }
+    try {
+      await navigator.share({ files: [rendered.file], title: item.title });
+      // The grid tap recorded the intent. The OS handoff is not a second
+      // share count, nor proof that Instagram published the Story.
+      trackEvent("share_click", { pageType: "article", context: { action: "native_image_handoff", platform: "instagram_story" } });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setMessage("Your browser could not share the image. Save it instead.");
+    }
+  };
+
+  return (
+    <div data-wk-article-story-share className="px-4 pb-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to share options"
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-[12px] font-semibold text-[var(--wk-text)]"
+        >
+          <i className="ri-arrow-left-line" aria-hidden="true" />
+          <span>Share Options</span>
+        </button>
+        <div className="inline-flex items-center gap-2 text-[12px] font-bold text-[var(--wk-text)]">
+          <i className="ri-instagram-line text-[18px]" aria-hidden="true" />
+          <span>Instagram Story</span>
+        </div>
+      </div>
+      <p className="mb-3 text-[12px] leading-[1.5] text-[var(--wk-text-muted)]">
+        Share the image, then add the article link using Instagram’s Link sticker.
+      </p>
+      {loading && (
+        <p role="status" className="py-5 text-center text-[12px] text-[var(--wk-text-muted)]">Preparing Story image…</p>
+      )}
+      {rendered && (
+        <>
+          <img
+            data-wk-article-story-preview
+            src={rendered.url}
+            alt={"Instagram Story preview for " + item.title}
+            className="mx-auto mb-4 block aspect-[9/16] max-h-[420px] w-auto max-w-full bg-black object-contain"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={shareImage} className="min-h-11 rounded-xl bg-[var(--wk-brand)] px-3 text-[12px] font-bold text-[var(--wk-brand-on)]">
+              Share Image
+            </button>
+            <button type="button" onClick={saveImage} className="min-h-11 rounded-xl border border-[var(--wk-border-strong)] px-3 text-[12px] font-semibold text-[var(--wk-text)]">
+              Save Image
+            </button>
+          </div>
+        </>
+      )}
+      <button type="button" onClick={copyLink} className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[var(--wk-border-strong)] px-3 text-[12px] font-semibold text-[var(--wk-text)]">
+        <i className={linkCopied ? "ri-check-line" : "ri-link"} aria-hidden="true" />
+        {linkCopied ? "Link Copied" : "Copy Article Link"}
+      </button>
+      {countError && (
+        <p role="status" className="mt-2 text-[12px] text-[var(--wk-text-muted)]">
+          We couldn't update the share count. You can still share the image.
+        </p>
+      )}
+      {message && <p role="status" className="mt-2 text-[12px] text-[var(--wk-text-muted)]">{message}</p>}
     </div>
   );
 }
@@ -453,15 +667,25 @@ export function SharePopover({
   onComment,
 }: SharePopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<ShareCopyStatus>("idle");
+  const copyBusyRef = useRef(false);
+  const copyEpochRef = useRef(0);
   const [shareCounts, setShareCounts] = useState<Record<string, number>>();
   const [pendingPlatforms, setPendingPlatforms] = useState<Set<string>>(new Set());
+  const [storySelected, setStorySelected] = useState(false);
+  const [storyCountError, setStoryCountError] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const baseUrl = item.url || (typeof window !== "undefined" ? window.location.href : "");
-  const finalUrl = useMemo(() => getFinalUrl(baseUrl, timestamp), [baseUrl, timestamp]);
+  const finalUrl = useMemo(
+    () => publishedArticleCardUrl(
+      getFinalUrl(baseUrl, timestamp),
+      item.type === "article" ? item.publishedSnapshotId : undefined,
+    ),
+    [baseUrl, timestamp, item.type, item.publishedSnapshotId],
+  );
   const shareTarget = useMemo(() => parseShareTarget(finalUrl, item.type), [finalUrl, item.type]);
-  const shareText = item.description || item.subtitle || item.title;
+  const shareText = shareTextForItem(item);
   const shareContent = item.type ?? "page";
   const getTrackedShareUrl = useCallback((platformKey: string) => buildUtmUrl(finalUrl, {
     source: platformKey,
@@ -469,6 +693,15 @@ export function SharePopover({
     campaign: "wakilisha_share",
     content: shareContent,
   }), [finalUrl, shareContent]);
+
+  useEffect(() => {
+    if (!open) setStorySelected(false);
+  }, [open]);
+
+  useEffect(() => {
+    copyEpochRef.current += 1;
+    setCopyStatus("idle");
+  }, [open, baseUrl]);
 
   // Load counts
   useEffect(() => {
@@ -686,20 +919,36 @@ export function SharePopover({
   }, [open, onClose, triggerRef]);
 
   const handleCopy = useCallback(async () => {
+    if (copyBusyRef.current) return;
+    copyBusyRef.current = true;
+    const epoch = copyEpochRef.current;
+    const updateStatus = (status: ShareCopyStatus) => {
+      if (copyEpochRef.current === epoch) setCopyStatus(status);
+    };
     const trackedUrl = getTrackedShareUrl("copy");
-    try { await navigator.clipboard.writeText(trackedUrl); } catch { /* no-op */ }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-    trackEvent("share_copy", buildShareAnalyticsPayload({
-      item,
-      target: shareTarget,
-      platformKey: "copy",
-      trackedUrl,
-      action: "copy",
-    }));
-    incrementShareCount(baseUrl, "copy", shareTarget.entitySlug || undefined, item.title).then((count) => {
-      setShareCounts((prev) => ({ ...prev, copy: count }));
-    }).catch(() => {});
+    updateStatus("copying");
+    setPendingPlatforms((prev) => new Set(prev).add("copy"));
+    try {
+      // Count a verified clipboard write, never a blocked clipboard attempt.
+      // The synchronous fallback executes inside the user's original iOS tap.
+      if (!(await copyShareLink(trackedUrl))) {
+        updateStatus("manual");
+        return;
+      }
+      updateStatus("copied");
+      trackEvent("share_copy", buildShareAnalyticsPayload({
+        item, target: shareTarget, platformKey: "copy", trackedUrl, action: "copy",
+      }));
+      try {
+        const count = await incrementShareCount(baseUrl, "copy", shareTarget.entitySlug || undefined, item.title);
+        setShareCounts((prev) => ({ ...prev, copy: count }));
+      } catch {
+        updateStatus("count_error");
+      }
+    } finally {
+      copyBusyRef.current = false;
+      setPendingPlatforms((prev) => { const next = new Set(prev); next.delete("copy"); return next; });
+    }
   }, [getTrackedShareUrl, baseUrl, item, shareTarget]);
 
   const handleShare = useCallback(async (platform: SharePlatform) => {
@@ -715,15 +964,28 @@ export function SharePopover({
       action: "click",
     }));
 
+    // The common share-intent counter must start before an iOS handoff.
+    // Gateway logs exposed an OPTIONS preflight with no subsequent POST
+    // when the old implementation waited until after the OS share dialog.
+    const isInstagramStory = platform.key === "instagram_story";
+    if (isInstagramStory) {
+      setStoryCountError(false);
+      setStorySelected(true);
+    }
+
     setPendingPlatforms((prev) => new Set(prev).add(platform.key));
     incrementShareCount(baseUrl, platform.key, shareTarget.entitySlug || undefined, item.title).then((count) => {
       setShareCounts((prev) => ({ ...prev, [platform.key]: count }));
       setPendingPlatforms((prev) => { const next = new Set(prev); next.delete(platform.key); return next; });
     }).catch(() => {
+      if (isInstagramStory) setStoryCountError(true);
       setPendingPlatforms((prev) => { const next = new Set(prev); next.delete(platform.key); return next; });
     });
 
-    const shareUrl = platform.buildUrl(encodedUrl, encodedText);
+    if (isInstagramStory) return;
+
+    const imageUrl = shareImageUrl(item.imageUrl);
+    const shareUrl = platform.buildUrl(encodedUrl, encodedText, imageUrl ? encodeURIComponent(imageUrl) : undefined);
     if (platform.key === "email") window.location.href = shareUrl;
     else openPopup(shareUrl);
   }, [getTrackedShareUrl, shareText, baseUrl, item, shareTarget]);
@@ -796,17 +1058,28 @@ export function SharePopover({
         {/* Divider */}
         <div className="h-px bg-[var(--wk-border)]" />
 
-        {/* Platform grid */}
-        <div className="px-5 py-4">
-          <SharePlatformGrid
-            platforms={SHARE_PLATFORMS}
-            shareCounts={shareCounts ?? {}}
-            pendingPlatforms={pendingPlatforms}
-            onShare={handleShare}
-            onCopy={handleCopy}
-            size="sm"
+        {/* Instagram is a regular share destination. Its image handoff opens here. */}
+        {storySelected && canShareArticleStory(item) ? (
+          <ArticleStoryShare
+            item={item}
+            trackedUrl={getTrackedShareUrl("instagram_story")}
+            onBack={() => setStorySelected(false)}
+            countError={storyCountError}
           />
-        </div>
+        ) : (
+          <div className="px-5 py-4">
+            <SharePlatformGrid
+              platforms={sharePlatformsForItem(item)}
+              shareCounts={shareCounts ?? {}}
+              pendingPlatforms={pendingPlatforms}
+              onShare={handleShare}
+              onCopy={handleCopy}
+              copyStatus={copyStatus}
+              size="sm"
+            />
+            <ShareCopyFeedback status={copyStatus} url={getTrackedShareUrl("copy")} />
+          </div>
+        )}
         </div>
       </>
     </Portal>
@@ -828,6 +1101,11 @@ interface ShareSheetProps {
 export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareSheetProps) {
   const [shareCounts, setShareCounts] = useState<Record<string, number>>();
   const [pendingPlatforms, setPendingPlatforms] = useState<Set<string>>(new Set());
+  const [storySelected, setStorySelected] = useState(false);
+  const [storyCountError, setStoryCountError] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<ShareCopyStatus>("idle");
+  const copyBusyRef = useRef(false);
+  const copyEpochRef = useRef(0);
   const sheetRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragStartY = useRef(0);
@@ -835,9 +1113,15 @@ export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareS
   const isDragging = useRef(false);
 
   const baseUrl = item.url || (typeof window !== "undefined" ? window.location.href : "");
-  const finalUrl = useMemo(() => getFinalUrl(baseUrl, timestamp), [baseUrl, timestamp]);
+  const finalUrl = useMemo(
+    () => publishedArticleCardUrl(
+      getFinalUrl(baseUrl, timestamp),
+      item.type === "article" ? item.publishedSnapshotId : undefined,
+    ),
+    [baseUrl, timestamp, item.type, item.publishedSnapshotId],
+  );
   const shareTarget = useMemo(() => parseShareTarget(finalUrl, item.type), [finalUrl, item.type]);
-  const shareText = item.description || item.subtitle || item.title;
+  const shareText = shareTextForItem(item);
   const shareContent = item.type ?? "page";
   const getTrackedShareUrl = useCallback((platformKey: string) => buildUtmUrl(finalUrl, {
     source: platformKey,
@@ -845,6 +1129,15 @@ export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareS
     campaign: "wakilisha_share",
     content: shareContent,
   }), [finalUrl, shareContent]);
+
+  useEffect(() => {
+    if (!open) setStorySelected(false);
+  }, [open]);
+
+  useEffect(() => {
+    copyEpochRef.current += 1;
+    setCopyStatus("idle");
+  }, [open, baseUrl]);
 
   useScrollLock(open);
 
@@ -899,18 +1192,34 @@ export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareS
   if (!open) return null;
 
   const handleCopy = async () => {
+    if (copyBusyRef.current) return;
+    copyBusyRef.current = true;
+    const epoch = copyEpochRef.current;
+    const updateStatus = (status: ShareCopyStatus) => {
+      if (copyEpochRef.current === epoch) setCopyStatus(status);
+    };
     const trackedUrl = getTrackedShareUrl("copy");
-    try { await navigator.clipboard.writeText(trackedUrl); } catch { /* no-op */ }
-    trackEvent("share_copy", buildShareAnalyticsPayload({
-      item,
-      target: shareTarget,
-      platformKey: "copy",
-      trackedUrl,
-      action: "copy",
-    }));
-    incrementShareCount(baseUrl, "copy", shareTarget.entitySlug || undefined, item.title).then((count) => {
-      setShareCounts((prev) => ({ ...prev, copy: count }));
-    }).catch(() => {});
+    updateStatus("copying");
+    setPendingPlatforms((prev) => new Set(prev).add("copy"));
+    try {
+      if (!(await copyShareLink(trackedUrl))) {
+        updateStatus("manual");
+        return;
+      }
+      updateStatus("copied");
+      trackEvent("share_copy", buildShareAnalyticsPayload({
+        item, target: shareTarget, platformKey: "copy", trackedUrl, action: "copy",
+      }));
+      try {
+        const count = await incrementShareCount(baseUrl, "copy", shareTarget.entitySlug || undefined, item.title);
+        setShareCounts((prev) => ({ ...prev, copy: count }));
+      } catch {
+        updateStatus("count_error");
+      }
+    } finally {
+      copyBusyRef.current = false;
+      setPendingPlatforms((prev) => { const next = new Set(prev); next.delete("copy"); return next; });
+    }
   };
 
   const handleShare = async (platform: SharePlatform) => {
@@ -926,15 +1235,28 @@ export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareS
       action: "click",
     }));
 
+    // The common share-intent counter must start before an iOS handoff.
+    // Gateway logs exposed an OPTIONS preflight with no subsequent POST
+    // when the old implementation waited until after the OS share dialog.
+    const isInstagramStory = platform.key === "instagram_story";
+    if (isInstagramStory) {
+      setStoryCountError(false);
+      setStorySelected(true);
+    }
+
     setPendingPlatforms((prev) => new Set(prev).add(platform.key));
     incrementShareCount(baseUrl, platform.key, shareTarget.entitySlug || undefined, item.title).then((count) => {
       setShareCounts((prev) => ({ ...prev, [platform.key]: count }));
       setPendingPlatforms((prev) => { const next = new Set(prev); next.delete(platform.key); return next; });
     }).catch(() => {
+      if (isInstagramStory) setStoryCountError(true);
       setPendingPlatforms((prev) => { const next = new Set(prev); next.delete(platform.key); return next; });
     });
 
-    const shareUrl = platform.buildUrl(encodedUrl, encodedText);
+    if (isInstagramStory) return;
+
+    const imageUrl = shareImageUrl(item.imageUrl);
+    const shareUrl = platform.buildUrl(encodedUrl, encodedText, imageUrl ? encodeURIComponent(imageUrl) : undefined);
     if (platform.key === "email") window.location.href = shareUrl;
     else openPopup(shareUrl);
   };
@@ -1002,17 +1324,28 @@ export function ShareSheet({ item, open, onClose, timestamp, onComment }: ShareS
               </div>
             )}
 
-            {/* Platform grid — solid brand colors, same as popover */}
-            <div className="share-sheet-grid-wrap">
-              <SharePlatformGrid
-                platforms={SHARE_PLATFORMS}
-                shareCounts={shareCounts ?? {}}
-                pendingPlatforms={pendingPlatforms}
-                onShare={handleShare}
-                onCopy={handleCopy}
-                size="md"
+            {/* The same share destination grid and Story detail as desktop. */}
+            {storySelected && canShareArticleStory(item) ? (
+              <ArticleStoryShare
+                item={item}
+                trackedUrl={getTrackedShareUrl("instagram_story")}
+                onBack={() => setStorySelected(false)}
+                countError={storyCountError}
               />
-            </div>
+            ) : (
+              <div className="share-sheet-grid-wrap">
+                <SharePlatformGrid
+                  platforms={sharePlatformsForItem(item)}
+                  shareCounts={shareCounts ?? {}}
+                  pendingPlatforms={pendingPlatforms}
+                  onShare={handleShare}
+                  onCopy={handleCopy}
+                  copyStatus={copyStatus}
+                  size="md"
+                />
+                <ShareCopyFeedback status={copyStatus} url={getTrackedShareUrl("copy")} />
+              </div>
+            )}
           </div>
         </div>
       </div>

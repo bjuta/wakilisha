@@ -76,6 +76,12 @@ const STATIC_INPUTS = Object.freeze([
   'src/router/config.tsx',
   'public/seo-prerender-routes.txt',
   'scripts/seo/prerender-metadata.mjs',
+  'scripts/seo/build-public-magazine-fallback.mjs',
+  'scripts/seo/build-public-sitemap-html.mjs',
+  'scripts/seo/assemble-governed-publication-projection.mjs',
+  'scripts/seo/collect-governed-publication-source.mjs',
+  'scripts/seo/collect-governed-managed-sql.mjs',
+  'supabase/functions/seo-sitemap-admin/index.ts',
 ]);
 
 function fail(reason) { throw new Error('[governed-source-scan] ' + reason); }

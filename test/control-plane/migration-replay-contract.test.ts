@@ -28,6 +28,8 @@ import {
 import {
   isDisposableCiReplayProof,
   validateDisposableCiReplayProof,
+  TERMS_CI_REPLAY_PROOF_MODE,
+  TERMS_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -59,6 +61,25 @@ describe(
       expect(validateDisposableCiReplayProof({
         ...args,migrationSha256:"0".repeat(64),
       })).toContain("disposable CI migration digest mismatch");
+    });
+    it("requires Terms-specific SQL and genuine Auth evidence without changing historical proof modes", () => {
+      // Synthetic unit-test data only, never a replay receipt.
+      const charts=JSON.parse(readFileSync(
+        "docs/engineering/replay-proofs/20261208193848_charts_public_disclosure_containment_v1.sql.json","utf8"));
+      const migrationFile="supabase/migrations/20261208204026_terms_versioned_acceptance_v1.sql";
+      const proof={...charts,proof_mode:TERMS_CI_REPLAY_PROOF_MODE,
+        migration_file:migrationFile,schema_migration_head:"20261208204026",
+        ci_markers:[...TERMS_CI_MARKERS]};
+      const args={proof,migrationFile,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      expect(validateDisposableCiReplayProof({...args,proof:{...proof,ci_markers:charts.ci_markers}})).toContain(
+        "disposable CI missing ordered independent replay/auth/storage/cleanup markers");
+      expect(validateDisposableCiReplayProof({...args,proof:{...proof,proof_mode:charts.proof_mode}})).toContain(
+        "Terms foundation requires its own SQL and Auth CI markers");
+      expect(validateDisposableCiReplayProof({...args,migrationFile:charts.migration_file})).toContain(
+        "Terms CI evidence is limited to its exact foundation migration");
+      expect(validateDisposableCiReplayProof({proof:charts,migrationFile:charts.migration_file,
+        migrationSha256:charts.migration_sha256,baseMainSha:charts.base_main_sha})).toEqual([]);
     });
     it("seals the exact owner-reported local replay without impersonating GitHub Actions", () => {
       const proof=JSON.parse(readFileSync(
@@ -548,16 +569,12 @@ describe(
           ".github/workflows/critical-control-plane.yml",
           "utf8",
         );
-        const wk100 = readFileSync(
-          ".github/workflows/wk100-disposable-security.yml",
-          "utf8",
-        );
         const mizizi = readFileSync(
           ".github/workflows/mizizi-slice1-disposable-postgres.yml",
           "utf8",
         );
 
-        for (const workflow of [critical, wk100, mizizi]) {
+        for (const workflow of [critical, mizizi]) {
           expect(workflow).toContain(
             "types: [opened, reopened, synchronize, converted_to_draft, ready_for_review]",
           );
@@ -579,15 +596,9 @@ describe(
         expect(critical).toContain(
           'test "$BROWSER_RESULT" = "success"',
         );
-        expect(wk100).toContain(
-          "if: ${{ github.event.pull_request.draft == false }}",
-        );
         expect(mizizi).toContain(
           "if: ${{ github.event.pull_request.draft == false }}",
         );
-        expect(wk100.split(
-          "if: ${{ github.event.pull_request.draft == false }}",
-        )).toHaveLength(2);
         expect(mizizi.split(
           "if: ${{ github.event.pull_request.draft == false }}",
         )).toHaveLength(3);

@@ -64,6 +64,13 @@ type V2EditionSummary = {
   periodStart?: string | null;
   periodEnd?: string | null;
   entryCount?: number;
+  methodologyVersion?: string;
+  scoringPolicyVersion?: string;
+  eligibilityRulesVersion?: string;
+  comparisonAvailable?: boolean;
+  publishedAt?: string | null;
+  newCount?: number | null;
+  droppedCount?: number | null;
 };
 
 type V2Entry = {
@@ -79,6 +86,10 @@ type V2Entry = {
   artworkUrl: string | null;
   score?: number | null;
   sourceEntryId?: string | null;
+  recordingGoverned?: boolean;
+  comparisonAvailable?: boolean;
+  peakPosition?: number;
+  editionAppearances?: number;
 };
 
 type V2ProgramListData = { programs: V2Program[] };
@@ -255,11 +266,17 @@ function toEdition(edition: V2EditionSummary, familyId: string): ChartEdition {
     slug: edition.slug,
     label: edition.label,
     date: edition.date,
-    periodStart: edition.periodStart ?? edition.date,
-    periodEnd: edition.periodEnd ?? edition.date,
+    periodStart: edition.periodStart ?? (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" ? "" : edition.date),
+    periodEnd: edition.periodEnd ?? (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" ? "" : edition.date),
+    methodologyVersion: edition.methodologyVersion,
+    scoringPolicyVersion: edition.scoringPolicyVersion,
+    eligibilityRulesVersion: edition.eligibilityRulesVersion,
+    comparisonAvailable: edition.comparisonAvailable,
+    newCount: edition.newCount,
+    droppedCount: edition.droppedCount,
     status: "published",
     ingestJobId: null,
-    publishedAt: null,
+    publishedAt: edition.publishedAt ?? null,
     publishedBy: null,
     entryCount: edition.entryCount ?? 0,
     newEntries: 0,
@@ -276,12 +293,15 @@ function toEntry(entry: V2Entry, editionSlug: string): ChartEditionEntry {
     movement: ["up", "down", "same", "new", "re_entry"].includes(entry.movement)
       ? (entry.movement as ChartEditionEntry["movement"])
       : "same",
-    peakPosition: entry.rank,
-    weeksOnChart: null,
-    trackSlug: entry.trackSlug ?? entry.id,
+    peakPosition: entry.recordingGoverned ? (entry.peakPosition ?? entry.rank) : entry.rank,
+    weeksOnChart: entry.recordingGoverned ? (entry.editionAppearances ?? null) : null,
+    recordingGoverned: entry.recordingGoverned,
+    comparisonAvailable: entry.comparisonAvailable,
+    // A Chart entry ID is not a Registry Track slug. Do not fabricate one.
+    trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : "",
     trackTitle: entry.trackTitle,
     canonicalTrackId: entry.canonicalTrackId ?? null,
-    artistSlugs: entry.artistSlugs ?? [],
+    artistSlugs: entry.canonicalTrackId ? (entry.artistSlugs ?? []) : [],
     artistNames: entry.artistNames ?? [],
     artworkUrl: entry.artworkUrl,
     score: typeof entry.score === "number" ? entry.score : 0,
