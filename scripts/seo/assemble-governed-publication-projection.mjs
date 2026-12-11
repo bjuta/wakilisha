@@ -5,11 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { verifyManagedScan, validateReplay } from "./collect-governed-managed-sql.mjs";
+import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 
 const SITE = "https://wakilisha.africa";
 const HEX = /^[a-f0-9]{64}$/;
 const EXPECTED_ROLE = "supabase_read_only_user";
-const SCAN_PROTOCOL = "pg-jsonb-row-sha256-v2";
 const MANIFEST_MIN = 3000;
 const MANIFEST_MAX = 6000;
 const ARTICLE_MAX = 500;
@@ -42,33 +43,8 @@ function time(value,label) {
   return parsed;
 }
 function scanReceipt(scan,label) {
-  if (!scan || scan.kind !== "wakilisha-governed-source-scan" ||
-      scan.format !== 1 || scan.origin !== SITE ||
-      scan.projectRef !== "pgzizndxdyhqmtyywjmt" ||
-      scan.protocol !== SCAN_PROTOCOL ||
-      scan.databaseRole !== EXPECTED_ROLE ||
-      scan.readOnly !== true || scan.isolation !== "single-managed-readonly-statement" ||
-      scan.completeAllowlistScan !== true ||
-      scan.publicationReceipt !== false || scan.publicationActivationAuthority !== false ||
-      scan.queryCount !== 1 || !HEX.test(scan.sourceEpoch || "") ||
-      !HEX.test(scan.querySha256 || "") ||
-      !scan.tables || Object.keys(scan.tables).length !== 42 ||
-      !scan.tables.published_articles || !scan.tables.article_versions ||
-      !scan.surfaces || Object.keys(scan.surfaces).length !== 15) {
-    fail("Incomplete or unauthorized managed source receipt: "+label);
-  }
-  if (scan.sourceEpoch !== sha(stableJson({
-    protocol:SCAN_PROTOCOL,project:"pgzizndxdyhqmtyywjmt",surfaces:scan.surfaces,
-  }))) fail("Managed source epoch does not match scanned surfaces: "+label);
-  for (const [table,receipt] of Object.entries(scan.tables)) {
-    if (typeof table !== "string" || !receipt ||
-        !Number.isSafeInteger(receipt.rowCount) || receipt.rowCount < 0 ||
-        receipt.rowCount > 20000 || !HEX.test(receipt.digest || "")) {
-      fail("Malformed managed source table digest: "+label+"/"+table);
-    }
-  }
-  time(scan.capturedAt,label);
-  return scan;
+  try { return verifyManagedScan(scan); }
+  catch (error) { fail("Invalid managed source receipt (" + label + "): " + error.message); }
 }
 function captureWrapper(raw,label) {
   if (!raw || typeof raw !== "object" ||
@@ -148,15 +124,11 @@ function validPublicPath(p) {
     !/^\/(?:admin|auth|settings|preview|following|messages|profile)(?:\/|$)/.test(p);
 }
 
-function assemble({first,second,metaCapture,articleCapture,acceptedManifest,secondSha}) {
+function assemble({first,second,metaCapture,articleCapture,acceptedManifest,secondSha,now=Date.now()}) {
   scanReceipt(first,"first"); scanReceipt(second,"second");
-  const elapsed=time(second.capturedAt,"second") - time(first.capturedAt,"first");
-  if (elapsed < 0 || elapsed > 15*60*1000 ||
-      first.sourceEpoch !== second.sourceEpoch || first.querySha256 !== second.querySha256 ||
-      stableJson(first.tables) !== stableJson(second.tables) ||
-      stableJson(first.surfaces) !== stableJson(second.surfaces)) {
-    fail("Source epoch changed, replay was reversed or source capture window exceeded 15 minutes");
-  }
+  const replay=validateReplay(first,second);
+  if (now<time(second.capturedAt,"second")) fail("Assembly clock precedes second capture");
+  assertPublicationFresh(replay.validUntil,now);
   const article=verifyManagedMagazineEvidence(articleCapture);
   const metatime=time(metaCapture.capturedAt,"metadata");
   const articletime=time(article.capturedAt,"magazine");
@@ -213,14 +185,16 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
     }
   }
   return {
-    format:1,origin:SITE,complete:true,
+    format:2,origin:SITE,complete:true,
+    publicationEvidenceProtocol:PUBLICATION_EVIDENCE_PROTOCOL,
+    sourceEvidenceValidUntil:replay.validUntil,
     capturedAt:second.capturedAt,
     sourceEpoch:second.sourceEpoch,sourceScanSha256:secondSha,
     metadata,articles:stories,
     artists:{},releases:{},tracks:{},charts:{},
     nonCanonicalPaths:[],
     publicationActivationAuthority:false,
-    generatedFrom:"managed-42-source-replay-and-readonly-publication-projections",
+    generatedFrom:"managed-source-replay-and-readonly-publication-projections",
   };
 }
 function main() {

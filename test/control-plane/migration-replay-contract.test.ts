@@ -30,6 +30,8 @@ import {
   validateDisposableCiReplayProof,
   TERMS_CI_REPLAY_PROOF_MODE,
   TERMS_CI_MARKERS,
+  SEO_CI_REPLAY_PROOF_MODE,
+  SEO_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -62,7 +64,7 @@ describe(
         ...args,migrationSha256:"0".repeat(64),
       })).toContain("disposable CI migration digest mismatch");
     });
-    it("requires Terms-specific SQL and genuine Auth evidence without changing historical proof modes", () => {
+    it("requires migration-specific Terms Auth and SEO schema/SQL evidence without changing historical proof modes", () => {
       // Synthetic unit-test data only, never a replay receipt.
       const charts=JSON.parse(readFileSync(
         "docs/engineering/replay-proofs/20261208193848_charts_public_disclosure_containment_v1.sql.json","utf8"));
@@ -80,6 +82,25 @@ describe(
         "Terms CI evidence is limited to its exact foundation migration");
       expect(validateDisposableCiReplayProof({proof:charts,migrationFile:charts.migration_file,
         migrationSha256:charts.migration_sha256,baseMainSha:charts.base_main_sha})).toEqual([]);
+      const seoMigration="supabase/migrations/20261210141458_seo_governed_publication_evidence.sql";
+      const seo={...charts,proof_mode:SEO_CI_REPLAY_PROOF_MODE,migration_file:seoMigration,
+        schema_migration_head:"20261210141458",schema_migration_count:291,
+        ci_markers:[...SEO_CI_MARKERS],
+        verifier_file:"scripts/control-plane/verify-seo-governed-publication-evidence.sql",
+        operator_behavior_receipt_url:"https://github.com/bjuta/wakilisha/pull/1379#issuecomment-7598383331",
+        generated_baseline_types_sha256:"1".repeat(64),generated_candidate_types_sha256:"2".repeat(64)};
+      const seoArgs={proof:seo,migrationFile:seoMigration,migrationSha256:seo.migration_sha256,baseMainSha:seo.base_main_sha};
+      expect(validateDisposableCiReplayProof(seoArgs)).toEqual([]);
+      expect(validateDisposableCiReplayProof({...seoArgs,proof:{...seo,ci_markers:charts.ci_markers}})).toContain(
+        "disposable CI missing ordered independent replay/auth/storage/cleanup markers");
+      expect(validateDisposableCiReplayProof({...seoArgs,proof:{...seo,proof_mode:charts.proof_mode}})).toContain(
+        "SEO publication evidence requires its own SQL and schema delta CI markers");
+      expect(validateDisposableCiReplayProof({...seoArgs,migrationFile:charts.migration_file})).toContain(
+        "SEO CI evidence is limited to its exact migration");
+      expect(validateDisposableCiReplayProof({...seoArgs,proof:{...seo,generated_candidate_types_sha256:seo.generated_baseline_types_sha256}})).toContain(
+        "SEO CI schema delta or separately identified operator behavior receipt missing");
+      expect(validateDisposableCiReplayProof({...seoArgs,proof:{...seo,operator_behavior_receipt_url:""}})).toContain(
+        "SEO CI schema delta or separately identified operator behavior receipt missing");
     });
     it("seals the exact owner-reported local replay without impersonating GitHub Actions", () => {
       const proof=JSON.parse(readFileSync(

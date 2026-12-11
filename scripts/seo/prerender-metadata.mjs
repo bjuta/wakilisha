@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -456,10 +457,23 @@ function readGovernedOfflineProjection(options = process.env) {
   }
   const projection = JSON.parse(bytes.toString("utf8"));
   if (!projection || typeof projection !== "object" || Array.isArray(projection) ||
-      projection.format !== 1 || projection.origin !== SITE_URL || projection.complete !== true ||
+      ![1,2].includes(projection.format) || projection.origin !== SITE_URL || projection.complete !== true ||
       projection.sourceEpoch !== acceptedSourceEpoch ||
       projection.sourceScanSha256 !== acceptedScanSha) {
     throw new Error("Incomplete or unapproved governed SEO source epoch");
+  }
+  if (projection.format===2) {
+    if (projection.generatedFrom!=="managed-source-replay-and-readonly-publication-projections" ||
+        projection.publicationEvidenceProtocol!==PUBLICATION_EVIDENCE_PROTOCOL || projection.publicationActivationAuthority!==false) {
+      throw new Error("Missing restricted publication evidence authority");
+    }
+    const captured=Date.parse(projection.capturedAt);
+    if (!Number.isFinite(captured) || new Date(captured).toISOString()!==projection.capturedAt || captured>Date.now()) throw new Error("Invalid full-source capture timestamp");
+    if (Date.parse(projection.sourceEvidenceValidUntil)-captured>900000) throw new Error("Invalid full-source evidence validity interval");
+    assertPublicationFresh(projection.sourceEvidenceValidUntil,captured);
+    assertPublicationFresh(projection.sourceEvidenceValidUntil);
+  } else if (projection.generatedFrom==="managed-source-replay-and-readonly-publication-projections" || Object.hasOwn(projection,"sourceEvidenceValidUntil") || Object.hasOwn(projection,"publicationEvidenceProtocol")) {
+    throw new Error("Legacy full-source projection requires restricted evidence recapture");
   }
   for (const name of ["metadata", "artists", "releases", "tracks", "charts"]) {
     if (!projection[name] || typeof projection[name] !== "object" || Array.isArray(projection[name])) {

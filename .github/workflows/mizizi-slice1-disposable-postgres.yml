@@ -20,6 +20,8 @@ on:
       - "supabase/migrations/**"
       - "scripts/control-plane/verify-rnb18-stage1-replay-authority.sql"
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
+      - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
+      - "scripts/acceptance/run-seo-governed-evidence-ci.sh"
       - "scripts/acceptance/terms-versioned-acceptance-disposable.sql"
       - "scripts/acceptance/terms-real-auth-local.mjs"
       - "scripts/registry/agents/mizizi/runtime/**"
@@ -43,6 +45,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Prove there is no linked or credentialed Supabase target
         shell: bash
@@ -69,10 +72,29 @@ jobs:
           version: 2.121.0
 
       - name: Start disposable local database and replay migrations
+        id: replay
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          set -euo pipefail
+          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql'; then
+            bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA"
+          else
+            supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          fi
           echo "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS"
+
+      # Preserve actual schema output even when the migration-specific comparator stops.
+      # No artifact upload on unrelated migrations.
+      - name: Retain SEO same-generator schema evidence
+        if: ${{ always() && steps.replay.outputs.seo_schema_capture == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-generated-schema-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wkseo-schema-delta/*.types.ts
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify exact HTTP 409 operator RPC and sealed ACLs
         shell: bash
@@ -191,6 +213,19 @@ jobs:
       - name: Exercise genuine JWT operator bootstrap, case and competing hold RPCs
         shell: bash
         run: node scripts/acceptance/mizizi-slice1-real-jwt-operator-ci.mjs
+
+      # The MIZIZI browser uses real Terms receipts for its synthetic users.
+      # Keep the independent Terms proof's exact empty-state contract.
+      - name: Start independent empty Auth and Terms proof database
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase stop --no-backup
+          test -z "$(docker ps -a --filter 'name=^supabase_db_' --format '{{.Names}}')"
+          test -z "$(docker volume ls --filter 'label=com.supabase.cli.project=wakilisha' --format '{{.Name}}')"
+          test ! -e supabase/.temp/project-ref
+          echo "WK_CI_MIZIZI_AUTH_FIXTURES_DESTROYED=PASS"
+          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - name: Verify real local Terms acceptance transport and account isolation
         shell: bash

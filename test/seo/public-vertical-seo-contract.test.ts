@@ -1,9 +1,12 @@
+import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
+import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
+import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { SURFACES, verifyReceipt, differences, extractSeo, auditArtifact } from "../../scripts/seo/verify-governed-publication.mjs";
 import { readGovernedOfflineProjection, assertFreshGovernedViteShell, activateGovernedOfflineProjection, seoBlockForPath, htmlForPath } from "../../scripts/seo/prerender-metadata.mjs";
-import { assemble as assembleGovernedProjection, stableJson as stableManagedJson, managedMagazineSql, verifyManagedMagazineEvidence } from "../../scripts/seo/assemble-governed-publication-projection.mjs";
+import { assemble as assembleGovernedProjection, managedMagazineSql, verifyManagedMagazineEvidence } from "../../scripts/seo/assemble-governed-publication-projection.mjs";
 import { sql as magazinePublicationSql, validateCapture as validateMagazinePublicationCapture, verifySourcePair as verifyMagazinePublicationReplay, makeArticleMetadata as makeMagazinePublicationMetadata } from "../../scripts/seo/publish-magazine-snapshots.mjs";
 import { canonicalArticleShareUrl, publishedArticleCardUrl } from "../../src/components/design-system/share/sharePresentation";
 
@@ -133,6 +136,11 @@ describe("bounded, immutable Magazine publication onto accepted static HTML", ()
   });
 });
 
+function restrictedFixture(capturedAt: string, peopleDigest = "a".repeat(64), playlistDigest = "b".repeat(64), validUntil?: string) {
+  return {protocol:"wk-seo-publication-evidence-v1",observedAt:capturedAt.replace("Z","000Z"),
+    validUntil:validUntil ?? new Date(Date.parse(capturedAt)+900000).toISOString().replace("Z","000Z"),
+    people:{count:1,digest:peopleDigest},playlists:{count:1,digest:playlistDigest},publicationActivationAuthority:false};
+}
 describe("governed offline SEO projection and selected Article image authority", () => {
   it("assembles public route membership only between identical managed source epochs", () => {
     const metadata: Record<string, Record<string, unknown>> = {};
@@ -146,25 +154,19 @@ describe("governed offline SEO projection and selected Article image authority",
     const hero="https://media.wakilisha.africa/uploads/selected.webp";
     metadata[route]={title:"Album Review: Alusa Continua",sourceTable:"wk_article_publication_snapshots",
       sourceId:snapshotId,image:hero};
-    const surfaces=Object.fromEntries([
-      "static","magazine","artists","releases","tracks","genres","labels","guides",
-      "briefings","charts","playlists","people","organizations","taxonomy","authors",
-    ].map(name=>[name,{digest:"a".repeat(64),rowCount:1}]));
-    const sourceEpoch=crypto.createHash("sha256").update(stableManagedJson({
-      protocol:"pg-jsonb-row-sha256-v2",project:"pgzizndxdyhqmtyywjmt",surfaces,
-    })).digest("hex");
-    const tables=Object.fromEntries(Array.from({length:40},(_,i)=>["table-"+i,{rowCount:0,digest:"a".repeat(64)}]));
-    tables.published_articles={rowCount:210,digest:"b".repeat(64)};
-    tables.article_versions={rowCount:323,digest:"c".repeat(64)};
-    const scan={
-      format:1,kind:"wakilisha-governed-source-scan",origin:"https://wakilisha.africa",
-      projectRef:"pgzizndxdyhqmtyywjmt",protocol:"pg-jsonb-row-sha256-v2",
-      databaseRole:"supabase_read_only_user",readOnly:true,
-      isolation:"single-managed-readonly-statement",completeAllowlistScan:true,
-      publicationReceipt:false,publicationActivationAuthority:false,
-      queryCount:1,querySha256:"f".repeat(64),sourceEpoch,surfaces,tables,
-      capturedAt:"2026-11-22T09:00:00.000Z",
-    };
+    const scan=verifyManagedEvidence({
+      protocol:MANAGED_SCAN_FORMAT,projectRef:"pgzizndxdyhqmtyywjmt",
+      role:"supabase_read_only_user",transactionReadOnly:"on",isolation:"repeatable read",
+      publicationEvidence:restrictedFixture("2026-11-22T09:00:00.000Z"),
+      capturedAt:"2026-11-22T09:00:00.000Z",transactionSnapshot:"11:11:",
+      roleFlags:{superuser:false,bypassRls:true,createRole:false,createDb:false,replication:false},
+      tables:SOURCE_SCAN_TABLES.map(d=>({
+        name:d.name,table:d.schema+"."+d.table,
+        rowCount:0,uniqueCount:0,digest:"a".repeat(64),
+        privileges:{select:true,insert:false,update:false,delete:false,truncate:false},
+      })),
+    },process.cwd());
+    const sourceEpoch=scan.sourceEpoch;
     const metaCapture={capturedAt:"2026-11-22T09:02:00.000Z",httpStatus:200,
       projectRef:"pgzizndxdyhqmtyywjmt",response:{ok:true,data:{
         count:Object.keys(metadata).length,metadata,
@@ -177,7 +179,7 @@ describe("governed offline SEO projection and selected Article image authority",
         dek:"Public editorial description",author:"Hafare Segelan",date:"2026-11-22",
       }],
     }};
-    const opts={first:scan,second:{...scan,capturedAt:"2026-11-22T09:05:00.000Z"},
+    const opts={first:scan,second:{...scan,capturedAt:"2026-11-22T09:05:00.000Z"},now:Date.parse("2026-11-22T09:06:00.000Z"),
       metaCapture,articleCapture,acceptedManifest:baseline,secondSha:"e".repeat(64)};
     const readOnlySql=managedMagazineSql();
     expect(readOnlySql).toContain("FROM public.wk_article_publication_snapshots");
@@ -196,7 +198,15 @@ describe("governed offline SEO projection and selected Article image authority",
     expect(assembled.articles).toHaveLength(1);
     expect(assembled.metadata[route].image).toBe(hero);
     expect(assembled.sourceEpoch).toBe(sourceEpoch);
+    expect(assembled.format).toBe(2);
+    expect(assembled.sourceEvidenceValidUntil).toBe("2026-11-22T09:15:00.000000Z");
+    expect(()=>assembleGovernedProjection({...opts,now:Date.parse("2026-11-22T09:15:00.000Z")})).toThrow("expired");
     expect(assembled.publicationActivationAuthority).toBe(false);
+    const forgedTables={...scan.tables, unrelated:scan.tables.articles};
+    delete forgedTables.articles;
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,tables:forgedTables}})).toThrow("Missing exact managed source");
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,rowCount:1}})).toThrow("row count");
+    expect(()=>assembleGovernedProjection({...opts,first:{...scan,surfaces:{...scan.surfaces,static:{...scan.surfaces.static,digest:"b".repeat(64)}}}})).toThrow("surface fingerprints");
     expect(() => assembleGovernedProjection({
       ...opts,
       metaCapture:{...metaCapture,response:{ok:true,data:{count:Object.keys(metadata).length,
@@ -257,6 +267,21 @@ describe("governed offline SEO projection and selected Article image authority",
         WAKILISHA_APPROVED_SOURCE_EPOCH: source.sourceEpoch,
         WAKILISHA_APPROVED_SOURCE_SCAN_SHA256: source.sourceScanSha256,
       };
+      const capturedAt=new Date(Date.now()-1000).toISOString();
+      const fresh={...source,format:2,capturedAt,publicationActivationAuthority:false,
+        generatedFrom:"managed-source-replay-and-readonly-publication-projections",
+        publicationEvidenceProtocol:"wk-seo-publication-evidence-v1",
+        sourceEvidenceValidUntil:new Date(Date.now()+60000).toISOString().replace("Z","000Z")};
+      const readPinned=(value:unknown)=>{
+        const bytes=JSON.stringify(value);
+        writeFileSync(filename,bytes);
+        return readGovernedOfflineProjection({...inputs,WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256:crypto.createHash("sha256").update(bytes).digest("hex")});
+      };
+      expect(readPinned(fresh).format).toBe(2);
+      expect(()=>readPinned({...fresh,sourceEvidenceValidUntil:"2026-01-01T00:00:00.000000Z"})).toThrow("expired");
+      expect(()=>readPinned({...fresh,format:1})).toThrow("recapture");
+      expect(()=>readPinned({...fresh,publicationEvidenceProtocol:undefined})).toThrow("Missing restricted");
+      writeFileSync(filename,data);
       const accepted = readGovernedOfflineProjection(inputs);
       expect(accepted.articles).toHaveLength(1);
       const legacy = fixture();
@@ -1122,6 +1147,279 @@ describe("governed publication receipt parity", () => {
       assert.throws(() => auditArtifact(dir, accepted), /Retired route still has public HTML/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("governed source scanning is an out-of-band read-only transaction", () => {
+  const fixture = () => {
+    const root = mkdtempSync(path.join(tmpdir(), "wk-source-scan-"));
+    for (const name of SOURCE_STATIC_INPUTS) {
+      const target = path.join(root, name);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, name + "\n");
+    }
+    return root;
+  };
+
+  it("constructs one deterministic, credential-free managed SQL snapshot for the entire reviewed allowlist", () => {
+    const sql = managedSourceSql();
+    expect(sql.startsWith("/* WAKILISHA governed SEO")).toBe(true);
+    expect(sql).toContain("transaction_read_only");
+    expect(sql).toContain("extensions.digest");
+    expect(sql).toContain("LIMIT 20001");
+    expect(sql).toContain('FROM "public"."wk_articles"');
+    expect(sql).toContain('FROM "editorial"."resources"');
+    expect(sql).toContain("pg-jsonb-row-sha256-v3");
+    expect(sql).toContain("editorial.seo_governed_publication_evidence_v1()");
+    expect(sql).not.toContain("service_role");
+    expect(sql).not.toMatch(/\\b(?:INSERT INTO|UPDATE .* SET|DELETE FROM|DROP TABLE|TRUNCATE TABLE)\\b/i);
+    expect(managedSourceSql()).toBe(sql);
+    expect(SOURCE_SCAN_TABLES).toHaveLength(46);
+    expect(sql).toContain('FROM "editorial"."credit_governance"');
+    expect(sql).toContain('FROM "editorial"."organization_type_assignments"');
+    expect(sql).toContain('FROM "editorial"."organization_types"');
+    expect(sql).not.toContain('FROM "public"."user_profiles"');
+    expect(sql).not.toContain('FROM "messaging".');
+  });
+
+  it("rejects forged, incomplete, writable, over-budget and duplicate managed fingerprints", async () => {
+    const root = fixture();
+    try {
+      const make = () => ({
+        protocol: MANAGED_SCAN_FORMAT,
+        projectRef: "pgzizndxdyhqmtyywjmt",
+        role: "supabase_read_only_user",
+        transactionReadOnly: "on",
+        isolation: "repeatable read",
+        publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z"),
+        capturedAt: "2026-11-22T12:00:00.000Z",
+        transactionSnapshot: "11:11:",
+        roleFlags: {
+          superuser: false, bypassRls: true, createRole: false,
+          createDb: false, replication: false,
+        },
+        tables: SOURCE_SCAN_TABLES.map(d => ({
+          name: d.name, table: d.schema + "." + d.table,
+          rowCount: d.name === "articles" ? 1 : 0,
+          uniqueCount: d.name === "articles" ? 1 : 0,
+          digest: "a".repeat(64),
+          privileges: {
+            select: true, insert: false, update: false,
+            delete: false, truncate: false,
+          },
+        })),
+      });
+      const accepted = verifyManagedEvidence({ evidence: make() }, root);
+      expect(accepted.queryCount).toBe(1);
+      expect(accepted.protocol).toBe("pg-jsonb-row-sha256-v3");
+      expect(accepted.tables.articles.rowCount).toBe(1);
+      expect(accepted.rowCount).toBe(1);
+      expect(accepted.sourceEpoch).toMatch(/^[a-f0-9]{64}$/);
+      expect(accepted.publicationReceipt).toBe(false);
+      expect(accepted.publicationActivationAuthority).toBe(false);
+      expect(verifyManagedScan(accepted)).toEqual(accepted);
+      expect(()=>verifyManagedScan({...accepted,publicationReceipt:true})).toThrow("provenance");
+      expect(()=>verifyManagedScan({...accepted,querySha256:"0".repeat(64)})).toThrow("source query");
+      expect(JSON.stringify(accepted)).not.toContain("secret");
+      expect(verifyManagedEvidence({ evidence: make() }, root).sourceEpoch)
+        .toBe(accepted.sourceEpoch);
+      const replay = {
+        ...verifyManagedEvidence({ evidence: make() }, root),
+        capturedAt: "2026-11-22T12:01:00.000Z",
+      };
+      expect(validateReplay(accepted,replay).sourceEpoch).toBe(accepted.sourceEpoch);
+      expect(validateReplay(accepted,replay).publicationActivationAuthority).toBe(false);
+      const changedGovernance = make();
+      changedGovernance.tables.find(row => row.name === "credit_governance")!.digest = "c".repeat(64);
+      const governedCorrection = verifyManagedEvidence(changedGovernance, root);
+      expect(governedCorrection.sourceEpoch).not.toBe(accepted.sourceEpoch);
+      for (const surface of ["people", "organizations", "magazine", "playlists"]) {
+        expect(governedCorrection.surfaces[surface].digest).not.toBe(accepted.surfaces[surface].digest);
+      }
+      expect(governedCorrection.surfaces.charts.digest).toBe(accepted.surfaces.charts.digest);
+      expect(() => validateReplay(accepted, governedCorrection)).toThrow("state changed during replay");
+      expect(() => validateReplay(accepted,{...replay,sourceEpoch:"b".repeat(64)}))
+        .toThrow("source epoch mismatch");
+      expect(() => validateReplay(accepted,{...replay,capturedAt:"2026-11-22T12:20:00.000Z",publicationEvidence:restrictedFixture("2026-11-22T12:20:00.000Z")}))
+        .toThrow("too far apart");
+
+
+      const readCommitted=make(); readCommitted.isolation="read committed";
+      expect(()=>verifyManagedEvidence(readCommitted,root)).toThrow("repeatable snapshot");
+      const missingEvidence={...make(),publicationEvidence:undefined};
+      expect(()=>verifyManagedEvidence(missingEvidence,root)).toThrow("restricted evidence envelope");
+      const personChange=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","d".repeat(64))},root);
+      expect(personChange.surfaces.people.digest).not.toBe(accepted.surfaces.people.digest);
+      expect(personChange.surfaces.playlists.digest).toBe(accepted.surfaces.playlists.digest);
+      const playlistChange=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","a".repeat(64),"e".repeat(64))},root);
+      expect(playlistChange.surfaces.playlists.digest).not.toBe(accepted.surfaces.playlists.digest);
+      expect(playlistChange.surfaces.people.digest).toBe(accepted.surfaces.people.digest);
+      expect(playlistChange.surfaces.charts.digest).toBe(accepted.surfaces.charts.digest);
+      const early=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","a".repeat(64),"b".repeat(64),"2026-11-22T12:00:30.000000Z")},root);
+      expect(()=>validateReplay(early,replay)).toThrow("expired");
+      const transportCommands: string[]=[];
+      const transport={async query(sql:string) {
+        transportCommands.push(sql);
+        if (sql===managedSourceSql()) return {rows:[{evidence:make()}]};
+        if (sql.startsWith("SELECT txid_current_snapshot()")) return {rows:[{snapshot:"11:11:",captured_at:"2026-11-22T12:00:01.000Z"}]};
+        return {rows:[]};
+      }};
+      expect((await collectManagedWithClient(transport,root)).sourceEpoch).toBe(accepted.sourceEpoch);
+      expect(transportCommands[0]).toContain("REPEATABLE READ READ ONLY");
+      expect(transportCommands.at(-1)).toBe("COMMIT");
+      const rejectedCommands: string[]=[];
+      const wrongSnapshot={async query(sql:string) {
+        rejectedCommands.push(sql);
+        if (sql===managedSourceSql()) return {rows:[{evidence:make()}]};
+        if (sql.startsWith("SELECT txid_current_snapshot()")) return {rows:[{snapshot:"wrong",captured_at:"2026-11-22T12:00:01.000Z"}]};
+        return {rows:[]};
+      }};
+      await expect(collectManagedWithClient(wrongSnapshot,root)).rejects.toThrow("Lost repeatable-read");
+      expect(rejectedCommands.at(-1)).toBe("ROLLBACK");
+      const denied = make();
+      denied.role = "postgres";
+      expect(() => verifyManagedEvidence(denied, root)).toThrow("role");
+      const writeGrant = make();
+      writeGrant.tables[0].privileges.update = true;
+      expect(() => verifyManagedEvidence(writeGrant, root)).toThrow("writable");
+      const duplicate = make();
+      duplicate.tables[0].uniqueCount = 0;
+      expect(() => verifyManagedEvidence(duplicate, root)).toThrow("nonunique");
+      const tooMany = make();
+      tooMany.tables[0].rowCount = 20001;
+      tooMany.tables[0].uniqueCount = 20001;
+      expect(() => verifyManagedEvidence(tooMany, root)).toThrow("over-budget");
+      const missing = make();
+      missing.tables.pop();
+      expect(() => verifyManagedEvidence(missing, root)).toThrow("Incomplete");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  const mockDb = (options: { writeGrant?: boolean; drift?: boolean; bypassRls?: boolean; badKey?: boolean; mutateStatic?: () => void } = {}) => {
+    const commands: string[] = [];
+    let title = "Published";
+    const client = {
+      async query(sql: string, args?: unknown[]) {
+        commands.push(sql);
+        if (sql.startsWith("BEGIN") || sql.startsWith("SET LOCAL") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+        if (sql.includes("current_user AS role")) return { rows: [{
+          role: "supabase_read_only_user", database: "postgres", read_only: "on",
+          isolation: "repeatable read", tx_snapshot: "5:5:", captured_at: "2026-11-14T10:00:00Z",
+        }] };
+        if (sql.includes("FROM pg_roles")) return { rows: [{
+          rolsuper: false, rolbypassrls: options.bypassRls !== false,
+          rolcreaterole: false, rolcreatedb: false, rolreplication: false,
+        }] };
+        if (sql.includes("to_regclass")) return { rows: [{
+          relkind: "r", sel: true, ins: Boolean(options.writeGrant), upd: false, del: false, trunc: false,
+        }] };
+        if (sql.includes("editorial.seo_governed_publication_evidence_v1()")) return {rows:[{evidence:restrictedFixture("2026-11-14T10:00:00.000Z")}]};
+        if (sql.startsWith("SELECT txid_current_snapshot()")) return { rows: [{
+          tx_snapshot: options.drift ? "different" : "5:5:", captured_at: "2026-11-14T10:00:00Z",
+        }] };
+        if (sql.includes("to_jsonb(src)")) { options.mutateStatic?.(); return { rows:
+          sql.includes('"wk_articles"') && Number(args?.[1]) === 0
+            ? (options.badKey ? [{ row: { id: "a1", title } }, { row: { id: "a1", title } }] : [{ row: { id: "a1", title } }]) : [],
+        }; }
+        throw new Error("Unexpected source-scan SQL");
+      },
+    };
+    return { client, commands, change: () => { title = "Corrected"; } };
+  };
+
+  it("fingerprints source corrections and preserves one bounded repeatable-read transaction", async () => {
+    const root = fixture();
+    try {
+      const db = mockDb();
+      const first = await collectWithClient(db.client, { role: "supabase_read_only_user", repositoryRoot: root });
+      expect(first.sourceEpoch).toMatch(/^[a-f0-9]{64}$/);
+      expect(first.completeAllowlistScan).toBe(true);
+      expect(first.sourceAuthorityCoverage).toBe("review-required");
+      expect(first.publicationReceipt).toBe(false);
+      expect(first.publicationActivationAuthority).toBe(false);
+      expect(first.tables.articles.rowCount).toBe(1);
+      expect(Object.keys(first.surfaces)).toHaveLength(15);
+      expect(db.commands[0]).toContain("REPEATABLE READ READ ONLY");
+      expect(db.commands.at(-1)).toBe("COMMIT");
+      expect(JSON.stringify(first)).not.toContain("Published");
+      expect(stableSourceJson({ z: 1, a: { y: 2, b: 3 } }))
+        .toBe(stableSourceJson({ a: { b: 3, y: 2 }, z: 1 }));
+      db.change();
+      const corrected = await collectWithClient(db.client, { role: "supabase_read_only_user", repositoryRoot: root });
+      expect(corrected.sourceEpoch).not.toBe(first.sourceEpoch);
+      expect(SOURCE_SCAN_TABLES.length).toBe(46);
+      expect(SOURCE_SCAN_TABLES.find(d => d.name === "credit_governance")?.columns).toEqual(["credit_id", "public_safe", "credit_state"]);
+      expect(SOURCE_SCAN_TABLES.find(d => d.name === "playlist_versions")?.columns).toContain("cover_asset_id");
+      expect(SOURCE_SCAN_TABLES.some(d => d.table === "wk_guides" || d.table === "wk_resource_index")).toBe(false);
+      expect(SOURCE_SCAN_TABLES.some(d => d.schema === "public" && d.table === "guides")).toBe(true);
+      expect(SOURCE_SCAN_TABLES.some(d => d.schema === "editorial" && d.table === "resource_aliases")).toBe(true);
+      expect(SOURCE_SCAN_TABLES.some(d => d.schema === "public" && d.table === "wk_article_publication_snapshots")).toBe(true);
+      expect(SOURCE_SCAN_TABLES.some(d => d.schema === "editorial" && d.table === "article_versions")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unsafe credentials, write privileges, RLS-filtered readers and torn source snapshots", async () => {
+    const root = fixture();
+    const caFile = path.join(root, "approved-test-db-ca.pem");
+    // The ordering and expiry of Node's bundled roots vary by release.
+    // Select a valid synthetic test input without changing real TLS validation.
+    const fixtureNow = Date.now();
+    const fixtureCa = tls.rootCertificates.find(pem => {
+      const cert = new crypto.X509Certificate(pem);
+      return cert.ca && Date.parse(cert.validFrom) <= fixtureNow &&
+        fixtureNow < Date.parse(cert.validTo);
+    });
+    assert.ok(fixtureCa, "Node root store must contain a currently valid CA fixture");
+    writeFileSync(caFile, fixtureCa);
+    const env = {
+      WAKILISHA_SEO_SOURCE_PROJECT_REF: "pgzizndxdyhqmtyywjmt",
+      WAKILISHA_SEO_SOURCE_DB_HOST: "db.pgzizndxdyhqmtyywjmt.supabase.co",
+      WAKILISHA_SEO_SOURCE_DB_ROLE: "supabase_read_only_user",
+      WAKILISHA_SEO_SOURCE_DB_CA_FILE: caFile,
+      WAKILISHA_SEO_SOURCE_DATABASE_URL: "postgres://supabase_read_only_user:fixture@db.pgzizndxdyhqmtyywjmt.supabase.co/postgres",
+    };
+    expect(exactSourceEnvironment(env).config.ssl.rejectUnauthorized).toBe(true);
+    expect(exactSourceEnvironment(env).config.ssl.servername).toBe("db.pgzizndxdyhqmtyywjmt.supabase.co");
+    expect(exactSourceEnvironment(env).config.ssl.ca).toContain("BEGIN CERTIFICATE");
+    expect(() => exactSourceEnvironment({ ...env, WAKILISHA_SEO_SOURCE_DB_CA_FILE: "" })).toThrow("absolute path");
+    const bogusCa = path.join(root, "not-a-ca.pem");
+    writeFileSync(bogusCa, "untrusted certificate");
+    expect(() => exactSourceEnvironment({ ...env, WAKILISHA_SEO_SOURCE_DB_CA_FILE: bogusCa })).toThrow("Invalid database CA PEM");
+    expect(() => exactSourceEnvironment({ ...env, WAKILISHA_SEO_SOURCE_PROJECT_REF: "other" })).toThrow("Unapproved");
+    expect(() => exactSourceEnvironment({ ...env,
+      WAKILISHA_SEO_SOURCE_DB_ROLE: "supabase_etl_admin",
+      WAKILISHA_SEO_SOURCE_DATABASE_URL: env.WAKILISHA_SEO_SOURCE_DATABASE_URL.replaceAll("supabase_read_only_user", "supabase_etl_admin"),
+    })).toThrow("Unapproved");
+    expect(() => exactSourceEnvironment({ ...env, WAKILISHA_SEO_SOURCE_DATABASE_URL: env.WAKILISHA_SEO_SOURCE_DATABASE_URL + "?sslmode=no-verify" })).toThrow("no connection-string overrides");
+    try {
+      for (const options of [{ writeGrant: true }, { bypassRls: false }, { drift: true }]) {
+        const db = mockDb(options);
+        await expect(collectWithClient(db.client, {
+          role: "supabase_read_only_user", repositoryRoot: root,
+        })).rejects.toThrow();
+        expect(db.commands.at(-1)).toBe("ROLLBACK");
+        expect(db.commands).not.toContain("COMMIT");
+      }
+      let mutated = false;
+      const changed = mockDb({ mutateStatic: () => {
+        if (!mutated) { mutated = true; writeFileSync(path.join(root, "public/seo-prerender-routes.txt"), "changed"); }
+      } });
+      await expect(collectWithClient(changed.client, {
+        role: "supabase_read_only_user", repositoryRoot: root,
+      })).rejects.toThrow("Static route/code authority changed");
+      expect(changed.commands.at(-1)).toBe("ROLLBACK");
+      const badKey = mockDb({ badKey: true });
+      await expect(collectWithClient(badKey.client, {
+        role: "supabase_read_only_user", repositoryRoot: root,
+      })).rejects.toThrow("Duplicate adjacent canonical row key");
+      expect(badKey.commands.at(-1)).toBe("ROLLBACK");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
