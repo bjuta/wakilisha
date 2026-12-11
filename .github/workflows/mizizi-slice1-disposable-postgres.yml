@@ -22,6 +22,9 @@ on:
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
       - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
       - "scripts/acceptance/run-seo-governed-evidence-ci.sh"
+      - "scripts/control-plane/verify-public-music-identity-track-review-decision-authority-v1.sql"
+      - "scripts/acceptance/reviewed-distinct-recording-disposable.sql"
+      - "scripts/acceptance/run-reviewed-distinct-recording-ci.sh"
       - "scripts/acceptance/terms-versioned-acceptance-disposable.sql"
       - "scripts/acceptance/terms-real-auth-local.mjs"
       - "scripts/registry/agents/mizizi/runtime/**"
@@ -78,7 +81,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql'; then
+          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql'; then
+            bash scripts/acceptance/run-reviewed-distinct-recording-ci.sh "$BASE_SHA"
+          elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql'; then
             bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA"
           else
             supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor

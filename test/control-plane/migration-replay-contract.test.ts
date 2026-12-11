@@ -32,6 +32,8 @@ import {
   TERMS_CI_MARKERS,
   SEO_CI_REPLAY_PROOF_MODE,
   SEO_CI_MARKERS,
+  REGISTRY_CI_REPLAY_PROOF_MODE,
+  REGISTRY_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -101,6 +103,20 @@ describe(
         "SEO CI schema delta or separately identified operator behavior receipt missing");
       expect(validateDisposableCiReplayProof({...seoArgs,proof:{...seo,operator_behavior_receipt_url:""}})).toContain(
         "SEO CI schema delta or separately identified operator behavior receipt missing");
+      // Synthetic proof data only, not an accepted receipt.
+      const registryMigration="supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql";
+      const registry={...charts,proof_mode:REGISTRY_CI_REPLAY_PROOF_MODE,
+        migration_file:registryMigration,migration_sha256:"f0f5702f1b351a4499ce45a30c7a93f36ec184dcb5daa319afb34da5800e6f13",
+        schema_migration_head:"20261211142702",schema_migration_count:292,
+        ci_markers:[...REGISTRY_CI_MARKERS],verifier_file:"scripts/control-plane/verify-public-music-identity-track-review-decision-authority-v1.sql",
+        verifier_sha256:"8ae7570501ff716c566996a2baf9ef814234fe1a5e7b77ac2ec9642064ef253c",behavior_fixture_file:"scripts/acceptance/reviewed-distinct-recording-disposable.sql",behavior_fixture_sha256:"41f66e643f887d43e9075ef04d09c4c108264d04506e521593707b34c974a5c6",
+        generated_baseline_types_sha256:"3".repeat(64),generated_candidate_types_sha256:"3".repeat(64)};
+      const registryArgs={proof:registry,migrationFile:registryMigration,migrationSha256:registry.migration_sha256,baseMainSha:registry.base_main_sha};
+      expect(validateDisposableCiReplayProof(registryArgs)).toEqual([]);
+      expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,proof_mode:charts.proof_mode}})).toContain("Reviewed distinct Registry migration requires its own lifecycle CI markers");
+      expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,ci_markers:charts.ci_markers}})).toContain("disposable CI missing ordered independent replay/auth/storage/cleanup markers");
+      for(const drift of [{verifier_sha256:"0".repeat(64)},{behavior_fixture_sha256:"0".repeat(64)},{generated_candidate_types_sha256:"4".repeat(64)}])
+        expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,...drift}})).toContain("Registry CI exact verifier, fixture or unchanged schema evidence missing");
     });
     it("seals the exact owner-reported local replay without impersonating GitHub Actions", () => {
       const proof=JSON.parse(readFileSync(

@@ -159,3 +159,81 @@ begin
     'PUBLIC_MUSIC_IDENTITY_TRACK_REVIEW_DECISION_AUTHORITY_V1_PASS';
 end
 $verify$;
+
+
+-- Reviewed distinct-recording planner remains within the existing authority.
+do $distinct_verify$
+declare
+  v_planner text:=pg_get_functiondef('mizizi_private.track_slug_plan_v1(uuid)'::regprocedure);
+  v_grant text:=pg_get_functiondef('mizizi_private.issue_stewardship_execution_grant_v1(text,text,text)'::regprocedure);
+  v_execute text:=pg_get_functiondef('mizizi_private.execute_stewardship_operation_v2(uuid)'::regprocedure);
+  v_record text:=pg_get_functiondef('public.admin_record_public_music_identity_track_review_decision_v1(uuid,text,jsonb,text,text)'::regprocedure);
+  v_evidence text:=pg_get_functiondef('platform_private.reviewed_distinct_track_slug_evidence_v1(uuid,jsonb)'::regprocedure);
+  v_role text;
+begin
+  if v_planner not like '%v_reviewed_distinct is null and not v_candidate.strong_noise%'
+     or v_planner not like '%Track slug target collides inside the current primary-Artist scope.%'
+     or v_planner not like '%Track slug target collides inside a current Release scope.%'
+     or v_grant not like '%''reviewed_distinct'',v_reviewed_distinct%'
+     or v_execute not like '%Exact reviewed distinct-recording grant binding drifted.%'
+     or v_execute not like '%community_threads%'
+     or v_execute not like '%canonical_track_id=v_track_id::text%'
+     or v_record not like '%reviewedDistinctSlugEvidence%'
+     or v_evidence not like '%v_live_peer_ids is distinct from v_peer_ids%'
+     or v_evidence not like '%v_slug is distinct from v_expected_slug%'
+     or v_evidence not like '%Unreviewed same-slug Track peer exists.%' then
+    raise exception 'Reviewed distinct-recording planner authority drift';
+  end if;
+  foreach v_role in array array['anon','authenticated','service_role'] loop
+    if has_function_privilege(v_role,'platform_private.reviewed_distinct_track_slug_evidence_v1(uuid,jsonb)','EXECUTE')
+       or has_function_privilege(v_role,'mizizi_private.track_reviewed_distinct_slug_binding_v1(uuid)','EXECUTE') then
+      raise exception 'Private reviewed distinct evidence exposed to %',v_role;
+    end if;
+  end loop;
+  -- Negative behavior: nonexistent review must never yield evidence.
+  begin
+    perform platform_private.reviewed_distinct_track_slug_evidence_v1('00000000-0000-0000-0000-000000000000',
+      '{"canonicalSlug":"fake-project","semanticDistinction":"Unreviewed","releaseId":"00000000-0000-0000-0000-000000000000"}'::jsonb);
+    raise exception 'UNREVIEWED_EVIDENCE_ACCEPTED';
+  exception when insufficient_privilege then null;
+  end;
+  raise notice 'REVIEWED_DISTINCT_TRACK_SLUG_PLANNER_CONTRACT_PASS';
+end
+$distinct_verify$;
+
+-- Keep the historical distinct/no-write and duplicate finalization paths intact.
+do $reviewed_distinct_terminal_verify$
+declare
+  e text:=pg_get_functiondef('platform_private.public_music_identity_track_review_terminal_evidence_v1(uuid,uuid,uuid,uuid)'::regprocedure);
+  f text:=pg_get_functiondef('public.admin_finalize_public_music_identity_track_review_v1(uuid,uuid,uuid,uuid,text)'::regprocedure);
+  g text:=pg_get_functiondef('platform_private.guard_public_music_identity_track_review_resolution_v1()'::regprocedure);
+  x text:=pg_get_functiondef('mizizi_private.execute_stewardship_operation_v2(uuid)'::regprocedure);
+begin
+  if e not like '%Reviewed distinct finalization Track state drifted.%'
+     or e not like '%Exact verified reviewed distinct operation is required.%'
+     or e not like '%Distinct-recording finalization preserves canonical identity and accepts no mutation receipt.%'
+     or f not like '%v_decision.after_payload ? ''reviewedDistinctSlugEvidence''%'
+     or g not like '%reviewedDistinctSlugEvidence%'
+     or x not like '%post_track_state_fingerprint%' then
+    raise exception 'Reviewed distinct terminal authority drift';
+  end if;
+  raise notice 'REVIEWED_DISTINCT_TRACK_TERMINAL_CONTRACT_PASS';
+end $reviewed_distinct_terminal_verify$;
+
+-- Standalone distinct decisions must supply the existing terminal vocabulary
+-- from validated Registry evidence, never from additional caller fields.
+do $reviewed_distinct_payload_verify$
+declare
+  d text:=pg_get_functiondef('public.admin_record_public_music_identity_track_review_decision_v1(uuid,text,jsonb,text,text)'::regprocedure);
+begin
+  if d not like '%v_payload#>>''{reviewedDistinctSlugEvidence,primaryArtistSlug}''%'
+     or d not like '%''evidenceRecordingIdentityReviewId'',v_review.id%'
+     or d not like '%v_payload#>''{reviewedDistinctSlugEvidence,reviewedPeerIds}''%'
+     or d not like '%''evidenceFeaturedArtistSlugs'',(%'
+     or d not like '%''canonicalEntitiesChanged'',false%'
+     or d not like '%''reviewResolved'',false%'
+     or d not like '%''redirectMutation'',false%'
+     or d not like '%v_payload-array[''canonicalSlug'',''semanticDistinction'',''releaseId'']%'
+  then raise exception 'Standalone distinct terminal payload adapter drift'; end if;
+  raise notice 'REVIEWED_DISTINCT_TERMINAL_PAYLOAD_ADAPTER_PASS';
+end $reviewed_distinct_payload_verify$;
