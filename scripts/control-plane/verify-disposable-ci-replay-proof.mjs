@@ -55,6 +55,27 @@ export const SEO_CI_MARKERS = Object.freeze([
   "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS",
   "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS",
 ]);
+export const REGISTRY_CI_REPLAY_PROOF_MODE = "registry_reviewed_distinct_disposable_ci_clean_replay_v1";
+const REGISTRY_MIGRATION = "supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql";
+export const REGISTRY_CI_MARKERS = Object.freeze([
+  "WK_CI_NO_REMOTE_TARGET=PASS",
+  "REGISTRY_CI_EXACT_BASELINE_LEDGER=PASS",
+  "REGISTRY_CI_EXACT_CANDIDATE_LEDGER=PASS",
+  "REGISTRY_CI_PUBLIC_EDITORIAL_TYPES_UNCHANGED=PASS",
+  "REGISTRY_CI_PLANNER_VERIFIER=PASS",
+  "REGISTRY_BEHAVIOR_UNREVIEWED_REFUSED=PASS",
+  "REGISTRY_BEHAVIOR_PROJECT_AND_SLUG_DENIAL=PASS",
+  "REGISTRY_BEHAVIOR_TERMINAL_PAYLOAD=PASS",
+  "REGISTRY_BEHAVIOR_RECORDED_DECISION_AND_GRANT=PASS",
+  "REGISTRY_BEHAVIOR_STALE_EVIDENCE_REFUSED=PASS",
+  "REGISTRY_BEHAVIOR_EXECUTOR_VERIFIER_AND_PRESERVATION=PASS",
+  "REGISTRY_BEHAVIOR_REVIEW_FINALIZATION=PASS",
+  "REGISTRY_BEHAVIOR_IDEMPOTENT_REPLAY=PASS",
+  "REGISTRY_BEHAVIOR_ROLLBACK=PASS",
+  "REGISTRY_CI_EXACT_REVIEWED_BEHAVIOR=PASS",
+  "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS",
+  "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS"
+]);
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -76,7 +97,8 @@ export function isDisposableCiReplayProof(proof){
   return proof?.proof_mode===DISPOSABLE_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===CHARTS2_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===TERMS_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===REGISTRY_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -107,8 +129,22 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       !HEX64.test(proof?.generated_candidate_types_sha256??"") ||
       proof.generated_baseline_types_sha256===proof.generated_candidate_types_sha256))
     e.push("SEO CI schema delta or separately identified operator behavior receipt missing");
-  const expectedWorkflow = isCharts2 || isTerms || isSeo ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isRegistry = proof?.proof_mode===REGISTRY_CI_REPLAY_PROOF_MODE;
+  if(isRegistry && migrationFile!==REGISTRY_MIGRATION)
+    e.push("Registry CI evidence is limited to its exact migration");
+  if(migrationFile===REGISTRY_MIGRATION && !isRegistry)
+    e.push("Reviewed distinct Registry migration requires its own lifecycle CI markers");
+  if(isRegistry && (proof?.schema_migration_count!==292 ||
+      proof?.migration_sha256!=="f0f5702f1b351a4499ce45a30c7a93f36ec184dcb5daa319afb34da5800e6f13" ||
+      proof?.verifier_file!=="scripts/control-plane/verify-public-music-identity-track-review-decision-authority-v1.sql" ||
+      proof?.verifier_sha256!=="8ae7570501ff716c566996a2baf9ef814234fe1a5e7b77ac2ec9642064ef253c" ||
+      proof?.behavior_fixture_file!=="scripts/acceptance/reviewed-distinct-recording-disposable.sql" ||
+      proof?.behavior_fixture_sha256!=="41f66e643f887d43e9075ef04d09c4c108264d04506e521593707b34c974a5c6" ||
+      !HEX64.test(proof?.generated_baseline_types_sha256??"") ||
+      proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256))
+    e.push("Registry CI exact verifier, fixture or unchanged schema evidence missing");
+  const expectedWorkflow = isCharts2 || isTerms || isSeo || isRegistry ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
