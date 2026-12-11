@@ -9,7 +9,7 @@ BASE=${1:?exact pull request base required}
 test ! -e supabase/.temp/project-ref
 test -z "${SUPABASE_ACCESS_TOKEN:-}${SUPABASE_PROJECT_REF:-}${SUPABASE_DB_PASSWORD:-}${DATABASE_URL:-}${SUPABASE_DB_URL:-}"
 test "$(git diff --name-status "$BASE" HEAD -- supabase/migrations)" = "$(printf 'A\t%s' "$MIG")"
-test "$(sha256sum "$MIG" | cut -d' ' -f1)" = e3043f2ce92bb6e701af2d8a0883b3b56a549f746aa8287fcbc36c1b7a13bc6c
+test "$(sha256sum "$MIG" | cut -d' ' -f1)" = f770187fc96885ecb5ed2186c47b4a5cafa025ff6d47d9f5c97ac4f0a68fcb3f
 test "$(sha256sum "$VERIFY" | cut -d' ' -f1)" = 2165c4d7eb6182cda2e25dcc7e5bee18f33ed75620de7664ae382c2cfbb00e6e
 test -z "$(docker ps -a --filter 'name=^supabase_db_' --format '{{.Names}}')"
 test "$(supabase --version)" = 2.121.0
@@ -72,14 +72,26 @@ import assert from 'node:assert/strict';
 const root=process.argv[2];
 const read=p=>fs.readFileSync(p,'utf8');
 function withoutNewFunction(s) {
-  const start=s.indexOf('  editorial: {\n');
-  const end=s.indexOf('\n  public: {',start);
-  assert(start>=0 && end>start,'editorial schema missing');
-  const body=s.slice(start,end);
-  const re=/^      seo_governed_publication_evidence_v1:\s*\{\s*Args:\s*Record<PropertyKey, never>;?\s*Returns:\s*Json;?\s*\}\n/gm;
+  // Generator schema order is not authority. Locate the exact declaration
+  // inside editorial.Functions, then compare every other byte unchanged.
+  const database=/^export type Database = \{\r?\n([\s\S]*?)^\}/m.exec(s);
+  assert(database,'generated Database type missing');
+  const headers=[...database[1].matchAll(/^  ([a-zA-Z_][a-zA-Z_0-9]*): \{\r?$/gm)];
+  const editorial=headers.filter(m=>m[1]==='editorial');
+  assert.equal(editorial.length,1,'editorial schema missing; headers='+headers.map(m=>m[1]).join(','));
+  const header=editorial[0];
+  const start=header.index+header[0].length;
+  const end=headers[headers.indexOf(header)+1]?.index??database[1].length;
+  const body=database[1].slice(start,end);
+  const re=/^      seo_governed_publication_evidence_v1:[ \t]*\{\s*Args:\s*(?:Record<PropertyKey, never>|never);?\s*Returns:\s*Json;?\s*\}\r?\n/gm;
   const matches=[...body.matchAll(re)];
-  assert.equal(matches.length,1,'expected one generated private function declaration');
-  return s.slice(0,start)+body.replace(re,'')+s.slice(end);
+  assert.equal(matches.length,1,'expected one generated private function declaration in editorial');
+  const match=matches[0];
+  const section=[...body.slice(0,match.index).matchAll(/^    (Tables|Views|Functions|Enums|CompositeTypes): \{\r?$/gm)].at(-1);
+  assert.equal(section?.[1],'Functions','SEO declaration is not an editorial function');
+  const offset=database.index+database[0].indexOf('\n')+1+start+match.index;
+  assert.equal(s.slice(offset,offset+match[0].length),match[0],'schema declaration offset mismatch');
+  return s.slice(0,offset)+s.slice(offset+match[0].length);
 }
 assert.equal(withoutNewFunction(read(root+'/candidate.types.ts')),read(root+'/baseline.types.ts'),'unexpected local generated schema delta');
 assert.equal(withoutNewFunction(read('src/types/database.types.ts')),read(root+'/accepted.types.ts'),'unexpected committed schema delta');

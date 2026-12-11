@@ -135,7 +135,7 @@ END;
 $function$;
 ALTER FUNCTION editorial.seo_governed_publication_evidence_v1() OWNER TO postgres;
 REVOKE ALL ON FUNCTION editorial.seo_governed_publication_evidence_v1() FROM PUBLIC, anon, authenticated, service_role;
--- Local/disposable replay may not have the managed Production-only role.
+-- Local/disposable replay may not have the managed source-reader role.
 -- Missing role means no execution grant, never a fallback to a broader role.
 DO $grant$
 BEGIN

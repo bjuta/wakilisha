@@ -202,6 +202,19 @@ jobs:
         shell: bash
         run: node scripts/acceptance/mizizi-slice1-real-jwt-operator-ci.mjs
 
+      # The MIZIZI browser uses real Terms receipts for its synthetic users.
+      # Keep the independent Terms proof's exact empty-state contract.
+      - name: Start independent empty Auth and Terms proof database
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase stop --no-backup
+          test -z "$(docker ps -a --filter 'name=^supabase_db_' --format '{{.Names}}')"
+          test -z "$(docker volume ls --filter 'label=com.supabase.cli.project=wakilisha' --format '{{.Name}}')"
+          test ! -e supabase/.temp/project-ref
+          echo "WK_CI_MIZIZI_AUTH_FIXTURES_DESTROYED=PASS"
+          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
       - name: Verify real local Terms acceptance transport and account isolation
         shell: bash
         run: node scripts/acceptance/terms-real-auth-local.mjs

@@ -5,7 +5,7 @@
 import {createClient} from "@supabase/supabase-js";
 import {execFileSync,spawnSync} from "node:child_process";
 import {readFileSync,existsSync,readdirSync} from "node:fs";
-import {randomBytes,randomUUID} from "node:crypto";
+import {createHash,randomBytes,randomUUID} from "node:crypto";
 
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const assert=(v,code)=>{if(!v)throw new Error(code);};
@@ -413,12 +413,51 @@ async function main(){
  await verifyH38ExactGrantedWriterV1({sql:localSql,db,operator:first});
  console.log("WK_AUTH_H38_PRIOR_EXACT_GRANT_STALE_WRITER=PASS");
 
+ // The deployed Terms boundary now covers the Admin Studio. Admit only the
+ // exact committed release in this disposable database; the browser must
+ // explicitly accept it using its genuine JWT, never an administrative grant.
+ const declaration=/^export const TERMS_V2_RELEASE: TermsRelease \| null = (null|\{[^\r\n]+\});$/m
+  .exec(readFileSync("src/services/legal/termsRelease.ts","utf8"));
+ assert(declaration,"STOP_LOCAL_BROWSER_TERMS_RELEASE_DECLARATION");
+ const release=JSON.parse(declaration[1]);
+ if(release!==null){
+  const bytes=readFileSync("src/pages/terms/documents/terms-v2.0.json");
+  const doc=JSON.parse(bytes.toString("utf8"));
+  const digest=createHash("sha256").update(bytes).digest("hex");
+  assert(release.version==="2.0"&&doc.version===release.version&&
+   doc.operator==="WAKILISHA Creative Enterprises"&&
+   digest===release.documentSha256&&/^[0-9a-f]{64}$/.test(digest)&&
+   typeof release.effectiveAt==="string"&&
+   new Date(release.effectiveAt).toISOString()===release.effectiveAt,
+   "STOP_LOCAL_BROWSER_TERMS_RELEASE_BYTES");
+  assert(localSql("SELECT (SELECT count(*) FROM public.wk_legal_terms_versions)::text||'|'||"+
+   "(SELECT count(*) FROM public.wk_legal_terms_acceptances)::text;",db)==="0|0",
+   "STOP_LOCAL_BROWSER_TERMS_FIXTURE_NOT_EMPTY");
+  localSql("INSERT INTO public.wk_legal_terms_versions(version,document_sha256,operator_name,effective_at) "+
+   "VALUES ('2.0','"+digest+"','WAKILISHA Creative Enterprises','"+release.effectiveAt+"'::timestamptz);",db);
+  assert(localSql("SELECT count(*)::text FROM public.wk_legal_terms_versions WHERE "+
+   "version='2.0' AND document_sha256='"+digest+"' AND effective_at<=statement_timestamp();",db)==="1",
+   "STOP_LOCAL_BROWSER_TERMS_RELEASE_NOT_EFFECTIVE");
+ }
  // Real Admin Studio browser uses the exact same signed-in disposable users,
  // source-backed case and local Hold Writes history as the validated RPC test.
  const {verifyLocalHeadquartersBrowsersV1}=await import("./mizizi-slice1-real-browser-ci.mjs");
  await verifyLocalHeadquartersBrowsersV1({
-  api,anonKey:values.ANON_KEY,first,second,caseId,
+  api,anonKey:values.ANON_KEY,first,second,caseId,acceptTerms:release!==null,
  });
+ if(release!==null){
+  for(const identity of [first,second]){
+   const receipt=await identity.user.from("wk_legal_terms_acceptances")
+    .select("user_id,version,document_sha256,accepted_at").eq("version",release.version).single();
+   assert(!receipt.error&&receipt.data?.user_id===identity.id&&
+    receipt.data.version===release.version&&receipt.data.document_sha256===release.documentSha256&&
+    Date.parse(receipt.data.accepted_at)>=Date.parse(release.effectiveAt),
+    "STOP_LOCAL_BROWSER_EXPLICIT_TERMS_RECEIPT");
+  }
+  assert(localSql("SELECT count(*)::text FROM public.wk_legal_terms_acceptances;",db)==="2",
+   "STOP_LOCAL_BROWSER_TERMS_RECEIPT_COUNT");
+  console.log("WK_AUTH_MIZIZI_TWO_EXPLICIT_TERMS_RECEIPTS=PASS");
+ }
  console.log("WK_AUTH_DESKTOP_MOBILE_BROWSER_AND_AUDIT=PASS");
  const kept=localSql("SELECT (SELECT count(*) FROM mizizi_private.cases WHERE id='"+
   caseId+"'::uuid AND revision=2 AND case_state='in_progress' AND current_stage='research')::text||'|'||"+

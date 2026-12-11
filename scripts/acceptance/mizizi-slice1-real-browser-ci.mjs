@@ -8,13 +8,21 @@ import { createServer } from "vite";
 import { readFileSync } from "node:fs";
 
 const assert=(ok,code)=>{if(!ok)throw new Error(code);};
-async function signedIn(page,base,identity){
+async function signedIn(page,base,identity,{acceptTerms=false}={}){
  await page.goto(base+"/admin/login?next=%2Fadmin%2Freview%2Fmizizi",{
   waitUntil:"domcontentloaded",timeout:45000,
  });
  await page.getByRole("textbox",{name:"Admin email"}).fill(identity.email,{timeout:30000});
  await page.getByLabel("Password",{exact:true}).fill(identity.password,{timeout:30000});
  await page.getByRole("button",{name:"Enter Admin Studio"}).click();
+ if(acceptTerms){
+  // Only for the initial synthetic users. Returning sessions must be
+  // admitted by persisted receipts, not a second click or bypass.
+  await page.getByRole("heading",{name:"Our Terms and Conditions"}).waitFor({
+   state:"visible",timeout:45000,
+  });
+  await page.getByRole("button",{name:"Accept Terms and continue",exact:true}).click({timeout:30000});
+ }
  await page.locator("[data-wk-mizizi-durable-cases]").waitFor({
   state:"visible",timeout:45000,
  });
@@ -64,7 +72,7 @@ async function mobileOverflow(page){
   "STOP_BROWSER_MOBILE_HEADQUARTERS_HORIZONTAL_OVERFLOW");
 }
 export async function verifyLocalHeadquartersBrowsersV1({
- api,anonKey,first,second,caseId,
+ api,anonKey,first,second,caseId,acceptTerms=false,
 }){
  assert(process.env.GITHUB_ACTIONS==="true"&&
   process.env.GITHUB_EVENT_NAME==="pull_request"&&
@@ -91,8 +99,8 @@ export async function verifyLocalHeadquartersBrowsersV1({
    viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
   try{
    const desk=await desktop.newPage(),phone=await mobile.newPage();
-   await signedIn(desk,base,first);
-   await signedIn(phone,base,second);
+   await signedIn(desk,base,first,{acceptTerms});
+   await signedIn(phone,base,second,{acceptTerms});
    await desk.getByRole("button",{name:"View Recorded Case Journal"}).click();
    const actual=desk.locator('section[aria-label="Immutable case event timeline"]');
    await actual.getByText("Revision 2").waitFor({timeout:30000});
