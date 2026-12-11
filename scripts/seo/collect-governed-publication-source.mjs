@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validatePublicationEvidence, restrictedSurfaceRef } from './governed-publication-evidence.mjs';
 
 const ORIGIN = 'https://wakilisha.africa';
 const PROJECT = 'pgzizndxdyhqmtyywjmt';
@@ -86,6 +87,8 @@ const STATIC_INPUTS = Object.freeze([
   'scripts/seo/assemble-governed-publication-projection.mjs',
   'scripts/seo/collect-governed-publication-source.mjs',
   'scripts/seo/collect-governed-managed-sql.mjs',
+  'scripts/seo/governed-publication-evidence.mjs',
+  'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql',
   'supabase/functions/seo-sitemap-admin/index.ts',
 ]);
 
@@ -227,18 +230,24 @@ async function collectWithClient(client,{role,repositoryRoot,now}={}) {
     const budget={queries:0,rows:0,startedAt:Date.now()};
     const tables={};
     for (const d of DEFINITIONS) tables[d.name]=await scanTable(client,d,budget);
+    if (++budget.queries>MAX_QUERIES) fail('Source scan query budget exhausted');
+    const restricted=await client.query('SELECT editorial.seo_governed_publication_evidence_v1() AS evidence');
+    if (restricted.rows.length!==1) fail('Missing restricted publication evidence');
     const finish=await client.query('SELECT txid_current_snapshot()::text AS tx_snapshot, clock_timestamp()::text AS captured_at');
     if (finish.rows.length!==1 || finish.rows[0].tx_snapshot!==evidence.tx_snapshot) fail('Lost repeatable-read transaction snapshot');
+    const capturedAt=new Date(finish.rows[0].captured_at).toISOString();
+    if (now!==undefined && now!==capturedAt) fail('Source capture time must match database time');
+    const publicationEvidence=validatePublicationEvidence(restricted.rows[0].evidence,capturedAt);
     if (staticEvidence(root).digest!==staticFiles.digest) fail('Static route/code authority changed during source scan');
     await client.query('COMMIT'); begun=false;
     const surfaces={};
     for (const surface of SURFACES) {
       const refs=DEFINITIONS.filter(d=>d.surfaces.includes(surface)).map(d=>({table:d.schema+'.'+d.table,rowCount:tables[d.name].rowCount,digest:tables[d.name].digest}));
       if (surface==='static' || surface==='briefings' || surface==='taxonomy') refs.push({table:'repository.static-SEO-authority',...staticFiles});
-      surfaces[surface]={rowCount:refs.reduce((n,x)=>n+x.rowCount,0),digest:digest(stableJson(refs)),tableCount:refs.length};
+      surfaces[surface]={rowCount:refs.reduce((n,x)=>n+x.rowCount,0),digest:digest(stableJson([...refs,...restrictedSurfaceRef(publicationEvidence,surface)])),tableCount:refs.length};
     }
     const sourceEpoch=digest(stableJson({project:PROJECT,surfaces}));
-    return {format:1,kind:'wakilisha-governed-source-scan',origin:ORIGIN,projectRef:PROJECT,readOnly:true,isolation:'repeatable read',databaseRole:role,transactionSnapshot:evidence.tx_snapshot,sourceEpoch,capturedAt:now||new Date(finish.rows[0].captured_at).toISOString(),tables,surfaces,static:staticFiles,queryCount:budget.queries,rowCount:budget.rows,completeAllowlistScan:true,sourceAuthorityCoverage:'review-required',publicationReceipt:false,publicationActivationAuthority:false};
+    return {format:1,kind:'wakilisha-governed-source-scan',origin:ORIGIN,projectRef:PROJECT,readOnly:true,isolation:'repeatable read',databaseRole:role,transactionSnapshot:evidence.tx_snapshot,sourceEpoch,capturedAt,publicationEvidence,tables,surfaces,static:staticFiles,queryCount:budget.queries,rowCount:budget.rows,completeAllowlistScan:true,sourceAuthorityCoverage:'review-required',publicationReceipt:false,publicationActivationAuthority:false};
   } catch (err) {
     if (begun) {try {await client.query('ROLLBACK');} catch { /* no output on failed transaction */ }}
     throw err;

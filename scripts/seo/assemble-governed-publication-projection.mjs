@@ -6,6 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { verifyManagedScan, validateReplay } from "./collect-governed-managed-sql.mjs";
+import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 
 const SITE = "https://wakilisha.africa";
 const HEX = /^[a-f0-9]{64}$/;
@@ -123,9 +124,11 @@ function validPublicPath(p) {
     !/^\/(?:admin|auth|settings|preview|following|messages|profile)(?:\/|$)/.test(p);
 }
 
-function assemble({first,second,metaCapture,articleCapture,acceptedManifest,secondSha}) {
+function assemble({first,second,metaCapture,articleCapture,acceptedManifest,secondSha,now=Date.now()}) {
   scanReceipt(first,"first"); scanReceipt(second,"second");
-  validateReplay(first,second);
+  const replay=validateReplay(first,second);
+  if (now<time(second.capturedAt,"second")) fail("Assembly clock precedes second capture");
+  assertPublicationFresh(replay.validUntil,now);
   const article=verifyManagedMagazineEvidence(articleCapture);
   const metatime=time(metaCapture.capturedAt,"metadata");
   const articletime=time(article.capturedAt,"magazine");
@@ -182,7 +185,9 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
     }
   }
   return {
-    format:1,origin:SITE,complete:true,
+    format:2,origin:SITE,complete:true,
+    publicationEvidenceProtocol:PUBLICATION_EVIDENCE_PROTOCOL,
+    sourceEvidenceValidUntil:replay.validUntil,
     capturedAt:second.capturedAt,
     sourceEpoch:second.sourceEpoch,sourceScanSha256:secondSha,
     metadata,articles:stories,

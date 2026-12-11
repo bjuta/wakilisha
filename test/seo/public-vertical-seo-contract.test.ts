@@ -1,5 +1,5 @@
 import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
-import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay } from "../../scripts/seo/collect-governed-managed-sql.mjs";
+import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -136,6 +136,11 @@ describe("bounded, immutable Magazine publication onto accepted static HTML", ()
   });
 });
 
+function restrictedFixture(capturedAt: string, peopleDigest = "a".repeat(64), playlistDigest = "b".repeat(64), validUntil?: string) {
+  return {protocol:"wk-seo-publication-evidence-v1",observedAt:capturedAt.replace("Z","000Z"),
+    validUntil:validUntil ?? new Date(Date.parse(capturedAt)+900000).toISOString().replace("Z","000Z"),
+    people:{count:1,digest:peopleDigest},playlists:{count:1,digest:playlistDigest},publicationActivationAuthority:false};
+}
 describe("governed offline SEO projection and selected Article image authority", () => {
   it("assembles public route membership only between identical managed source epochs", () => {
     const metadata: Record<string, Record<string, unknown>> = {};
@@ -151,7 +156,8 @@ describe("governed offline SEO projection and selected Article image authority",
       sourceId:snapshotId,image:hero};
     const scan=verifyManagedEvidence({
       protocol:MANAGED_SCAN_FORMAT,projectRef:"pgzizndxdyhqmtyywjmt",
-      role:"supabase_read_only_user",transactionReadOnly:"on",isolation:"read committed",
+      role:"supabase_read_only_user",transactionReadOnly:"on",isolation:"repeatable read",
+      publicationEvidence:restrictedFixture("2026-11-22T09:00:00.000Z"),
       capturedAt:"2026-11-22T09:00:00.000Z",transactionSnapshot:"11:11:",
       roleFlags:{superuser:false,bypassRls:true,createRole:false,createDb:false,replication:false},
       tables:SOURCE_SCAN_TABLES.map(d=>({
@@ -173,7 +179,7 @@ describe("governed offline SEO projection and selected Article image authority",
         dek:"Public editorial description",author:"Hafare Segelan",date:"2026-11-22",
       }],
     }};
-    const opts={first:scan,second:{...scan,capturedAt:"2026-11-22T09:05:00.000Z"},
+    const opts={first:scan,second:{...scan,capturedAt:"2026-11-22T09:05:00.000Z"},now:Date.parse("2026-11-22T09:06:00.000Z"),
       metaCapture,articleCapture,acceptedManifest:baseline,secondSha:"e".repeat(64)};
     const readOnlySql=managedMagazineSql();
     expect(readOnlySql).toContain("FROM public.wk_article_publication_snapshots");
@@ -192,6 +198,9 @@ describe("governed offline SEO projection and selected Article image authority",
     expect(assembled.articles).toHaveLength(1);
     expect(assembled.metadata[route].image).toBe(hero);
     expect(assembled.sourceEpoch).toBe(sourceEpoch);
+    expect(assembled.format).toBe(2);
+    expect(assembled.sourceEvidenceValidUntil).toBe("2026-11-22T09:15:00.000000Z");
+    expect(()=>assembleGovernedProjection({...opts,now:Date.parse("2026-11-22T09:15:00.000Z")})).toThrow("expired");
     expect(assembled.publicationActivationAuthority).toBe(false);
     const forgedTables={...scan.tables, unrelated:scan.tables.articles};
     delete forgedTables.articles;
@@ -258,6 +267,21 @@ describe("governed offline SEO projection and selected Article image authority",
         WAKILISHA_APPROVED_SOURCE_EPOCH: source.sourceEpoch,
         WAKILISHA_APPROVED_SOURCE_SCAN_SHA256: source.sourceScanSha256,
       };
+      const capturedAt=new Date(Date.now()-1000).toISOString();
+      const fresh={...source,format:2,capturedAt,publicationActivationAuthority:false,
+        generatedFrom:"managed-source-replay-and-readonly-publication-projections",
+        publicationEvidenceProtocol:"wk-seo-publication-evidence-v1",
+        sourceEvidenceValidUntil:new Date(Date.now()+60000).toISOString().replace("Z","000Z")};
+      const readPinned=(value:unknown)=>{
+        const bytes=JSON.stringify(value);
+        writeFileSync(filename,bytes);
+        return readGovernedOfflineProjection({...inputs,WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256:crypto.createHash("sha256").update(bytes).digest("hex")});
+      };
+      expect(readPinned(fresh).format).toBe(2);
+      expect(()=>readPinned({...fresh,sourceEvidenceValidUntil:"2026-01-01T00:00:00.000000Z"})).toThrow("expired");
+      expect(()=>readPinned({...fresh,format:1})).toThrow("recapture");
+      expect(()=>readPinned({...fresh,publicationEvidenceProtocol:undefined})).toThrow("Missing restricted");
+      writeFileSync(filename,data);
       const accepted = readGovernedOfflineProjection(inputs);
       expect(accepted.articles).toHaveLength(1);
       const legacy = fixture();
@@ -1146,7 +1170,8 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
     expect(sql).toContain("LIMIT 20001");
     expect(sql).toContain('FROM "public"."wk_articles"');
     expect(sql).toContain('FROM "editorial"."resources"');
-    expect(sql).toContain("pg-jsonb-row-sha256-v2");
+    expect(sql).toContain("pg-jsonb-row-sha256-v3");
+    expect(sql).toContain("editorial.seo_governed_publication_evidence_v1()");
     expect(sql).not.toContain("service_role");
     expect(sql).not.toMatch(/\\b(?:INSERT INTO|UPDATE .* SET|DELETE FROM|DROP TABLE|TRUNCATE TABLE)\\b/i);
     expect(managedSourceSql()).toBe(sql);
@@ -1158,7 +1183,7 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
     expect(sql).not.toContain('FROM "messaging".');
   });
 
-  it("rejects forged, incomplete, writable, over-budget and duplicate managed fingerprints", () => {
+  it("rejects forged, incomplete, writable, over-budget and duplicate managed fingerprints", async () => {
     const root = fixture();
     try {
       const make = () => ({
@@ -1166,7 +1191,8 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
         projectRef: "pgzizndxdyhqmtyywjmt",
         role: "supabase_read_only_user",
         transactionReadOnly: "on",
-        isolation: "read committed",
+        isolation: "repeatable read",
+        publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z"),
         capturedAt: "2026-11-22T12:00:00.000Z",
         transactionSnapshot: "11:11:",
         roleFlags: {
@@ -1186,7 +1212,7 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       });
       const accepted = verifyManagedEvidence({ evidence: make() }, root);
       expect(accepted.queryCount).toBe(1);
-      expect(accepted.protocol).toBe("pg-jsonb-row-sha256-v2");
+      expect(accepted.protocol).toBe("pg-jsonb-row-sha256-v3");
       expect(accepted.tables.articles.rowCount).toBe(1);
       expect(accepted.rowCount).toBe(1);
       expect(accepted.sourceEpoch).toMatch(/^[a-f0-9]{64}$/);
@@ -1215,10 +1241,42 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       expect(() => validateReplay(accepted, governedCorrection)).toThrow("state changed during replay");
       expect(() => validateReplay(accepted,{...replay,sourceEpoch:"b".repeat(64)}))
         .toThrow("source epoch mismatch");
-      expect(() => validateReplay(accepted,{...replay,capturedAt:"2026-11-22T12:20:00.000Z"}))
+      expect(() => validateReplay(accepted,{...replay,capturedAt:"2026-11-22T12:20:00.000Z",publicationEvidence:restrictedFixture("2026-11-22T12:20:00.000Z")}))
         .toThrow("too far apart");
 
 
+      const readCommitted=make(); readCommitted.isolation="read committed";
+      expect(()=>verifyManagedEvidence(readCommitted,root)).toThrow("repeatable snapshot");
+      const missingEvidence={...make(),publicationEvidence:undefined};
+      expect(()=>verifyManagedEvidence(missingEvidence,root)).toThrow("restricted evidence envelope");
+      const personChange=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","d".repeat(64))},root);
+      expect(personChange.surfaces.people.digest).not.toBe(accepted.surfaces.people.digest);
+      expect(personChange.surfaces.playlists.digest).toBe(accepted.surfaces.playlists.digest);
+      const playlistChange=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","a".repeat(64),"e".repeat(64))},root);
+      expect(playlistChange.surfaces.playlists.digest).not.toBe(accepted.surfaces.playlists.digest);
+      expect(playlistChange.surfaces.people.digest).toBe(accepted.surfaces.people.digest);
+      expect(playlistChange.surfaces.charts.digest).toBe(accepted.surfaces.charts.digest);
+      const early=verifyManagedEvidence({...make(),publicationEvidence:restrictedFixture("2026-11-22T12:00:00.000Z","a".repeat(64),"b".repeat(64),"2026-11-22T12:00:30.000000Z")},root);
+      expect(()=>validateReplay(early,replay)).toThrow("expired");
+      const transportCommands: string[]=[];
+      const transport={async query(sql:string) {
+        transportCommands.push(sql);
+        if (sql===managedSourceSql()) return {rows:[{evidence:make()}]};
+        if (sql.startsWith("SELECT txid_current_snapshot()")) return {rows:[{snapshot:"11:11:",captured_at:"2026-11-22T12:00:01.000Z"}]};
+        return {rows:[]};
+      }};
+      expect((await collectManagedWithClient(transport,root)).sourceEpoch).toBe(accepted.sourceEpoch);
+      expect(transportCommands[0]).toContain("REPEATABLE READ READ ONLY");
+      expect(transportCommands.at(-1)).toBe("COMMIT");
+      const rejectedCommands: string[]=[];
+      const wrongSnapshot={async query(sql:string) {
+        rejectedCommands.push(sql);
+        if (sql===managedSourceSql()) return {rows:[{evidence:make()}]};
+        if (sql.startsWith("SELECT txid_current_snapshot()")) return {rows:[{snapshot:"wrong",captured_at:"2026-11-22T12:00:01.000Z"}]};
+        return {rows:[]};
+      }};
+      await expect(collectManagedWithClient(wrongSnapshot,root)).rejects.toThrow("Lost repeatable-read");
+      expect(rejectedCommands.at(-1)).toBe("ROLLBACK");
       const denied = make();
       denied.role = "postgres";
       expect(() => verifyManagedEvidence(denied, root)).toThrow("role");
@@ -1258,6 +1316,7 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
         if (sql.includes("to_regclass")) return { rows: [{
           relkind: "r", sel: true, ins: Boolean(options.writeGrant), upd: false, del: false, trunc: false,
         }] };
+        if (sql.includes("editorial.seo_governed_publication_evidence_v1()")) return {rows:[{evidence:restrictedFixture("2026-11-14T10:00:00.000Z")}]};
         if (sql.startsWith("SELECT txid_current_snapshot()")) return { rows: [{
           tx_snapshot: options.drift ? "different" : "5:5:", captured_at: "2026-11-14T10:00:00Z",
         }] };
@@ -1307,7 +1366,16 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
   it("rejects unsafe credentials, write privileges, RLS-filtered readers and torn source snapshots", async () => {
     const root = fixture();
     const caFile = path.join(root, "approved-test-db-ca.pem");
-    writeFileSync(caFile, tls.rootCertificates[0]);
+    // The ordering and expiry of Node's bundled roots vary by release.
+    // Select a valid synthetic test input without changing real TLS validation.
+    const fixtureNow = Date.now();
+    const fixtureCa = tls.rootCertificates.find(pem => {
+      const cert = new crypto.X509Certificate(pem);
+      return cert.ca && Date.parse(cert.validFrom) <= fixtureNow &&
+        fixtureNow < Date.parse(cert.validTo);
+    });
+    assert.ok(fixtureCa, "Node root store must contain a currently valid CA fixture");
+    writeFileSync(caFile, fixtureCa);
     const env = {
       WAKILISHA_SEO_SOURCE_PROJECT_REF: "pgzizndxdyhqmtyywjmt",
       WAKILISHA_SEO_SOURCE_DB_HOST: "db.pgzizndxdyhqmtyywjmt.supabase.co",

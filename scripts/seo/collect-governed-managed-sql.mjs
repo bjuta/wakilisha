@@ -7,10 +7,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPUTS } from "./collect-governed-publication-source.mjs";
+import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPUTS, exactEnvironment } from "./collect-governed-publication-source.mjs";
+import { validatePublicationEvidence, restrictedSurfaceRef, assertPublicationFresh, restrictedReplayDeadline } from "./governed-publication-evidence.mjs";
 
 const ORIGIN = "https://wakilisha.africa";
-const FORMAT = "pg-jsonb-row-sha256-v2";
+const FORMAT = "pg-jsonb-row-sha256-v3";
 const MAX_PER_TABLE = 20000;
 const MAX_TOTAL = 100000;
 const EXPECTED_ROLE = "supabase_read_only_user";
@@ -64,13 +65,14 @@ SELECT jsonb_build_object(
   'roleFlags',(SELECT jsonb_build_object('superuser',rolsuper,'bypassRls',rolbypassrls,
      'createRole',rolcreaterole,'createDb',rolcreatedb,'replication',rolreplication)
      FROM pg_roles WHERE rolname=current_user),
+  'publicationEvidence',editorial.seo_governed_publication_evidence_v1(),
   'tables',jsonb_build_array(${payloads.join(",\n    ")})
 ) AS evidence
 FROM ${joins};
 `;
 }
 
-function deriveManagedSurfaces(tables, staticFiles) {
+function deriveManagedSurfaces(tables, staticFiles, publicationEvidence) {
   const surfaces = {};
   for (const surface of SURFACES) {
     const refs = DEFINITIONS.filter(d=>d.surfaces.includes(surface))
@@ -79,7 +81,7 @@ function deriveManagedSurfaces(tables, staticFiles) {
       refs.push({table:"repository.static-SEO-authority",...staticFiles});
     surfaces[surface] = {
       rowCount:refs.reduce((n,x)=>n+x.rowCount,0),
-      digest:sha(stableJson(refs)),
+      digest:sha(stableJson([...refs,...restrictedSurfaceRef(publicationEvidence,surface)])),
       tableCount:refs.length,
     };
   }
@@ -94,6 +96,7 @@ function verifyManagedScan(scan) {
       scan.origin !== ORIGIN || scan.projectRef !== PROJECT || scan.protocol !== FORMAT ||
       scan.databaseRole !== EXPECTED_ROLE || scan.readOnly !== true ||
       scan.isolation !== "single-managed-readonly-statement" ||
+      !["repeatable read","serializable"].includes(scan.databaseIsolation) ||
       scan.completeAllowlistScan !== true || scan.sourceAuthorityCoverage !== "review-required" ||
       scan.publicationReceipt !== false || scan.publicationActivationAuthority !== false ||
       scan.queryCount !== 1 || scan.querySha256 !== sha(managedSourceSql()) ||
@@ -115,7 +118,8 @@ function verifyManagedScan(scan) {
     rows += record.rowCount;
   }
   if (rows > MAX_TOTAL || scan.rowCount !== rows) fail("Managed scan row count or budget mismatch");
-  const surfaces = deriveManagedSurfaces(scan.tables, scan.static);
+  const publicationEvidence=validatePublicationEvidence(scan.publicationEvidence,scan.capturedAt);
+  const surfaces = deriveManagedSurfaces(scan.tables, scan.static,publicationEvidence);
   if (!scan.surfaces || stableJson(scan.surfaces) !== stableJson(surfaces))
     fail("Managed scan surface fingerprints mismatch");
   if (scan.sourceEpoch !== sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces})))
@@ -139,6 +143,8 @@ function verifyManagedEvidence(raw, repositoryRoot) {
       record.role !== EXPECTED_ROLE || record.transactionReadOnly !== "on") {
     fail("Untrusted managed SQL protocol, role, project or read-only status");
   }
+  if (!["repeatable read","serializable"].includes(record.isolation)) fail("Managed source requires a read-only repeatable snapshot");
+  const publicationEvidence=validatePublicationEvidence(record.publicationEvidence,record.capturedAt);
   const flags = record.roleFlags;
   if (!flags || flags.superuser !== false || flags.bypassRls !== true ||
       flags.createRole !== false || flags.createDb !== false || flags.replication !== false) {
@@ -170,12 +176,12 @@ function verifyManagedEvidence(raw, repositoryRoot) {
 
   const root = fs.realpathSync(repositoryRoot);
   const staticFiles = staticEvidence(root);
-  const surfaces = deriveManagedSurfaces(tables, staticFiles);
+  const surfaces = deriveManagedSurfaces(tables, staticFiles,publicationEvidence);
   const sourceEpoch = sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces}));
   return {
     format:1,kind:"wakilisha-governed-source-scan",origin:ORIGIN,projectRef:PROJECT,
     protocol:FORMAT,readOnly:true,isolation:"single-managed-readonly-statement",
-    databaseRole:EXPECTED_ROLE,transactionSnapshot:record.transactionSnapshot,
+    databaseRole:EXPECTED_ROLE,databaseIsolation:record.isolation,transactionSnapshot:record.transactionSnapshot,publicationEvidence,
     sourceEpoch,capturedAt:record.capturedAt,tables,surfaces,static:staticFiles,
     querySha256:sha(managedSourceSql()),queryCount:1,rowCount:total,
     completeAllowlistScan:true,sourceAuthorityCoverage:"review-required",
@@ -189,13 +195,15 @@ function validateReplay(first, second) {
   const elapsed = Date.parse(second.capturedAt) - Date.parse(first.capturedAt);
   if (elapsed < 0 || elapsed > 15 * 60 * 1000)
     fail("Managed source replays are reversed or too far apart");
+  const validUntil=restrictedReplayDeadline(first.publicationEvidence,second.publicationEvidence);
+  assertPublicationFresh(validUntil,Date.parse(second.capturedAt));
   if (first.sourceEpoch !== second.sourceEpoch ||
       stableJson(first.tables) !== stableJson(second.tables) ||
       stableJson(first.surfaces) !== stableJson(second.surfaces) ||
       stableJson(first.static) !== stableJson(second.static)) {
     fail("Managed source state changed during replay");
   }
-  return {sourceEpoch:second.sourceEpoch,rows:second.rowCount,replayIntervalMs:elapsed,publicationActivationAuthority:false};
+  return {sourceEpoch:second.sourceEpoch,rows:second.rowCount,replayIntervalMs:elapsed,validUntil,publicationActivationAuthority:false};
 }
 
 function writeExclusive(file, value) {
@@ -208,10 +216,49 @@ function writeExclusive(file, value) {
   return sha(value);
 }
 
-function main() {
+async function collectManagedWithClient(client,repositoryRoot) {
+  const root=fs.realpathSync(repositoryRoot);
+  const before=staticEvidence(root);
+  let begun=false;
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'); begun=true;
+    await client.query("SET LOCAL statement_timeout = '6500ms'");
+    await client.query("SET LOCAL lock_timeout = '750ms'");
+    await client.query("SET LOCAL idle_in_transaction_session_timeout = '15000ms'");
+    const raw=await client.query(managedSourceSql());
+    const evidence=verifyManagedEvidence(raw.rows,root);
+    const finish=await client.query("SELECT txid_current_snapshot()::text AS snapshot, to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS captured_at");
+    if (finish.rows.length!==1 || finish.rows[0].snapshot!==evidence.transactionSnapshot) fail('Lost repeatable-read source snapshot');
+    assertPublicationFresh(evidence.publicationEvidence.validUntil,Date.parse(finish.rows[0].captured_at));
+    if (evidence.static.digest!==before.digest || staticEvidence(root).digest!==before.digest) fail('Static SEO sources changed during capture');
+    await client.query('COMMIT'); begun=false;
+    return evidence;
+  } catch (err) {
+    if (begun) {try {await client.query('ROLLBACK');} catch { /* fail closed */ }}
+    throw err;
+  }
+}
+async function main() {
   if (process.env.CI || process.env.GITHUB_ACTIONS)
     fail("Managed source execution/capture is forbidden in CI");
   const action = process.argv[2];
+  if (action === "--collect-repeatable" && process.argv.length === 4) {
+    if (process.env.VITE_PUBLIC_SUPABASE_URL==="http://localhost") fail("Production source capture forbidden in frontend build context");
+    const {config}=exactEnvironment(process.env);
+    const {default:pg}=await import('pg');
+    const client=new pg.Client(config);
+    try {
+      await client.connect();
+      const evidence=await collectManagedWithClient(client,process.cwd());
+      assertPublicationFresh(evidence.publicationEvidence.validUntil);
+      const digest=writeExclusive(process.argv[3],JSON.stringify(evidence,null,2)+"\n");
+      console.log("MANAGED_SOURCE_SCAN_SHA256="+digest);
+      console.log("MANAGED_SOURCE_EPOCH="+evidence.sourceEpoch);
+      console.log("MANAGED_SOURCE_ROWS="+evidence.rowCount);
+      console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
+    } finally {await client.end();}
+    return;
+  }
   if (action === "--emit-sql" && process.argv.length === 4) {
     const digest = writeExclusive(process.argv[3],managedSourceSql());
     console.log("MANAGED_SOURCE_SQL_SHA256="+digest);
@@ -229,6 +276,7 @@ function main() {
     let result;
     try { result = JSON.parse(resultText); } catch { fail("Invalid managed JSON result"); }
     const evidence = verifyManagedEvidence(result,process.cwd());
+    assertPublicationFresh(evidence.publicationEvidence.validUntil);
     // Static files must still be the source exact revision when evidence is persisted.
     if (evidence.static.digest !== staticEvidence(fs.realpathSync(process.cwd())).digest)
       fail("Static SEO sources changed during managed verification");
@@ -259,9 +307,9 @@ function main() {
     console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
     return;
   }
-  fail("Use --emit-sql /absolute/query.sql or --verify-replay FIRST.json SECOND.json or --verify-result /absolute/query.sql /absolute/result.json /absolute/scan.json");
+  fail("Use --collect-repeatable /absolute/scan.json or --emit-sql /absolute/query.sql or --verify-replay FIRST.json SECOND.json or --verify-result /absolute/query.sql /absolute/result.json /absolute/scan.json");
 }
-export {FORMAT,managedSourceSql,verifyManagedEvidence,verifyManagedScan,validateReplay};
+export {FORMAT,managedSourceSql,verifyManagedEvidence,verifyManagedScan,validateReplay,collectManagedWithClient};
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {main();} catch(error) {console.error(error instanceof Error?error.message:String(error)); process.exitCode=1;}
+  main().catch(error=>{console.error(error instanceof Error?error.message:String(error)); process.exitCode=1;});
 }
