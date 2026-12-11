@@ -13,7 +13,14 @@ test "$(sha256sum "$MIG" | cut -d' ' -f1)" = f770187fc96885ecb5ed2186c47b4a5cafa
 test "$(sha256sum "$VERIFY" | cut -d' ' -f1)" = 2165c4d7eb6182cda2e25dcc7e5bee18f33ed75620de7664ae382c2cfbb00e6e
 test -z "$(docker ps -a --filter 'name=^supabase_db_' --format '{{.Names}}')"
 test "$(supabase --version)" = 2.121.0
+# This exact-migration acceptance only: use the existing locked TypeScript
+# parser, rather than assuming the local generator's formatting.
+npm ci --ignore-scripts --no-audit --no-fund
+node -e 'require("node:assert/strict").equal(require("typescript").version,require("./package-lock.json").packages["node_modules/typescript"].version)'
 ROOT=$(mktemp -d)
+CAPTURE="${RUNNER_TEMP:?CI runner temp required}/wkseo-schema-delta"
+mkdir -m 700 "$CAPTURE"
+printf 'seo_schema_capture=true\n' >> "${GITHUB_OUTPUT:?CI step output required}"
 restore() {
   if [ -d "$ROOT/migrations" ]; then
     rmdir supabase/migrations
@@ -59,47 +66,92 @@ $role$;
 GRANT USAGE ON SCHEMA editorial TO supabase_read_only_user;
 GRANT supabase_read_only_user TO supabase_admin;
 SQL
-supabase gen types typescript --local --schema public,editorial > "$ROOT/baseline.types.ts"
+supabase gen types typescript --local --schema public,editorial > "$CAPTURE/baseline.types.ts"
 echo SEO_CI_EXACT_BASELINE_LEDGER=PASS
 restore
 supabase migration up --local
 ledger 291
-supabase gen types typescript --local --schema public,editorial > "$ROOT/candidate.types.ts"
-git show "$BASE:src/types/database.types.ts" > "$ROOT/accepted.types.ts"
-node --input-type=module - "$ROOT" <<'NODE'
+supabase gen types typescript --local --schema public,editorial > "$CAPTURE/candidate.types.ts"
+git show "$BASE:src/types/database.types.ts" > "$CAPTURE/accepted.types.ts"
+printf 'SEO_CI_COMMITTED_TYPES_SHA256=%s\n' "$(sha256sum src/types/database.types.ts | cut -d' ' -f1)"
+printf 'SEO_CI_GENERATED_BASELINE_SHA256=%s\n' "$(sha256sum "$CAPTURE/baseline.types.ts" | cut -d' ' -f1)"
+printf 'SEO_CI_GENERATED_CANDIDATE_SHA256=%s\n' "$(sha256sum "$CAPTURE/candidate.types.ts" | cut -d' ' -f1)"
+printf 'SEO_CI_REPLAY_HEAD=%s\n' "$(git rev-parse HEAD)"
+node --input-type=module - "$CAPTURE" <<'NODE'
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 const root=process.argv[2];
 const read=p=>fs.readFileSync(p,'utf8');
-function withoutNewFunction(s) {
-  // Generator schema order is not authority. Locate the exact declaration
-  // inside editorial.Functions, then compare every other byte unchanged.
-  const database=/^export type Database = \{\r?\n([\s\S]*?)^\}/m.exec(s);
-  assert(database,'generated Database type missing');
-  const headers=[...database[1].matchAll(/^  ([a-zA-Z_][a-zA-Z_0-9]*): \{\r?$/gm)];
-  const editorial=headers.filter(m=>m[1]==='editorial');
-  assert.equal(editorial.length,1,'editorial schema missing; headers='+headers.map(m=>m[1]).join(','));
-  const header=editorial[0];
-  const start=header.index+header[0].length;
-  const end=headers[headers.indexOf(header)+1]?.index??database[1].length;
-  const body=database[1].slice(start,end);
-  const re=/^      seo_governed_publication_evidence_v1:[ \t]*\{\s*Args:\s*(?:Record<PropertyKey, never>|never);?\s*Returns:\s*Json;?\s*\}\r?\n/gm;
-  const matches=[...body.matchAll(re)];
-  assert.equal(matches.length,1,'expected one generated private function declaration in editorial');
-  const match=matches[0];
-  const section=[...body.slice(0,match.index).matchAll(/^    (Tables|Views|Functions|Enums|CompositeTypes): \{\r?$/gm)].at(-1);
-  assert.equal(section?.[1],'Functions','SEO declaration is not an editorial function');
-  const offset=database.index+database[0].indexOf('\n')+1+start+match.index;
-  assert.equal(s.slice(offset,offset+match[0].length),match[0],'schema declaration offset mismatch');
-  return s.slice(0,offset)+s.slice(offset+match[0].length);
+const key='editorial.Functions.seo_governed_publication_evidence_v1';
+// Same syntax-tree declaration comparison as the accepted Terms verifier.
+function canonical(node,omit) {
+  if(node.parent&&ts.isPropertySignature(node.parent) && node.parent.name===node &&
+      (ts.isIdentifier(node)||ts.isStringLiteral(node))) return ['property-name',node.text];
+  if(ts.isIdentifier(node)||ts.isStringLiteral(node)||ts.isNumericLiteral(node)) return [node.kind,node.text];
+  const children=[];
+  ts.forEachChild(node,child=>{if(child!==omit)children.push(canonical(child,omit));});
+  return [node.kind,...children];
 }
-assert.equal(withoutNewFunction(read(root+'/candidate.types.ts')),read(root+'/baseline.types.ts'),'unexpected local generated schema delta');
-assert.equal(withoutNewFunction(read('src/types/database.types.ts')),read(root+'/accepted.types.ts'),'unexpected committed schema delta');
+function inspect(text) {
+  const source=ts.createSourceFile('schema.ts',text,ts.ScriptTarget.Latest,true);
+  assert.equal(source.parseDiagnostics.length,0,'invalid generated TypeScript');
+  const aliases=source.statements.filter(n=>ts.isTypeAliasDeclaration(n)&&n.name.text==='Database');
+  assert.equal(aliases.length,1,'expected one Database type');
+  assert(ts.isTypeLiteralNode(aliases[0].type),'Database must be a type literal');
+  const schemas=new Map(),map=new Map();
+  for(const schema of aliases[0].type.members) {
+    assert(ts.isPropertySignature(schema)&&schema.name&&ts.isTypeLiteralNode(schema.type),'invalid schema member');
+    const name=schema.name.text;
+    assert(typeof name==='string'&&!schemas.has(name),'duplicate or unnamed schema');
+    schemas.set(name,schema);
+    if(name==='__InternalSupabase')continue;
+    const groups=new Set();
+    for(const group of schema.type.members) {
+      assert(ts.isPropertySignature(group)&&group.name&&group.type,'invalid schema group');
+      assert(!groups.has(group.name.text),'duplicate schema group');
+      groups.add(group.name.text);
+      if(!ts.isTypeLiteralNode(group.type)) {
+        assert(ts.isMappedTypeNode(group.type),'unexpected schema group shape');
+        continue;
+      }
+      for(const member of group.type.members) {
+        assert(ts.isPropertySignature(member)&&member.name,'invalid schema declaration');
+        const k=[name,group.name.text,member.name.text].join('.');
+        assert(!map.has(k),'duplicate schema declaration '+k);
+        map.set(k,{node:member,signature:JSON.stringify(canonical(member))});
+      }
+    }
+  }
+  assert.deepEqual([...schemas.keys()].filter(n=>n!=='__InternalSupabase').sort(),['editorial','public'],'unexpected generated schemas');
+  return {source,map};
+}
+function diff(a,b) {
+  return {added:[...b.map.keys()].filter(k=>!a.map.has(k)).sort(),
+    removed:[...a.map.keys()].filter(k=>!b.map.has(k)).sort(),
+    changed:[...a.map.keys()].filter(k=>b.map.has(k)&&a.map.get(k).signature!==b.map.get(k).signature).sort()};
+}
+const baseline=inspect(read(root+'/baseline.types.ts'));
+const candidate=inspect(read(root+'/candidate.types.ts'));
+const accepted=read(root+'/accepted.types.ts');
+const committed=read('src/types/database.types.ts');
+const old=inspect(accepted),next=inspect(committed);
+const expected={added:[key],removed:[],changed:[]};
+const localDelta=diff(baseline,candidate);
+const localSummary=Object.fromEntries(Object.entries(localDelta).map(([k,v])=>[k,v.length]));
+console.log('SEO_CI_GENERATED_SCHEMA_DELTA_COUNTS='+JSON.stringify(localSummary));
+if(candidate.map.has(key))console.log('SEO_CI_GENERATED_FUNCTION_DECLARATION='+candidate.map.get(key).node.getText().replace(/\s+/g,' '));
+assert.deepEqual(localDelta,expected,'unexpected same-generator schema declaration delta');
+assert.deepEqual(diff(old,next),expected,'unexpected committed schema declaration delta');
+assert.equal(next.map.get(key).signature,candidate.map.get(key).signature,'committed declaration differs from generator');
+// Stronger than per-declaration comparison: all other generated AST nodes stay unchanged.
+assert.equal(JSON.stringify(canonical(baseline.source)),JSON.stringify(canonical(candidate.source,candidate.map.get(key).node)),'unrelated generated syntax changed');
+assert.deepEqual(diff(old,baseline),diff(next,candidate),'pre-existing local/hosted declaration differences changed');
+const block='      seo_governed_publication_evidence_v1: {\n        Args: Record<PropertyKey, never>\n        Returns: Json\n      }\n';
+assert.equal(committed.split(block).length,2,'expected exact committed declaration');
+assert.equal(committed.replace(block,''),accepted,'accepted hosted type bytes changed outside new declaration');
+console.log('SEO_CI_SAME_GENERATOR_EXACT_FUNCTION_DELTA=PASS');
 NODE
-printf 'SEO_CI_COMMITTED_TYPES_SHA256=%s\n' "$(sha256sum src/types/database.types.ts | cut -d' ' -f1)"
-printf 'SEO_CI_GENERATED_BASELINE_SHA256=%s\n' "$(sha256sum "$ROOT/baseline.types.ts" | cut -d' ' -f1)"
-printf 'SEO_CI_GENERATED_CANDIDATE_SHA256=%s\n' "$(sha256sum "$ROOT/candidate.types.ts" | cut -d' ' -f1)"
-printf 'SEO_CI_REPLAY_HEAD=%s\n' "$(git rev-parse HEAD)"
 echo SEO_CI_EXACT_CANDIDATE_LEDGER_AND_SCHEMA_DELTA=PASS
 psql_local < "$VERIFY"
 test "$(psql_local -qAt -c 'SHOW cron.launch_active_jobs')" = off

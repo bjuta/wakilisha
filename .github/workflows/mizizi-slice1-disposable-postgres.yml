@@ -72,6 +72,7 @@ jobs:
           version: 2.121.0
 
       - name: Start disposable local database and replay migrations
+        id: replay
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -83,6 +84,17 @@ jobs:
             supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           fi
           echo "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS"
+
+      # Preserve actual schema output even when the migration-specific comparator stops.
+      # No artifact upload on unrelated migrations.
+      - name: Retain SEO same-generator schema evidence
+        if: ${{ always() && steps.replay.outputs.seo_schema_capture == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-generated-schema-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wkseo-schema-delta/*.types.ts
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify exact HTTP 409 operator RPC and sealed ACLs
         shell: bash
