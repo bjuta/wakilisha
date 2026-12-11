@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-09T09:26:01Z",
-  "typesSha256": "dff8dce8b190e048c16a4c3290caf4e61ac74914a6fd3fe2f8850a4718e5ee1b",
+  "generatedAt": "2026-12-11T08:44:45Z",
+  "typesSha256": "bcd85ee414b121175cbf4530ba5202ba1fc8bb6c20601a3c64812b3d46f75d4f",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 290,
-  "latestMigration": "20261208204026_terms_versioned_acceptance_v1.sql",
+  "migrationCount": 291,
+  "latestMigration": "20261210141458_seo_governed_publication_evidence.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "45f32d9a4168a057f6667aded7ad064126afb8cc",
-    "replayCandidateHeadSha": "8b12b479265d5e4959a3f18c8f3ceb32e71f654d",
-    "workflowRunId": 48270092277,
-    "migrationHead": "20261208204026"
+    "baseMainSha": "33429c406cd5c067da2f3e82bc65c6a4ca8b7d1a",
+    "replayCandidateHeadSha": "e293ec31b814d0e4e0ff114eeeca3fa641f22cdb",
+    "workflowRunId": 48746830009,
+    "migrationHead": "20261210141458"
   }
 }
