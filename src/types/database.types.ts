@@ -5795,6 +5795,10 @@ export type Database = {
         Args: { p_suggestion_id: string }
         Returns: undefined
       }
+      seo_governed_publication_evidence_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       source_content_fingerprint: {
         Args: { p_metadata: Json; p_registry_links: Json }
         Returns: string

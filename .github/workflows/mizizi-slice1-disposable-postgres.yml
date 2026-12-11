@@ -20,6 +20,8 @@ on:
       - "supabase/migrations/**"
       - "scripts/control-plane/verify-rnb18-stage1-replay-authority.sql"
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
+      - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
+      - "scripts/acceptance/run-seo-governed-evidence-ci.sh"
       - "scripts/acceptance/terms-versioned-acceptance-disposable.sql"
       - "scripts/acceptance/terms-real-auth-local.mjs"
       - "scripts/registry/agents/mizizi/runtime/**"
@@ -43,6 +45,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Prove there is no linked or credentialed Supabase target
         shell: bash
@@ -70,8 +73,15 @@ jobs:
 
       - name: Start disposable local database and replay migrations
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          set -euo pipefail
+          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql'; then
+            bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA"
+          else
+            supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          fi
           echo "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS"
 
       - name: Verify exact HTTP 409 operator RPC and sealed ACLs

@@ -39,6 +39,22 @@ export const TERMS_CI_MARKERS = Object.freeze([
   "WK_TERMS_AUTH_FIXTURES_REQUIRE_STACK_CLEANUP=PASS",
   "WK_CI_LOCAL_AUTH_USERS_MEMBERSHIPS_AND_VOLUMES_DESTROYED=PASS",
 ]);
+// SEO uses the existing SQL worker job with a same-generator schema delta.
+// Its separately reported local behavior acceptance is not claimed as CI.
+export const SEO_CI_REPLAY_PROOF_MODE = "seo_disposable_ci_clean_replay_v1";
+const SEO_MIGRATION = "supabase/migrations/20261210141458_seo_governed_publication_evidence.sql";
+export const SEO_CI_MARKERS = Object.freeze([
+  "WK_CI_NO_REMOTE_TARGET=PASS",
+  "SEO_CI_EXACT_BASELINE_LEDGER=PASS",
+  "SEO_CI_EXACT_CANDIDATE_LEDGER_AND_SCHEMA_DELTA=PASS",
+  "SEO_EVIDENCE_ACL_AND_REPLAY=PASS",
+  "SEO_EVIDENCE_TRANSACTION_FENCE=PASS",
+  "SEO_EVIDENCE_READ_ONLY_FENCE=PASS",
+  "SEO_EVIDENCE_APPLICATION_ROLE_DENIAL=PASS",
+  "SEO_CI_CANDIDATE_PRIVATE_EVIDENCE_SQL=PASS",
+  "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS",
+  "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS",
+]);
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -59,7 +75,8 @@ function git(args,{allowFailure=false}={}) {
 export function isDisposableCiReplayProof(proof){
   return proof?.proof_mode===DISPOSABLE_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===CHARTS2_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===TERMS_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===TERMS_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -78,8 +95,20 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
     e.push("Terms CI evidence is limited to its exact foundation migration");
   if(migrationFile===TERMS_MIGRATION && !isTerms)
     e.push("Terms foundation requires its own SQL and Auth CI markers");
-  const expectedWorkflow = isCharts2 || isTerms ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isSeo = proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE;
+  if(isSeo && migrationFile!==SEO_MIGRATION)
+    e.push("SEO CI evidence is limited to its exact migration");
+  if(migrationFile===SEO_MIGRATION && !isSeo)
+    e.push("SEO publication evidence requires its own SQL and schema delta CI markers");
+  if(isSeo && (proof?.schema_migration_count!==291 ||
+      proof?.verifier_file!=="scripts/control-plane/verify-seo-governed-publication-evidence.sql" ||
+      proof?.operator_behavior_receipt_url!=="https://github.com/bjuta/wakilisha/pull/1379#issuecomment-7598383331" ||
+      !HEX64.test(proof?.generated_baseline_types_sha256??"") ||
+      !HEX64.test(proof?.generated_candidate_types_sha256??"") ||
+      proof.generated_baseline_types_sha256===proof.generated_candidate_types_sha256))
+    e.push("SEO CI schema delta or separately identified operator behavior receipt missing");
+  const expectedWorkflow = isCharts2 || isTerms || isSeo ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
