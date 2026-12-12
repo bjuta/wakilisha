@@ -88,8 +88,17 @@ const STATIC_INPUTS = Object.freeze([
   'scripts/seo/collect-governed-publication-source.mjs',
   'scripts/seo/collect-governed-managed-sql.mjs',
   'scripts/seo/governed-publication-evidence.mjs',
+  'scripts/seo/governed-artifact-inventory.mjs',
+  'scripts/seo/verify-governed-publication.mjs',
+  'scripts/seo/restore-accepted-prerender.mjs',
+  'index.html',
+  'public/robots.txt',
+  'package.json',
   'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql',
   'supabase/functions/seo-sitemap-admin/index.ts',
+  'supabase/functions/_shared/seo-bounded-read.ts',
+  'supabase/functions/_shared/public-music-route.ts',
+  'supabase/functions/public-content-read/index.ts',
 ]);
 
 function fail(reason) { throw new Error('[governed-source-scan] ' + reason); }

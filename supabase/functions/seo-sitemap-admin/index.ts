@@ -1,4 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { fetchAllPages, requireExactSeoIds } from "../_shared/seo-bounded-read.ts";
+import { buildCanonicalTrackRoutes } from "../_shared/public-music-route.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -115,7 +117,7 @@ type SitemapItem = {
 };
 
 function uniqByLoc(items: SitemapItem[]) {
-  const seen = new Set<string>();
+  const seen = new Map<string, SitemapItem>();
   const out: SitemapItem[] = [];
 
   for (const item of items) {
@@ -124,8 +126,14 @@ function uniqByLoc(items: SitemapItem[]) {
     if (item.loc.includes("/preview/")) continue;
     if (item.loc.includes("/auth")) continue;
     if (item.loc.includes("/settings")) continue;
-    if (seen.has(item.loc)) continue;
-    seen.add(item.loc);
+    const previous = seen.get(item.loc);
+    if (previous) {
+      if (previous.source_table !== item.source_table || previous.source_id !== item.source_id || previous.url_type !== item.url_type) {
+        throw new Error("Conflicting canonical sitemap route identity: " + item.loc);
+      }
+      continue;
+    }
+    seen.set(item.loc, item);
     out.push(item);
   }
 
@@ -145,49 +153,6 @@ async function sha256(value: string) {
   const data = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(hash)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function fetchAllPages(
-  label: string,
-  loadPage: (
-    from: number,
-    to: number,
-  ) => PromiseLike<any>,
-) {
-  const pageSize = 1000;
-  const rows: any[] = [];
-
-  for (
-    let from = 0;
-    ;
-    from += pageSize
-  ) {
-    const to = from + pageSize - 1;
-    const { data, error } = await loadPage(
-      from,
-      to,
-    );
-
-    if (error) {
-      throw new Error(
-        `${label} pagination failed: ${
-          error.message || String(error)
-        }`,
-      );
-    }
-
-    const page = Array.isArray(data)
-      ? data
-      : [];
-
-    rows.push(...page);
-
-    if (page.length < pageSize) {
-      break;
-    }
-  }
-
-  return { data: rows };
 }
 
 async function fetchPublishedPlaylists(
@@ -283,6 +248,7 @@ async function fetchPublicPeople(
           .from("wk_resource_index")
           .select(
             "resource_id, canonical_path, updated_at",
+            { count: "exact" },
           )
           .eq(
             "resource_kind",
@@ -311,6 +277,7 @@ async function fetchPublicPeople(
             from,
             to,
           ),
+      "resource_id",
     );
 
   const rows: Record<string, unknown>[] = [];
@@ -724,11 +691,13 @@ function preferredOrderedArtist(
     : current;
 }
 
-async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<SitemapItem[]> {
+async function buildInternalItems(db: ReturnType<typeof createClient>) {
   const items: SitemapItem[] = [
     { loc: makeUrl("/"), url_type: "static" },
     { loc: makeUrl("/magazine"), url_type: "static" },
     { loc: makeUrl("/charts"), url_type: "static" },
+    { loc: makeUrl("/charts/methodology"), url_type: "static" },
+    { loc: makeUrl("/sitemap.html"), url_type: "static" },
     { loc: makeUrl("/artists"), url_type: "static" },
     { loc: makeUrl("/artist-studio"), url_type: "static" },
     { loc: makeUrl("/releases"), url_type: "static" },
@@ -764,7 +733,9 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
     authors,
     chartPrograms,
   ] = await Promise.all([
-    db.from("wk_article_publication_snapshots").select("id, article_id, version_id, slug, modified_at, published_at").eq("is_active", true).limit(5000),
+    fetchAllPages("Published Article sitemap authority unavailable", (from, to) =>
+      db.from("wk_article_publication_snapshots").select("id, article_id, version_id, slug, modified_at, published_at", { count: "exact" })
+        .eq("is_active", true).eq("wp_status", "publish").order("id", { ascending: true }).range(from, to)),
     fetchPublishedPlaylists(db),
     fetchPublicPeople(db),
     fetchPublicOrganizations(db),
@@ -773,7 +744,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
       (from, to) =>
         db
           .from("registry_artists")
-          .select("id, slug, updated_at")
+          .select("id, slug, updated_at", { count: "exact" })
           .eq("status", "active")
           .order("id", { ascending: true })
           .range(from, to),
@@ -783,7 +754,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
       (from, to) =>
         db
           .from("registry_releases")
-          .select("id, slug, metadata, updated_at")
+          .select("id, slug, metadata, updated_at", { count: "exact" })
           .in("status", ["active", "draft"])
           .order("id", { ascending: true })
           .range(from, to),
@@ -793,7 +764,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
       (from, to) =>
         db
           .from("registry_tracks")
-          .select("id, slug, updated_at")
+          .select("id, slug, title, updated_at", { count: "exact" })
           .eq("status", "active")
           .order("id", { ascending: true })
           .range(from, to),
@@ -804,11 +775,13 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
         db
           .from("registry_release_tracks")
           .select(
-            "release_id, track_id, track_number, disc_number",
+            "id, release_id, track_id, track_number, disc_number",
+            { count: "exact" },
           )
           .eq("status", "active")
           .order("release_id", { ascending: true })
           .order("track_id", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to),
     ),
     fetchAllPages(
@@ -817,11 +790,13 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
         db
           .from("registry_release_artists")
           .select(
-            "release_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
+            "id, release_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
+            { count: "exact" },
           )
           .in("status", ["active", "shadow"])
           .order("release_id", { ascending: true })
           .order("credit_order", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to),
     ),
     fetchAllPages(
@@ -830,21 +805,22 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
         db
           .from("registry_track_artists")
           .select(
-            "track_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
+            "id, track_id, artist_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
+            { count: "exact" },
           )
           .eq("status", "active")
           .order("track_id", { ascending: true })
           .order("credit_order", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to),
     ),
-    db.from("registry_genres").select("id, slug, updated_at").limit(1000),
-    db.from("registry_labels").select("id, slug, updated_at").limit(1000),
-    db.from("wk_guides").select("id, slug, updated_at, status").eq("status", "published").limit(2000),
-    db.from("registry_authors").select("id, slug, updated_at").limit(2000),
-    db.from("wk_chart_programs_v2").select("id, public_slug, market_slug, updated_at").limit(500),
+    fetchAllPages("registry_genres", (from, to) => db.from("registry_genres").select("id, slug, updated_at", { count: "exact" }).eq("status", "active").order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("registry_labels", (from, to) => db.from("registry_labels").select("id, slug, updated_at", { count: "exact" }).eq("status", "active").order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("wk_guides", (from, to) => db.from("wk_guides").select("id, slug, updated_at, status", { count: "exact" }).eq("status", "published").order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("registry_authors", (from, to) => db.from("registry_authors").select("id, slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("wk_chart_programs_v2", (from, to) => db.from("wk_chart_programs_v2").select("id, public_slug, market_slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
   ]);
 
-  if (articles.error) throw new Error("Published Article sitemap authority unavailable: " + articles.error.message);
   for (const row of articles.data ?? []) {
     items.push({
       loc: makeUrl(`/magazine/${row.slug}`),
@@ -1041,46 +1017,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
     );
   }
 
-  const trackArtistByTrackId =
-    new Map<string, OrderedArtistCandidate>();
-
-  for (const row of trackArtists.data ?? []) {
-    const trackId =
-      String(row.track_id || "").trim();
-    const slug =
-      String(row.artist_slug || "").trim();
-
-    if (
-      !trackId ||
-      !slug ||
-      !Boolean(row.is_primary)
-    ) {
-      continue;
-    }
-
-    const candidate: OrderedArtistCandidate = {
-      slug,
-      name:
-        String(
-          row.artist_name_text || slug,
-        ).trim(),
-      isPrimary: true,
-      creditOrder:
-        normalizedCreditOrder(
-          row.credit_order,
-        ),
-    };
-
-    trackArtistByTrackId.set(
-      trackId,
-      preferredOrderedArtist(
-        trackArtistByTrackId.get(
-          trackId,
-        ),
-        candidate,
-      ),
-    );
-  }
+  const trackArtistByTrackId = buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? []);
 
   for (const row of releases.data ?? []) {
     if (
@@ -1106,15 +1043,14 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
   for (const row of tracks.data ?? []) {
     const trackId = String(row.id);
     const linkedArtist = trackArtistByTrackId.get(trackId);
-    const artistSlug = String(linkedArtist?.slug || "").trim();
-
-    // A public Track without an active ordered MainArtist route authority is
-    // omitted from canonical discovery instead of being reconstructed from
-    // metadata strings.
-    if (!artistSlug) continue;
+    // The shared public resolver authority requires a bound MainArtist,
+    // semantic slug and a unique lookup in the selected Artist scope.
+    if (!linkedArtist) continue;
+    const artistSlug = linkedArtist.slug;
+    const semanticSlug = linkedArtist.semanticSlug;
 
     items.push({
-      loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`),
+      loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`),
       lastmod: dateOnly(row.updated_at),
       url_type: "track",
       source_table: "registry_tracks",
@@ -1167,7 +1103,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>): Promise<
     });
   }
 
-  return uniqByLoc(items);
+  return { items: uniqByLoc(items), releaseArtistByReleaseId, trackArtistByTrackId };
 }
 
 
@@ -1674,7 +1610,7 @@ function buildSeoMetadataEntry(
 
   if (sourceTable === "registry_tracks") {
     const trackTitle = firstText(row, ["title", "name", "display_title", "normalized_title"], ["title", "name", "display_title", "normalized_title"], last);
-    const artistName = firstText(row, ["artist", "artist_name", "primary_artist_name", "artists"], ["artist", "artist_name", "primary_artist_name", "artists"], relationshipArtist?.name || artist);
+    const artistName = relationshipArtist?.name || firstText(row, ["artist", "artist_name", "primary_artist_name", "artists"], ["artist", "artist_name", "primary_artist_name", "artists"], artist);
     const title = artistName ? `${trackTitle} by ${artistName}` : trackTitle;
     return {
       title,
@@ -1785,102 +1721,6 @@ function buildSeoMetadataEntry(
   };
 }
 
-async function buildRelationshipArtistMaps(db: ReturnType<typeof createClient>, releaseIds: string[], trackIds: string[]) {
-  const releaseArtistByReleaseId = new Map<string, OrderedArtistCandidate>();
-  const trackArtistByTrackId = new Map<string, OrderedArtistCandidate>();
-
-  if (releaseIds.length) {
-    const { data } = await db
-      .from("registry_release_artists")
-      .select("release_id, artist_slug, artist_name_text, is_primary, credit_order, status")
-      .in("release_id", Array.from(new Set(releaseIds)))
-      .in("status", ["active", "shadow"])
-      .limit(20000);
-
-    for (const row of data ?? []) {
-      const releaseId =
-        String(row.release_id || "").trim();
-      const slug =
-        String(row.artist_slug || "").trim();
-
-      if (!releaseId || !slug) continue;
-
-      const candidate: OrderedArtistCandidate = {
-        slug,
-        name:
-          String(
-            row.artist_name_text || slug,
-          ).trim(),
-        isPrimary:
-          Boolean(row.is_primary),
-        creditOrder:
-          normalizedCreditOrder(
-            row.credit_order,
-          ),
-      };
-
-      releaseArtistByReleaseId.set(
-        releaseId,
-        preferredOrderedArtist(
-          releaseArtistByReleaseId.get(
-            releaseId,
-          ),
-          candidate,
-        ),
-      );
-    }
-  }
-
-  if (trackIds.length) {
-    const { data } = await db
-      .from("registry_track_artists")
-      .select("track_id, artist_slug, artist_name_text, is_primary, credit_order, status")
-      .in("track_id", Array.from(new Set(trackIds)))
-      .in("status", ["active", "shadow"])
-      .limit(20000);
-
-    for (const row of data ?? []) {
-      const trackId =
-        String(row.track_id || "").trim();
-      const slug =
-        String(row.artist_slug || "").trim();
-
-      if (
-        !trackId ||
-        !slug ||
-        !Boolean(row.is_primary)
-      ) {
-        continue;
-      }
-
-      const candidate: OrderedArtistCandidate = {
-        slug,
-        name:
-          String(
-            row.artist_name_text || slug,
-          ).trim(),
-        isPrimary: true,
-        creditOrder:
-          normalizedCreditOrder(
-            row.credit_order,
-          ),
-      };
-
-      trackArtistByTrackId.set(
-        trackId,
-        preferredOrderedArtist(
-          trackArtistByTrackId.get(
-            trackId,
-          ),
-          candidate,
-        ),
-      );
-    }
-  }
-
-  return { releaseArtistByReleaseId, trackArtistByTrackId };
-}
-
 async function buildProviderImageMap(db: ReturnType<typeof createClient>, entityIds: string[]) {
   const uniqueIds = Array.from(new Set(entityIds.filter(Boolean)));
   const imageByEntityId = new Map<string, string>();
@@ -1889,27 +1729,27 @@ async function buildProviderImageMap(db: ReturnType<typeof createClient>, entity
   for (let index = 0; index < uniqueIds.length; index += chunkSize) {
     const chunk = uniqueIds.slice(index, index + chunkSize);
 
-    const { data, error } = await db
+    const { data } = await fetchAllPages("SEO provider image lookup", (from, to) => db
       .from("registry_provider_sources")
-      .select("entity_id, provider, raw_payload, metadata, status")
+      .select("id, entity_id, provider, raw_payload, metadata, status", { count: "exact" })
       .in("entity_id", chunk)
       .eq("status", "active")
-      .limit(10000);
-
-    if (error) {
-      console.warn(`SEO provider image lookup failed: ${error.message}`);
-      continue;
-    }
+      .order("id", { ascending: true })
+      .range(from, to));
 
     for (const row of data ?? []) {
       const entityId = String(row.entity_id || "").trim();
-      if (!entityId || imageByEntityId.has(entityId)) continue;
+      if (!entityId) throw new Error("SEO provider image source missing entity identity");
 
       const rawCandidate = imageCandidateFromUnknown(row.raw_payload);
       const metadataCandidate = imageCandidateFromUnknown(row.metadata);
       const candidate = rawCandidate || metadataCandidate;
 
-      if (candidate) imageByEntityId.set(entityId, candidate);
+      if (candidate) {
+        const previous = imageByEntityId.get(entityId);
+        if (previous && previous !== candidate) throw new Error("Conflicting SEO provider image candidates");
+        imageByEntityId.set(entityId, candidate);
+      }
     }
   }
 
@@ -1927,7 +1767,7 @@ async function fetchRowsById(db: ReturnType<typeof createClient>, table: string,
   if (!uniqueIds.length) return new Map<string, Record<string, unknown>>();
 
   const projection = SEO_METADATA_DETAIL_PROJECTIONS[table] || "*";
-  const batchSize = SEO_METADATA_DETAIL_PROJECTIONS[table] ? 250 : 5000;
+  const batchSize = 250;
   const rows: Record<string, unknown>[] = [];
 
   for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
@@ -1941,47 +1781,30 @@ async function fetchRowsById(db: ReturnType<typeof createClient>, table: string,
       throw new Error(`SEO metadata lookup failed closed for ${table}: ${error.message}`);
     }
 
-    rows.push(...(data || []));
+    rows.push(...requireExactSeoIds(table, batch, data));
   }
 
   return new Map(rows.map((row) => [String(row.id), row]));
 }
 
-async function fetchRowsBySlug(db: ReturnType<typeof createClient>, table: string, slugs: string[]) {
-  const uniqueSlugs = Array.from(new Set(slugs.filter(Boolean)));
-  if (!uniqueSlugs.length) return new Map<string, Record<string, unknown>>();
-
-  const { data, error } = await db.from(table).select("*").in("slug", uniqueSlugs).limit(5000);
-  if (error) {
-    console.warn(`SEO metadata slug lookup failed for ${table}: ${error.message}`);
-    return new Map<string, Record<string, unknown>>();
-  }
-
-  return new Map((data || []).map((row: any) => [String(row.slug), row as Record<string, unknown>]));
-}
-
 async function fetchSeoContentOverrideMap(db: ReturnType<typeof createClient>) {
-  const { data, error } = await db
+  const { data } = await fetchAllPages("SEO content overrides", (from, to) => db
     .from("seo_content_overrides")
-    .select("id, target_url, title, description, social_title, social_description, applied_at, updated_at, status")
+    .select("id, target_url, title, description, social_title, social_description, applied_at, updated_at, status", { count: "exact" })
     .eq("status", "active")
-    .limit(10000);
-
-  if (error) {
-    console.warn(`SEO content override lookup failed: ${error.message}`);
-    return new Map<string, SeoContentOverrideRow>();
+    .order("id", { ascending: true })
+    .range(from, to));
+  const overrides = new Map<string, SeoContentOverrideRow>();
+  for (const row of data as SeoContentOverrideRow[]) {
+    const route = normalizeOverridePath(row.target_url);
+    if (overrides.has(route)) throw new Error("Conflicting active SEO override for " + route);
+    overrides.set(route, row);
   }
-
-  return new Map(
-    (data || []).map((row: SeoContentOverrideRow) => [
-      normalizeOverridePath(row.target_url),
-      row,
-    ]),
-  );
+  return overrides;
 }
 
 async function buildSeoMetadataManifest(db: ReturnType<typeof createClient>) {
-  const items = await buildInternalItems(db);
+  const { items, releaseArtistByReleaseId, trackArtistByTrackId } = await buildInternalItems(db);
   const sourceIdsByTable = new Map<string, string[]>();
 
   for (const item of items) {
@@ -2003,18 +1826,6 @@ async function buildSeoMetadataManifest(db: ReturnType<typeof createClient>) {
     rowMaps.set(table, await fetchRowsById(db, table, ids));
   }
 
-  const artistSlugs = items
-    .map((item) => pathFromLoc(item.loc))
-    .map(slugFromArtistPath)
-    .filter(Boolean);
-  const artistRowsBySlug = await fetchRowsBySlug(db, "registry_artists", artistSlugs);
-
-  const relationshipMaps = await buildRelationshipArtistMaps(
-    db,
-    sourceIdsByTable.get("registry_releases") || [],
-    sourceIdsByTable.get("registry_tracks") || [],
-  );
-
   const allSourceIds = Array.from(
     new Set(Array.from(sourceIdsByTable.values()).flat().filter(Boolean))
   );
@@ -2025,29 +1836,28 @@ async function buildSeoMetadataManifest(db: ReturnType<typeof createClient>) {
 
   for (const item of items) {
     const pagePath = pathFromLoc(item.loc);
-    const artistSlug = slugFromArtistPath(pagePath);
     const rowFromId = item.source_table && item.source_id
       ? rowMaps.get(item.source_table)?.get(item.source_id) || null
       : null;
-    const rowFromSlug = item.source_table === "registry_artists" && artistSlug
-      ? artistRowsBySlug.get(artistSlug) || null
-      : null;
-    const row =
-      item.source_row ||
-      rowFromId ||
-      rowFromSlug ||
-      null;
+    const row = item.source_row || rowFromId || null;
+    if (item.source_table && item.source_id && !row) {
+      throw new Error("SEO metadata lookup failed closed: missing exact route source " + pagePath);
+    }
+    if (item.source_table === "wk_article_publication_snapshots" &&
+        (!row || row.is_active !== true || row.wp_status !== "publish" || makeUrl("/magazine/" + row.slug) !== item.loc)) {
+      throw new Error("Published Article SEO authority drifted during collection");
+    }
 
     const relationshipArtist = item.source_table === "registry_releases" && item.source_id
-      ? relationshipMaps.releaseArtistByReleaseId.get(item.source_id) || null
+      ? releaseArtistByReleaseId.get(item.source_id) || null
       : item.source_table === "registry_tracks" && item.source_id
-        ? relationshipMaps.trackArtistByTrackId.get(item.source_id) || null
+        ? trackArtistByTrackId.get(item.source_id) || null
         : null;
 
     const providerImage = item.source_id
       ? providerImageByEntityId.get(item.source_id) || null
       : null;
-    const artistSlugImage = rowFromSlug ? imageValue(rowFromSlug) : null;
+    const artistSlugImage = rowFromId ? imageValue(rowFromId) : null;
     const fallbackImage = item.source_table === "registry_artists"
       ? artistSlugImage || providerImage
       : providerImage;
@@ -2121,7 +1931,7 @@ Deno.serve(async (req) => {
     req.method === "GET" &&
     action === "xml_live"
   ) {
-    const items = await buildInternalItems(db);
+    const { items } = await buildInternalItems(db);
     return xml(buildXml(items), headers);
   }
 
@@ -2140,7 +1950,7 @@ Deno.serve(async (req) => {
   if (req.method === "GET" && action === "xml") {
     const snapshot = await latestSnapshot(db);
     if (!snapshot?.xml_content) {
-      const items = await buildInternalItems(db);
+      const { items } = await buildInternalItems(db);
       return xml(buildXml(items), headers);
     }
     return xml(String(snapshot.xml_content), headers);
@@ -2165,7 +1975,7 @@ Deno.serve(async (req) => {
     return json({ ok: true, data: result }, headers);
   }
 
-  const items = await buildInternalItems(db);
+  const { items } = await buildInternalItems(db);
   const xmlContent = buildXml(items);
   const hash = await sha256(xmlContent);
   const proResult = requestedAction === "generate_and_pro_update"

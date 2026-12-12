@@ -1,5 +1,8 @@
 import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
+import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
+import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
+import { INVENTORY_FILE, makeInventory, readInventory, auditInventory, renderRetirementLocations } from "../../scripts/seo/governed-artifact-inventory.mjs";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -400,6 +403,67 @@ describe("governed offline SEO projection and selected Article image authority",
     }
   });
 
+  it("materializes one full-source route inventory and restores it without inventing indexable paths", () => {
+    const root = mkdtempSync(path.join(tmpdir(),"wk-governed-materialization-"));
+    try {
+      const dist = path.join(root,"dist");
+      const accepted = path.join(root,"accepted");
+      mkdirSync(dist);
+      const shell = '<!doctype html><html><head><title>Fresh Vite shell</title></head><body><div id="root"></div></body></html>';
+      writeFileSync(path.join(dist,"index.html"),shell);
+      const projection: any = {
+        ...fixture(), format:2, capturedAt:new Date(Date.now()-1000).toISOString(),
+        publicationActivationAuthority:false,
+        generatedFrom:"managed-source-replay-and-readonly-publication-projections",
+        publicationEvidenceProtocol:"wk-seo-publication-evidence-v1",
+        sourceEvidenceValidUntil:new Date(Date.now()+120000).toISOString().replace("Z","000Z"),
+      };
+      for (const route of ["/","/magazine","/artists","/artist-studio","/releases","/playlists","/charts","/sitemap.html"]) {
+        projection.metadata[route]={title:route,robots:"index, follow"};
+      }
+      for (const entry of Object.values(projection.metadata) as any[]) entry.robots="index, follow";
+      // Synthetic route identities exercise the existing minimum sitemap budget,
+      // not live source authority or real Artists.
+      for (let i=0;i<1001;i++) {
+        const route="/artists/fixture-"+i;
+        projection.metadata[route]={title:"Fixture "+i,robots:"index, follow",sourceTable:"registry_artists",sourceId:"fixture-"+i,kind:"artist",description:"Synthetic contract fixture.",ogType:"profile"};
+      }
+      const bytes=JSON.stringify(projection);
+      const input=path.join(root,"projection.json");
+      writeFileSync(input,bytes);
+      const env={...process.env,WAKILISHA_GOVERNED_SEO_PROJECTION:input,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256:crypto.createHash("sha256").update(bytes).digest("hex"),
+        WAKILISHA_APPROVED_SOURCE_EPOCH:projection.sourceEpoch,
+        WAKILISHA_APPROVED_SOURCE_SCAN_SHA256:projection.sourceScanSha256,
+        VITE_PUBLIC_SUPABASE_URL:"",VITE_PUBLIC_SUPABASE_ANON_KEY:""};
+      const run=(script:string,args:string[]=[],extra={})=>{
+        const result=spawnSync(process.execPath,[path.resolve("scripts/seo",script),...args],{cwd:root,env:{...env,...extra},encoding:"utf8",timeout:15000});
+        expect(result.status,result.stderr||result.error?.message).toBe(0);
+        return result.stdout;
+      };
+      run("prerender-metadata.mjs",["--governed-offline"]);
+      run("build-public-magazine-fallback.mjs",["--governed-offline"]);
+      expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
+      const inv=readInventory(dist)!;
+      expect(auditInventory(dist,inv)).toBe(Object.keys(projection.metadata).length);
+      expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).not.toContain("<loc>https://wakilisha.africa/search</loc>");
+      expect(readFileSync(path.join(dist,"search","index.html"),"utf8")).toContain('content="noindex, follow"');
+      expect(readFileSync(path.join(dist,"sitemap.html"),"utf8")).toContain('id="wk-jsonld-primary"');
+      expect(readFileSync(path.join(dist,"magazine","album-review-alusa-continua","index.html"),"utf8")).toContain("selected.webp");
+      fs.cpSync(dist,accepted,{recursive:true});
+      const seal=run("restore-accepted-prerender.mjs",["--seal"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted});
+      const pin=seal.match(/ACCEPTED_PRERENDER_SHA256=([a-f0-9]{64})/)?.[1];
+      expect(pin).toBeTruthy();
+      rmSync(dist,{recursive:true,force:true});mkdirSync(dist);
+      writeFileSync(path.join(dist,"index.html"),shell);
+      expect(run("restore-accepted-prerender.mjs",["--restore"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted,WAKILISHA_ACCEPTED_PRERENDER_SHA256:pin})).toContain("ACCEPTED_PRERENDER_NETWORK_READS=0");
+      expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
+      expect(readInventory(dist)).toEqual(inv);
+      expect(auditInventory(dist,inv)).toBe(inv.routes.length);
+      expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).toBe(readFileSync(path.join(accepted,"sitemap.xml"),"utf8"));
+    } finally {rmSync(root,{recursive:true,force:true});}
+  },30000);
+
   it("renders a new Article's exact editor-selected image in initial HTTP SEO and Article JSON-LD without network fetches", () => {
     const input = fixture();
     activateGovernedOfflineProjection(input);
@@ -432,9 +496,49 @@ describe("governed offline SEO projection and selected Article image authority",
 });
 
 describe("incident-safe offline SEO build", () => {
+  it("requires bounded complete source membership and exact metadata identity sets", async () => {
+    const rows = Array.from({length:4109}, (_, i) => ({id:String(i)}));
+    let calls = 0;
+    const read = async (from:number, to:number) => {
+      calls++;
+      return {data:rows.slice(from,to+1),count:rows.length,error:null};
+    };
+    expect((await fetchAllPages("credits",read)).data).toEqual(rows);
+    expect(calls).toBe(9);
+    await expect(fetchAllPages("truncated",async()=>({data:rows.slice(0,100),count:rows.length}))).rejects.toThrow(/incomplete/);
+    await expect(fetchAllPages("no count",async()=>({data:[],count:null}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("changed",async(from,to)=>({data:rows.slice(from,to+1),count:rows.length+(from?1:0)}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("over budget",async()=>({data:[],count:20001}))).rejects.toThrow(/budget/);
+    await expect(fetchAllPages("duplicate",async()=>({data:rows.slice(0,500),count:1000}))).rejects.toThrow(/duplicate/);
+    await expect(fetchAllPages("error",async()=>({data:[],count:0,error:{message:"source failed"}}))).rejects.toThrow(/source failed/);
+    expect(requireExactSeoIds("detail",["a","b"],[{id:"b"},{id:"a"}])).toHaveLength(2);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"}])).toThrow(/incomplete/);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"},{id:"a"}])).toThrow(/duplicate/);
+    expect(()=>requireExactSeoIds("detail",["a"],[{id:"z"}])).toThrow(/unexpected/);
+    expect(seoEdge).toContain('const { items, releaseArtistByReleaseId, trackArtistByTrackId } = await buildInternalItems(db)');
+    expect(seoEdge).not.toContain("buildRelationshipArtistMaps");
+    expect(seoEdge).not.toContain("fetchRowsBySlug");
+    expect(seoEdge).toContain("Conflicting canonical sitemap route identity");
+    expect(seoEdge).toContain("requireExactSeoIds(table, batch, data)");
+    expect(seoEdge).toContain("Published Article SEO authority drifted");
+    expect(seoEdge).not.toContain(".limit(20000)");
+    expect(seoEdge).not.toContain(".limit(10000)");
+    const track = (id: string, slug: string, title = slug) => ({id,slug,title});
+    const credit = (track_id: string, artist_id: string | null, artist_slug: string, credit_order = 0, extra = {}) =>
+      ({track_id,artist_id,artist_slug,credit_order,is_primary:true,status:"active",...extra});
+    expect(cleanPublicMusicSlug("song-band-v2","Song","band")).toBe("song");
+    expect(cleanPublicMusicSlug("song-remix","Song","band")).toBe("song-remix");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","z","aaa"),credit("t","a","zzz")]).get("t")?.slug).toBe("zzz");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t",null,"aaa")]).size).toBe(0);
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","a","aaa",0,{status:"shadow"})]).size).toBe(0);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song"),track("b","song-band","Song")],[credit("a","x","band"),credit("b","x","band")])).toThrow(/Ambiguous/);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song")],[credit("a","x","band"),...Array.from({length:500},(_,i)=>credit("other"+i,"x","band"))])).toThrow(/budget/);
+    expect(seoEdge).toContain("buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? [])");
+  });
+
   it("uses exact active publication snapshots for Article social metadata and excludes drafts", () => {
     expect(seoEdge).toContain('db.from("wk_article_publication_snapshots").select(');
-    expect(seoEdge).toContain('.eq("is_active", true).limit(5000)');
+    expect(seoEdge).toContain('.eq("is_active", true).eq("wp_status", "publish").order("id"');
     expect(seoEdge).toContain('source_table: "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('sourceTable === "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('wk_article_publication_snapshots: "id, article_id, resource_id, version_id, slug, title, excerpt, seo');
@@ -1076,8 +1180,12 @@ describe("governed publication receipt parity", () => {
     current.retired[0].reason = "redirected";
     current.retired[0].target = "/journal";
     expect(differences(accepted, current)).toContain("ROUTE_ADDED /journal");
+    const originPlan = renderRetirementLocations(current);
+    expect(originPlan).toContain("location = /magazine { return 308 https://wakilisha.africa/journal; }");
+    expect(originPlan).toContain("location = /magazine/ { return 308 https://wakilisha.africa/journal; }");
     current.retired[0].target = "/";
     assert.throws(() => verifyReceipt(current, "bad"), /Redirect target missing or changes subject/);
+    assert.throws(() => renderRetirementLocations(current), /changes public subject/);
 
     const historical = structuredClone(accepted);
     historical.retired.push({
@@ -1090,6 +1198,10 @@ describe("governed publication receipt parity", () => {
     assert.throws(() => differences(accepted, historical), /Content changed inside one source epoch/);
     nextEpoch(historical);
     expect(differences(accepted, historical)).toEqual(["RETIREMENT_ADDED /historical reason=superseded"]);
+    expect(renderRetirementLocations(historical)).toContain("location = /historical { return 410; }");
+    const unsafe = structuredClone(historical);
+    unsafe.retired[0].path = "/foo;return";
+    assert.throws(() => renderRetirementLocations(unsafe), /Unsafe or conflicting/);
   });
 
   it("rejects incomplete scans, stale receipts, changed path ownership, and private-route leaks", () => {
@@ -1124,6 +1236,9 @@ describe("governed publication receipt parity", () => {
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url></urlset>');
       expect(auditArtifact(dir, accepted)).toBe(2);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/extra": {} }));
+      assert.throws(() => auditArtifact(dir, accepted), /SEO manifest membership mismatch/);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
 
       put(dir, "accepted.json", JSON.stringify(accepted));
       put(dir, "current.json", JSON.stringify(accepted));
@@ -1146,6 +1261,11 @@ describe("governed publication receipt parity", () => {
       nextEpoch(candidate);
       candidate.routes.push(item("/artists/new-artist", "artists", "artist-uuid"));
       candidate.surfaces.artists.digest = sha("new publication");
+      const candidateMetadata = JSON.stringify(Object.fromEntries(candidate.routes.map((route: any) => [route.path, {title:route.path,robots:"index, follow"}])));
+      const inventory = makeInventory(Buffer.from(candidateMetadata), candidate.sourceEpoch);
+      candidate.manifestSha256 = inventory.manifestSha256;
+      candidate.capturedAt = new Date(Date.now()-1000).toISOString();
+      candidate.sourceEvidenceValidUntil = new Date(Date.now()+120000).toISOString().replace('Z','000Z');
       put(dir, "current.json", JSON.stringify(candidate));
       const candidateEnv = { ...env, WAKILISHA_CURRENT_PUBLICATION_SHA256: sha(readFileSync(currentFile)) };
       const verifyCandidate = () => spawnSync(process.execPath, [script, "--verify-candidate", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
@@ -1154,7 +1274,8 @@ describe("governed publication receipt parity", () => {
       expect(stale.stderr).toContain("Artifact missing or unsafe");
 
       put(dir, "artists/new-artist/index.html", html("/artists/new-artist"));
-      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/artists/new-artist": {} }));
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      put(dir, INVENTORY_FILE, JSON.stringify(inventory));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url><url><loc>https://wakilisha.africa/artists/new-artist</loc></url></urlset>');
       const reuse = spawnSync(process.execPath, [script, "--verify", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
       expect(reuse.status).not.toBe(0);
@@ -1166,6 +1287,29 @@ describe("governed publication receipt parity", () => {
       expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+      assert.throws(()=>auditArtifact(dir,{...candidate,sourceEvidenceValidUntil:"2026-01-01T00:00:00.000000Z"}), /validity|expired/);
+      const planDir = mkdtempSync(path.join(tmpdir(),"wk-origin-plan-"));
+      try {
+        const plan = path.join(planDir,"retirements.conf");
+        const emit = (file: string) => spawnSync(process.execPath, [script,"--emit-origin-retirements",acceptedFile,currentFile,dir,file], {env:candidateEnv,encoding:"utf8"});
+        expect(emit(path.join(dir,"bad.conf")).stderr).toContain("outside the public artifact");
+        expect(emit(plan).status).toBe(0);
+        expect(readFileSync(plan,"utf8")).toContain("governed retirement locations");
+        expect(emit(plan).status).not.toBe(0);
+      } finally { rmSync(planDir,{recursive:true,force:true}); }
+      put(dir, "unexpected/index.html", html("/unexpected"));
+      expect(verifyCandidate().stderr).toContain("Unexpected HTML outside governed inventory");
+      rmSync(path.join(dir,"unexpected"),{recursive:true,force:true});
+      put(dir, "search/index.html", html("/search"));
+      expect(verifyCandidate().stderr).toContain("Robots mismatch");
+      put(dir, "search/index.html", html("/search").replace('content="index, follow"','content="noindex, follow"'));
+      expect(verifyCandidate().status).toBe(0);
+      rmSync(path.join(dir,"search"),{recursive:true,force:true});
+      put(dir, "seo-metadata-manifest.json", candidateMetadata + " ");
+      expect(verifyCandidate().stderr).toContain("SEO manifest digest mismatch");
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      rmSync(path.join(dir, INVENTORY_FILE));
+      expect(verifyCandidate().stderr).toContain("Candidate requires independently bound governed artifact inventory");
 
       rmSync(path.join(dir, "artists"), { recursive: true, force: true });
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
