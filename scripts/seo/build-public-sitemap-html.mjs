@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readInventory, auditInventory } from "./governed-artifact-inventory.mjs";
+import { seoBlockForPath } from "./prerender-metadata.mjs";
 
 const siteOrigin = "https://wakilisha.africa";
 const distDir = path.resolve("dist");
@@ -182,12 +184,14 @@ const metadataManifest = JSON.parse(
   readRequired(metadataManifestPath),
 );
 const indexHtml = readRequired(indexHtmlPath);
+const strictInventory = readInventory(distDir);
+if (strictInventory) auditInventory(distDir, strictInventory, {requireSitemap:false});
 
 const canonicalManifestUrls = Object.keys(metadataManifest)
   .map((pathname) => {
     const clean = String(pathname || "").trim();
     if (!clean || !clean.startsWith("/")) return null;
-    return `${siteOrigin}${clean === "/" ? "" : clean}`;
+    return `${siteOrigin}${!strictInventory && clean === "/" ? "" : clean}`;
   })
   .filter(Boolean);
 
@@ -235,7 +239,7 @@ if (missingMusicPrerenders.length) {
   );
 }
 
-const urls = uniqueSorted([
+const urls = strictInventory ? strictInventory.routes.map(route => siteOrigin + route) : uniqueSorted([
   ...canonicalManifestUrls,
   ...distUrls.filter((url) => !isMusicDetailUrl(url)),
   `${siteOrigin}/sitemap.html`,
@@ -304,10 +308,10 @@ const publicSitemapHtml = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>WAKILISHA Sitemap</title>
+${strictInventory ? seoBlockForPath("/sitemap.html") : `  <title>WAKILISHA Sitemap</title>
   <meta name="description" content="Links to public WAKILISHA pages.">
   <meta name="robots" content="index, follow">
-  <link rel="canonical" href="${siteOrigin}/sitemap.html">
+  <link rel="canonical" href="${siteOrigin}/sitemap.html">`}
   <style>
     body{font-family:Inter,system-ui,sans-serif;max-width:1120px;margin:0 auto;padding:40px 20px;line-height:1.5;background:#fff;color:#111}
     header{margin-bottom:28px}
@@ -358,7 +362,7 @@ if (!updatedIndexHtml.includes("data-wakilisha-public-links")) {
 
 fs.writeFileSync(indexHtmlPath, updatedIndexHtml);
 
-const sitemapXmlUrls = uniqueSorted([...urls, `${siteOrigin}/sitemap.html`])
+const sitemapXmlUrls = strictInventory ? urls : uniqueSorted([...urls, `${siteOrigin}/sitemap.html`])
   .filter(isCanonicalPublicUrl);
 
 const updatedSitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -403,3 +407,8 @@ if (nonAuthorityMusicUrls.length) {
 
 console.log(`Public sitemap generated: ${sitemapHtmlPath}`);
 console.log(`Public sitemap links: ${sitemapHtmlLinkCount}`);
+
+if (strictInventory) {
+  auditInventory(distDir, strictInventory);
+  console.log("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
+}
