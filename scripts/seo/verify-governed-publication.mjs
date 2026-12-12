@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readInventory, auditInventory, routeFile, safePublicRoute } from './governed-artifact-inventory.mjs';
+import { readInventory, auditInventory, routeFile, safePublicRoute, renderRetirementLocations } from './governed-artifact-inventory.mjs';
 
 const ORIGIN = 'https://wakilisha.africa';
 const HEX = /^[a-f0-9]{64}$/;
@@ -175,13 +175,28 @@ function readPinnedJson(filename, hash, label) {
 }
 function main() {
   const mode = process.argv[2];
-  if (process.argv.length !== 6 || !['--plan', '--verify', '--verify-candidate'].includes(mode)) stop('Use --plan|--verify|--verify-candidate ACCEPTED.json CURRENT.json SNAPSHOT_DIR');
+  const emitRetirements = mode === '--emit-origin-retirements';
+  if (process.argv.length !== (emitRetirements ? 7 : 6) || !['--plan', '--verify', '--verify-candidate', '--emit-origin-retirements'].includes(mode)) stop('Use --plan|--verify|--verify-candidate ACCEPTED.json CURRENT.json SNAPSHOT_DIR or --emit-origin-retirements ACCEPTED.json CURRENT.json SNAPSHOT_DIR OUTPUT.conf');
   const accepted = readPinnedJson(process.argv[3], process.env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256, 'accepted');
   const current = readPinnedJson(process.argv[4], process.env.WAKILISHA_CURRENT_PUBLICATION_SHA256, 'current');
   const issues = differences(accepted, current);
   console.log('GOVERNED_PUBLICATION_SOURCE_DIFF=' + issues.length);
   for (const issue of issues.slice(0, 30)) console.log(issue);
-  if (mode === '--verify-candidate') {
+  if (emitRetirements) {
+    auditArtifact(process.argv[5], current, {requireInventory:true});
+    const output = process.argv[6];
+    if (!path.isAbsolute(output) || path.extname(output) !== '.conf') stop('Retirement plan requires a new absolute .conf file');
+    const root = fs.realpathSync(process.argv[5]);
+    const directory = fs.realpathSync(path.dirname(output));
+    const target = path.join(directory,path.basename(output));
+    if (directory === root || directory.startsWith(root + path.sep)) stop('Retirement plan must be outside the public artifact');
+    const content = renderRetirementLocations(current);
+    fs.writeFileSync(target, content, {flag:'wx',mode:0o600});
+    console.log('GOVERNED_ORIGIN_RETIREMENTS_SHA256=' + sha256(content));
+    console.log('GOVERNED_ORIGIN_RETIREMENTS=' + current.retired.length);
+    console.log('GOVERNED_PUBLICATION_ORIGIN_HTTP_VERIFIED=false');
+    console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
+  } else if (mode === '--verify-candidate') {
     // This is an offline check of newly rendered bytes against the current
     // independently pinned receipt. It must never be a snapshot-reuse or
     // activation receipt, including when the source happens to be unchanged.
