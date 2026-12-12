@@ -696,6 +696,8 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
     { loc: makeUrl("/"), url_type: "static" },
     { loc: makeUrl("/magazine"), url_type: "static" },
     { loc: makeUrl("/charts"), url_type: "static" },
+    { loc: makeUrl("/charts/methodology"), url_type: "static" },
+    { loc: makeUrl("/sitemap.html"), url_type: "static" },
     { loc: makeUrl("/artists"), url_type: "static" },
     { loc: makeUrl("/artist-studio"), url_type: "static" },
     { loc: makeUrl("/releases"), url_type: "static" },
@@ -812,8 +814,8 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
           .order("id", { ascending: true })
           .range(from, to),
     ),
-    fetchAllPages("registry_genres", (from, to) => db.from("registry_genres").select("id, slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
-    fetchAllPages("registry_labels", (from, to) => db.from("registry_labels").select("id, slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("registry_genres", (from, to) => db.from("registry_genres").select("id, slug, updated_at", { count: "exact" }).eq("status", "active").order("id", { ascending: true }).range(from, to)),
+    fetchAllPages("registry_labels", (from, to) => db.from("registry_labels").select("id, slug, updated_at", { count: "exact" }).eq("status", "active").order("id", { ascending: true }).range(from, to)),
     fetchAllPages("wk_guides", (from, to) => db.from("wk_guides").select("id, slug, updated_at, status", { count: "exact" }).eq("status", "published").order("id", { ascending: true }).range(from, to)),
     fetchAllPages("registry_authors", (from, to) => db.from("registry_authors").select("id, slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
     fetchAllPages("wk_chart_programs_v2", (from, to) => db.from("wk_chart_programs_v2").select("id, public_slug, market_slug, updated_at", { count: "exact" }).order("id", { ascending: true }).range(from, to)),
@@ -1608,7 +1610,7 @@ function buildSeoMetadataEntry(
 
   if (sourceTable === "registry_tracks") {
     const trackTitle = firstText(row, ["title", "name", "display_title", "normalized_title"], ["title", "name", "display_title", "normalized_title"], last);
-    const artistName = firstText(row, ["artist", "artist_name", "primary_artist_name", "artists"], ["artist", "artist_name", "primary_artist_name", "artists"], relationshipArtist?.name || artist);
+    const artistName = relationshipArtist?.name || firstText(row, ["artist", "artist_name", "primary_artist_name", "artists"], ["artist", "artist_name", "primary_artist_name", "artists"], artist);
     const title = artistName ? `${trackTitle} by ${artistName}` : trackTitle;
     return {
       title,
