@@ -331,6 +331,16 @@ if ! (
 fi
 echo 'ACCEPTED_PRERENDER_PREFLIGHT=PASS'
 
+# A format-2 governed candidate inventory is not an activation receipt. Until
+# the canonical origin's atomic release and independent current-source gates
+# are installed and accepted, this runner must not promote it as a code-only
+# legacy artifact. Existing accepted format-1 snapshots retain their contract.
+if [ -e "$WAKILISHA_ACCEPTED_PRERENDER_DIR/governed-seo-inventory.json" ]; then
+  echo 'PRODUCTION_FRONTEND_RUNNER=HOLD_GOVERNED_PUBLICATION_ACTIVATION'
+  echo 'STOP: Candidate inventory is not independently accepted Production activation authority.'
+  exit 1
+fi
+
 TMP_RUNNER="$(
   mktemp "${TMPDIR:-/tmp}/wakilisha-production-frontend.XXXXXX.sh"
 )"
