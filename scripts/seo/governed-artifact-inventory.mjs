@@ -124,3 +124,28 @@ export function auditInventory(rootDir, inventory, {requireSitemap=true} = {}) {
   }
   return actual.routes.length;
 }
+
+// Emit only exact old-route locations from reviewed retirement lineage.
+// The caller must independently verify the full receipt transition first.
+// No server config installation, reload or activation is performed here.
+export function renderRetirementLocations(current) {
+  if (!Array.isArray(current?.routes) || !Array.isArray(current?.retired)) fail('Incomplete retirement inventory');
+  const active = new Map(current.routes.map(row => [row.path,row]));
+  const seen = new Set();
+  const lines = ['# WAKILISHA governed retirement locations; review before server inclusion.'];
+  for (const row of [...current.retired].sort((a,b)=>a.path.localeCompare(b.path))) {
+    const route = row.path;
+    if (!safePublicRoute(route) || route === '/' || active.has(route) || seen.has(route) || !HEX.test(row.eventSha256 || '')) fail('Unsafe or conflicting retirement route: ' + route);
+    seen.add(route);
+    let directive;
+    if (row.reason === 'redirected') {
+      const target = active.get(row.target);
+      if (!target || !safePublicRoute(row.target) || target.source !== row.source || target.subjectId !== row.subjectId || row.target === route) fail('Retirement redirect changes public subject: ' + route);
+      directive = 'return 308 ' + ORIGIN + row.target + ';';
+    } else if (['withdrawn','private','superseded'].includes(row.reason) && !Object.hasOwn(row,'target')) {
+      directive = 'return 410;';
+    } else fail('Unsupported retirement decision: ' + route);
+    for (const variant of [route,route+'/']) lines.push('location = '+variant+' { '+directive+' }');
+  }
+  return lines.join('\n')+'\n';
+}
