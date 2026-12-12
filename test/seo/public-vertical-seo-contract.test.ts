@@ -1078,6 +1078,18 @@ describe("governed publication receipt parity", () => {
     expect(differences(accepted, current)).toContain("ROUTE_ADDED /journal");
     current.retired[0].target = "/";
     assert.throws(() => verifyReceipt(current, "bad"), /Redirect target missing or changes subject/);
+
+    const historical = structuredClone(accepted);
+    historical.retired.push({
+      path: "/historical",
+      source: "static",
+      subjectId: "historical",
+      reason: "superseded",
+      eventSha256: sha("historical-retirement"),
+    });
+    assert.throws(() => differences(accepted, historical), /Content changed inside one source epoch/);
+    nextEpoch(historical);
+    expect(differences(accepted, historical)).toEqual(["RETIREMENT_ADDED /historical reason=superseded"]);
   });
 
   it("rejects incomplete scans, stale receipts, changed path ownership, and private-route leaks", () => {
@@ -1130,6 +1142,34 @@ describe("governed publication receipt parity", () => {
       expect(tampered.status).not.toBe(0);
       expect(tampered.stderr).toContain("current receipt hash mismatch");
 
+      const candidate = structuredClone(accepted);
+      nextEpoch(candidate);
+      candidate.routes.push(item("/artists/new-artist", "artists", "artist-uuid"));
+      candidate.surfaces.artists.digest = sha("new publication");
+      put(dir, "current.json", JSON.stringify(candidate));
+      const candidateEnv = { ...env, WAKILISHA_CURRENT_PUBLICATION_SHA256: sha(readFileSync(currentFile)) };
+      const verifyCandidate = () => spawnSync(process.execPath, [script, "--verify-candidate", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
+      const stale = verifyCandidate();
+      expect(stale.status).not.toBe(0);
+      expect(stale.stderr).toContain("Artifact missing or unsafe");
+
+      put(dir, "artists/new-artist/index.html", html("/artists/new-artist"));
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/artists/new-artist": {} }));
+      put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url><url><loc>https://wakilisha.africa/artists/new-artist</loc></url></urlset>');
+      const reuse = spawnSync(process.execPath, [script, "--verify", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
+      expect(reuse.status).not.toBe(0);
+      expect(reuse.stderr).toContain("Do not reuse old HTML");
+      const candidateResult = verifyCandidate();
+      expect(candidateResult.status, candidateResult.stderr).toBe(0);
+      expect(candidateResult.stdout).toContain("GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS");
+      expect(candidateResult.stdout).toContain("GOVERNED_PUBLICATION_ORIGIN_HTTP_VERIFIED=false");
+      expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
+      expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
+      expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+
+      rmSync(path.join(dir, "artists"), { recursive: true, force: true });
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
+      put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url></urlset>');
       put(dir, "magazine/index.html", html("/changed-canonical"));
       assert.throws(() => auditArtifact(dir, accepted), /Canonical mismatch/);
       put(dir, "magazine/index.html", html("/magazine"));

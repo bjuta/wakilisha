@@ -88,9 +88,15 @@ function differences(accepted, current) {
     }
   }
   for (const route of b.keys()) if (!a.has(route)) issues.push('ROUTE_ADDED ' + route);
-  for (const [route, old] of accepted.retired.map(x => [x.path, x])) {
+  const priorRetirements = new Map(accepted.retired.map(x => [x.path, x]));
+  for (const [route, old] of priorRetirements) {
     const now = tombstones.get(route);
     if (!now || keyOf(old) !== keyOf(now) || old.eventSha256 !== now.eventSha256 || old.reason !== now.reason || old.target !== now.target) stop('Retired path resurrection or changed history: ' + route);
+  }
+  // A newly recorded historical retirement is also a publication change,
+  // even if its path was not in the previously accepted active inventory.
+  for (const [route, retired] of tombstones) {
+    if (!priorRetirements.has(route) && !a.has(route)) issues.push('RETIREMENT_ADDED ' + route + ' reason=' + retired.reason);
   }
   if (issues.length && accepted.sourceEpoch === current.sourceEpoch) stop('Content changed inside one source epoch');
   return issues.sort();
@@ -153,19 +159,32 @@ function readPinnedJson(filename, hash, label) {
   return verifyReceipt(JSON.parse(bytes.toString('utf8')), label);
 }
 function main() {
-  if (process.argv.length !== 6 || !['--plan', '--verify'].includes(process.argv[2])) stop('Use --plan|--verify ACCEPTED.json CURRENT.json SNAPSHOT_DIR');
+  const mode = process.argv[2];
+  if (process.argv.length !== 6 || !['--plan', '--verify', '--verify-candidate'].includes(mode)) stop('Use --plan|--verify|--verify-candidate ACCEPTED.json CURRENT.json SNAPSHOT_DIR');
   const accepted = readPinnedJson(process.argv[3], process.env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256, 'accepted');
   const current = readPinnedJson(process.argv[4], process.env.WAKILISHA_CURRENT_PUBLICATION_SHA256, 'current');
   const issues = differences(accepted, current);
   console.log('GOVERNED_PUBLICATION_SOURCE_DIFF=' + issues.length);
   for (const issue of issues.slice(0, 30)) console.log(issue);
-  if (issues.length) stop('Publication authority changed; generate a new independently accepted snapshot. Do not reuse old HTML.');
-  if (process.argv[2] === '--verify') {
+  if (mode === '--verify-candidate') {
+    // This is an offline check of newly rendered bytes against the current
+    // independently pinned receipt. It must never be a snapshot-reuse or
+    // activation receipt, including when the source happens to be unchanged.
     const count = auditArtifact(process.argv[5], current);
-    console.log('GOVERNED_PUBLICATION_ARTIFACT_ROUTES=' + count);
-    console.log('GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS');
+    console.log('GOVERNED_PUBLICATION_CANDIDATE_ROUTES=' + count);
+    console.log('GOVERNED_PUBLICATION_CANDIDATE_RETIREMENTS=' + current.retired.length);
+    console.log('GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS');
+    console.log('GOVERNED_PUBLICATION_ORIGIN_HTTP_VERIFIED=false');
+    console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
+  } else {
+    if (issues.length) stop('Publication authority changed; generate a new independently accepted snapshot. Do not reuse old HTML.');
+    if (mode === '--verify') {
+      const count = auditArtifact(process.argv[5], current);
+      console.log('GOVERNED_PUBLICATION_ARTIFACT_ROUTES=' + count);
+      console.log('GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS');
+    }
+    console.log('GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS');
   }
-  console.log('GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS');
   console.log('PRODUCTION_NETWORK_READS=0');
 }
 

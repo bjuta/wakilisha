@@ -46,7 +46,18 @@ node scripts/seo/verify-governed-publication.mjs --verify \
 
 `--verify` additionally checks each public route's actual HTML canonical/robots/JSON-LD SEO head digest and sitemap membership. It rejects unexpected public sitemap URLs or retired HTML/metadata/sitemap entries. Source scans and rendered output must agree.
 
-Both modes have **zero Production HTTP/SQL/Edge requests** and cannot mutate files. A PASS is valid only for source receipts that have independent provenance and a verified publication epoch.
+For a newly generated, separately pinned candidate (not reuse of an existing snapshot), the same verifier also accepts:
+
+```bash
+node scripts/seo/verify-governed-publication.mjs --verify-candidate \
+  /absolute/accepted-publication.json \
+  /absolute/current-publication.json \
+  /absolute/new-candidate
+```
+
+This mode validates the same receipt transition, including exact retirement lineage and newly recorded historical retirements, then audits candidate HTML, sitemap and retirement exclusion against the **current** receipt. It reports only `GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS`, never the existing snapshot-reuse parity markers. The result explicitly reports `GOVERNED_PUBLICATION_ORIGIN_HTTP_VERIFIED=false` and `PUBLICATION_ACTIVATION_AUTHORITY=NONE`. It does not establish provenance, a fresh independent source read, live HTTP 308/410 behavior, or an accepted immutable release. All those gates remain required.
+
+All three modes have **zero Production HTTP/SQL/Edge requests** and cannot mutate files. A PASS is valid only for source receipts that have independent provenance and a verified publication epoch.
 
 ## Release boundaries
 
