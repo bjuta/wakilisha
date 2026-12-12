@@ -1,6 +1,7 @@
 import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
 import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
+import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -460,6 +461,17 @@ describe("incident-safe offline SEO build", () => {
     expect(seoEdge).toContain("Published Article SEO authority drifted");
     expect(seoEdge).not.toContain(".limit(20000)");
     expect(seoEdge).not.toContain(".limit(10000)");
+    const track = (id: string, slug: string, title = slug) => ({id,slug,title});
+    const credit = (track_id: string, artist_id: string | null, artist_slug: string, credit_order = 0, extra = {}) =>
+      ({track_id,artist_id,artist_slug,credit_order,is_primary:true,status:"active",...extra});
+    expect(cleanPublicMusicSlug("song-band-v2","Song","band")).toBe("song");
+    expect(cleanPublicMusicSlug("song-remix","Song","band")).toBe("song-remix");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","z","aaa"),credit("t","a","zzz")]).get("t")?.slug).toBe("zzz");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t",null,"aaa")]).size).toBe(0);
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","a","aaa",0,{status:"shadow"})]).size).toBe(0);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song"),track("b","song-band","Song")],[credit("a","x","band"),credit("b","x","band")])).toThrow(/Ambiguous/);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song")],[credit("a","x","band"),...Array.from({length:500},(_,i)=>credit("other"+i,"x","band"))])).toThrow(/budget/);
+    expect(seoEdge).toContain("buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? [])");
   });
 
   it("uses exact active publication snapshots for Article social metadata and excludes drafts", () => {
