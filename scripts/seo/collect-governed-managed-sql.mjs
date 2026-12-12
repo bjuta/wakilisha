@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPUTS, exactEnvironment } from "./collect-governed-publication-source.mjs";
 import { validatePublicationEvidence, restrictedSurfaceRef, assertPublicationFresh, restrictedReplayDeadline } from "./governed-publication-evidence.mjs";
+import { createProjectionReader } from "./governed-projection-read-adapter.mjs";
 
 const ORIGIN = "https://wakilisha.africa";
 const FORMAT = "pg-jsonb-row-sha256-v3";
@@ -216,7 +217,7 @@ function writeExclusive(file, value) {
   return sha(value);
 }
 
-async function collectManagedWithClient(client,repositoryRoot) {
+async function collectManagedWithClient(client,repositoryRoot,projectPublicRows=false) {
   const root=fs.realpathSync(repositoryRoot);
   const before=staticEvidence(root);
   let begun=false;
@@ -227,12 +228,28 @@ async function collectManagedWithClient(client,repositoryRoot) {
     await client.query("SET LOCAL idle_in_transaction_session_timeout = '15000ms'");
     const raw=await client.query(managedSourceSql());
     const evidence=verifyManagedEvidence(raw.rows,root);
+    let metadata = null;
+    let article = null;
+    if (projectPublicRows) {
+      const {rows}=await client.query('SELECT editorial.seo_governed_public_rows_v1() AS projection');
+      const publicRows=rows[0]?.projection;
+      if(rows.length!==1 || publicRows?.protocol!=="wk-seo-public-rows-v1" || publicRows.publicationActivationAuthority!==false ||
+          !["people","organizations","playlists","charts"].every(key=>Array.isArray(publicRows[key])&&publicRows[key].length<=500) ||
+          publicRows.people.length!==evidence.publicationEvidence.people.count || publicRows.playlists.length!==evidence.publicationEvidence.playlists.count) fail('Restricted public projection membership mismatch');
+      const {createSeoPublicationProjection}=await import('../../supabase/functions/_shared/seo-publication-projection.ts');
+      const reader=createProjectionReader(client);
+      metadata=JSON.parse(JSON.stringify(await createSeoPublicationProjection(ORIGIN,publicRows).buildSeoMetadataManifest(reader)));
+      if(!metadata || Object.keys(metadata).length<3000 || Object.keys(metadata).length>6000) fail('Incomplete governed public projection');
+      const {managedMagazineSql,verifyManagedMagazineEvidence}=await import('./assemble-governed-publication-projection.mjs');
+      const articleResult=await client.query(managedMagazineSql());
+      article=verifyManagedMagazineEvidence(articleResult.rows);
+    }
     const finish=await client.query("SELECT txid_current_snapshot()::text AS snapshot, to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS captured_at");
     if (finish.rows.length!==1 || finish.rows[0].snapshot!==evidence.transactionSnapshot) fail('Lost repeatable-read source snapshot');
     assertPublicationFresh(evidence.publicationEvidence.validUntil,Date.parse(finish.rows[0].captured_at));
     if (evidence.static.digest!==before.digest || staticEvidence(root).digest!==before.digest) fail('Static SEO sources changed during capture');
     await client.query('COMMIT'); begun=false;
-    return evidence;
+    return projectPublicRows ? {evidence,metadata,metadataSha256:sha(stableJson(metadata)),article,articleSha256:sha(stableJson(article.stories)),publicationActivationAuthority:false} : evidence;
   } catch (err) {
     if (begun) {try {await client.query('ROLLBACK');} catch { /* fail closed */ }}
     throw err;
@@ -242,6 +259,29 @@ async function main() {
   if (process.env.CI || process.env.GITHUB_ACTIONS)
     fail("Managed source execution/capture is forbidden in CI");
   const action = process.argv[2];
+  if (action === "--collect-public-projection" && process.argv.length === 4) {
+    const output=process.argv[3];
+    if(!path.isAbsolute(output)||path.extname(output)!==".json"||fs.existsSync(output))fail('Projection output requires a fresh absolute private JSON path');
+    const {config}=exactEnvironment(process.env);
+    const {default:pg}=await import('pg');
+    const client=new pg.Client(config);
+    try {
+      await client.connect();
+      const first=await collectManagedWithClient(client,process.cwd(),true);
+      const second=await collectManagedWithClient(client,process.cwd(),true);
+      const replay=validateReplay(first.evidence,second.evidence);
+      assertPublicationFresh(replay.validUntil);
+      if(first.metadataSha256!==second.metadataSha256 || stableJson(first.metadata)!==stableJson(second.metadata))fail('Public route projection changed during independent replay');
+      if(first.articleSha256!==second.articleSha256 || stableJson(first.article.stories)!==stableJson(second.article.stories))fail('Published Article projection changed during independent replay');
+      const envelope={format:1,kind:'wakilisha-governed-public-projection',first:first.evidence,second:second.evidence,metadata:second.metadata,metadataSha256:second.metadataSha256,article:second.article,articleSha256:second.articleSha256,validUntil:replay.validUntil,publicationActivationAuthority:false};
+      const digest=writeExclusive(output,JSON.stringify(envelope,null,2)+"\n");
+      console.log('GOVERNED_PUBLIC_PROJECTION_SHA256='+digest);
+      console.log('GOVERNED_PUBLIC_PROJECTION_ROUTES='+Object.keys(second.metadata).length);
+      console.log('GOVERNED_PUBLIC_PROJECTION_REPLAY=PASS');
+      console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
+    } finally {await client.end();}
+    return;
+  }
   if (action === "--collect-repeatable" && process.argv.length === 4) {
     if (process.env.VITE_PUBLIC_SUPABASE_URL==="http://localhost") fail("Production source capture forbidden in frontend build context");
     const {config}=exactEnvironment(process.env);

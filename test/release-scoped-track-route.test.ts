@@ -58,10 +58,13 @@ describe("canonical public Track and Release routes", () => {
       "src/services/articles/articleAdminService.ts",
       "utf8",
     );
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const prerender = readFileSync(
       "scripts/seo/prerender-metadata.mjs",
       "utf8",
@@ -286,10 +289,13 @@ describe("canonical public Track and Release routes", () => {
       "supabase/functions/public-content-read/index.ts",
       "utf8",
     );
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const schemaOrg = readFileSync(
       "src/components/seo/SchemaOrg.tsx",
       "utf8",
@@ -450,10 +456,13 @@ describe("canonical public Track and Release routes", () => {
     );
   });
   it("bounds Registry sitemap reads without losing canonical URLs or metadata", () => {
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const sitemapBuilder = readFileSync(
       "scripts/seo/build-public-sitemap-html.mjs",
       "utf8",

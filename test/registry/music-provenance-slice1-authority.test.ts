@@ -48,9 +48,11 @@ const notificationsPage = read(
 const publicContentRead = read(
   "supabase/functions/public-content-read/index.ts",
 );
-const seoSitemapAdmin = read(
+const seoSitemapAdmin = (read(
+  "supabase/functions/_shared/seo-publication-projection.ts",
+) + "\n" + read(
   "supabase/functions/seo-sitemap-admin/index.ts",
-);
+));
 const artistPage = read(
   "src/pages/artists/detail/page.tsx",
 );

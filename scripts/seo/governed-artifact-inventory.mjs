@@ -141,7 +141,7 @@ export function renderRetirementLocations(current) {
     if (row.reason === 'redirected') {
       const target = active.get(row.target);
       if (!target || !safePublicRoute(row.target) || target.source !== row.source || target.subjectId !== row.subjectId || row.target === route) fail('Retirement redirect changes public subject: ' + route);
-      directive = 'return 308 ' + ORIGIN + row.target + ';';
+      directive = 'return 308 ' + ORIGIN + row.target + '$is_args$args;';
     } else if (['withdrawn','private','superseded'].includes(row.reason) && !Object.hasOwn(row,'target')) {
       directive = 'return 410;';
     } else fail('Unsupported retirement decision: ' + route);

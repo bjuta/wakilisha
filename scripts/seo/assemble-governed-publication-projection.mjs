@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { verifyManagedScan, validateReplay } from "./collect-governed-managed-sql.mjs";
 import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
+import { owners, planLifecycle, stable as lifecycleStable, sha as lifecycleSha } from "./governed-publication-lifecycle.mjs";
+import { verifyReceipt } from "./verify-governed-publication.mjs";
 
 const SITE = "https://wakilisha.africa";
 const HEX = /^[a-f0-9]{64}$/;
@@ -143,6 +145,10 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
     fail("Untrusted or incomplete live SEO metadata listing");
   }
   const metadata=meta.data.metadata;
+  return assembleProjectionData({metadata,article,acceptedManifest,second,secondSha,replay});
+}
+
+function assembleProjectionData({metadata,article,acceptedManifest,second,secondSha,replay,lifecycle=null}) {
   if (Object.keys(metadata).length < MANIFEST_MIN || Object.keys(metadata).length > MANIFEST_MAX)
     fail("Out-of-range complete public metadata inventory");
   for (const [route,entry] of Object.entries(metadata)) {
@@ -157,7 +163,7 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
       Object.keys(old).length < MANIFEST_MIN || Object.keys(old).length > MANIFEST_MAX)
     fail("Invalid independently accepted baseline metadata");
   const missing=Object.keys(old).filter(x=>!Object.hasOwn(metadata,x));
-  if (missing.length) {
+  if (missing.length && (!lifecycle?.complete || missing.some(route=>!lifecycle.retired.some(r=>r.path===route)))) {
     fail("Public route retirement needs independently accepted 410/308 publication authority; first missing route: "+missing[0]+" (total="+missing.length+")");
   }
   const stories=article.stories;
@@ -184,6 +190,7 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
       fail("Published Article metadata has no matching active snapshot list row: "+route);
     }
   }
+  const structuredFor=table=>Object.fromEntries(Object.entries(metadata).filter(([,entry])=>entry.sourceTable===table && entry.structured && typeof entry.structured==="object").map(([route,entry])=>[route,entry.structured]));
   return {
     format:2,origin:SITE,complete:true,
     publicationEvidenceProtocol:PUBLICATION_EVIDENCE_PROTOCOL,
@@ -191,13 +198,72 @@ function assemble({first,second,metaCapture,articleCapture,acceptedManifest,seco
     capturedAt:second.capturedAt,
     sourceEpoch:second.sourceEpoch,sourceScanSha256:secondSha,
     metadata,articles:stories,
-    artists:{},releases:{},tracks:{},charts:{},
+    artists:structuredFor("registry_artists"),releases:structuredFor("registry_releases"),tracks:structuredFor("registry_tracks"),charts:structuredFor("wk_chart_editions_v2"),
     nonCanonicalPaths:[],
+    ...(lifecycle ? {lifecycle} : {}),
     publicationActivationAuthority:false,
     generatedFrom:"managed-source-replay-and-readonly-publication-projections",
   };
 }
+function assembleManagedProjection({capture,acceptedManifest,secondSha,now=Date.now(),acceptedReceipt,eventEnvelope,eventEnvelopeSha256}) {
+  if (capture?.format!==1 || capture.kind!=="wakilisha-governed-public-projection" || capture.publicationActivationAuthority!==false ||
+      !capture.metadata || typeof capture.metadata!=="object" || Array.isArray(capture.metadata) ||
+      sha(stableJson(capture.metadata))!==capture.metadataSha256) fail("Invalid pinned managed public projection");
+  const {first,second}=capture;
+  scanReceipt(first,"first"); scanReceipt(second,"second");
+  const replay=validateReplay(first,second);
+  if (capture.validUntil!==replay.validUntil || now<time(second.capturedAt,"second")) fail("Invalid managed projection replay time");
+  assertPublicationFresh(replay.validUntil,now);
+  const article=verifyManagedMagazineEvidence(capture.article);
+  if (sha(stableJson(article.stories))!==capture.articleSha256 || time(article.capturedAt,"Article")<time(second.capturedAt,"second") ||
+      time(article.capturedAt,"Article")>now) fail("Managed Article projection mismatch");
+  if (secondSha !== sha(JSON.stringify(second,null,2)+"\n")) fail("Managed source scan digest is not bound to the second capture");
+  let lifecycle=null;
+  if (acceptedReceipt !== undefined) {
+    verifyReceipt(acceptedReceipt,"accepted lifecycle");
+    if (acceptedReceipt.manifestSha256 !== sha(JSON.stringify(acceptedManifest,null,2)+"\n")) fail("Accepted receipt manifest digest differs from exact baseline");
+    const prior=owners(acceptedManifest);
+    const declared=acceptedReceipt.routes.map(({path,source,subjectId,revision})=>({path,source,subjectId,revision})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+    if (lifecycleStable(prior)!==lifecycleStable(declared)) fail("Accepted manifest ownership differs from accepted receipt");
+    lifecycle=planLifecycle({accepted:acceptedReceipt,current:owners(capture.metadata),sourceEpoch:second.sourceEpoch,eventEnvelope,eventEnvelopeSha256});
+    if (!lifecycle.complete) fail("HOLD_UNRESOLVED_RETIREMENTS: "+lifecycle.unresolved.map(r=>r.path).slice(0,10).join(", ")+" (total="+lifecycle.unresolved.length+")");
+  } else if (eventEnvelope!==undefined || eventEnvelopeSha256!==undefined) fail("Retirements require an independently accepted governed receipt");
+  return assembleProjectionData({metadata:capture.metadata,article,acceptedManifest,second,secondSha,replay,lifecycle});
+}
+
 function main() {
+  if(process.argv[2]==="--assemble-managed-publication" && process.argv.length===8) {
+    const [capturePath,baselinePath,acceptedPath,eventsPath,outPath]=process.argv.slice(3);
+    const capture=pinned(capturePath,process.env.WAKILISHA_MANAGED_PUBLIC_PROJECTION_SHA256,"managed public projection",48*1024*1024);
+    const baseline=pinned(baselinePath,process.env.WAKILISHA_ACCEPTED_METADATA_SHA256,"accepted baseline metadata");
+    const acceptedReceipt=pinned(acceptedPath,process.env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256,"accepted governed receipt");
+    const eventEnvelope=pinned(eventsPath,process.env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256,"independently acquired retirement evidence");
+    const projected=assembleManagedProjection({capture,acceptedManifest:baseline,secondSha:sha(JSON.stringify(capture.second,null,2)+"\n"),acceptedReceipt,eventEnvelope,eventEnvelopeSha256:lifecycleSha(lifecycleStable(eventEnvelope))});
+    if(!path.isAbsolute(outPath)||path.extname(outPath)!==".json"||fs.existsSync(outPath))fail("Output must be a fresh absolute .json path");
+    const bytes=JSON.stringify(projected,null,2)+"\n";
+    fs.writeFileSync(outPath,bytes,{flag:"wx",mode:0o600});
+    console.log("GOVERNED_SEO_PROJECTION_SHA256="+sha(bytes));
+    console.log("GOVERNED_SEO_SOURCE_EPOCH="+projected.sourceEpoch);
+    console.log("GOVERNED_SEO_SOURCE_SCAN_SHA256="+projected.sourceScanSha256);
+    console.log("GOVERNED_LIFECYCLE_RETIREMENTS="+projected.lifecycle.retired.length);
+    console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
+    return;
+  }
+  if(process.argv[2]==="--assemble-managed-projection" && process.argv.length===6) {
+    const [capturePath,baselinePath,outPath]=process.argv.slice(3);
+    const capture=pinned(capturePath,process.env.WAKILISHA_MANAGED_PUBLIC_PROJECTION_SHA256,"managed public projection",48*1024*1024);
+    const baseline=pinned(baselinePath,process.env.WAKILISHA_ACCEPTED_METADATA_SHA256,"live baseline metadata");
+    const projected=assembleManagedProjection({capture,acceptedManifest:baseline,secondSha:sha(JSON.stringify(capture.second,null,2)+"\n")});
+    if(!path.isAbsolute(outPath)||path.extname(outPath)!==".json"||fs.existsSync(outPath))fail("Output must be a fresh absolute .json path");
+    const out=JSON.stringify(projected,null,2)+"\n";
+    fs.writeFileSync(outPath,out,{flag:"wx",mode:0o600});
+    console.log("GOVERNED_SEO_PROJECTION_SHA256="+sha(out));
+    console.log("GOVERNED_SEO_SOURCE_EPOCH="+projected.sourceEpoch);
+    console.log("GOVERNED_SEO_SOURCE_SCAN_SHA256="+projected.sourceScanSha256);
+    console.log("GOVERNED_SEO_METADATA_ROUTES="+Object.keys(projected.metadata).length);
+    console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
+    return;
+  }
   if (process.argv[2] === "--emit-magazine-sql" && process.argv.length === 4) {
     const filename = process.argv[3];
     if (!path.isAbsolute(filename) || path.extname(filename) !== ".sql" ||
@@ -235,7 +301,7 @@ function main() {
   console.log("GOVERNED_SEO_EXTERNAL_READS=0");
   console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
 }
-export {assemble,scanReceipt,captureWrapper,managedMagazineSql,verifyManagedMagazineEvidence,validPublicPath,stableJson};
+export {assemble,assembleManagedProjection,scanReceipt,captureWrapper,managedMagazineSql,verifyManagedMagazineEvidence,validPublicPath,stableJson};
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {main();} catch(err) {console.error(err instanceof Error?err.message:String(err)); process.exitCode=1;}
 }

@@ -3,6 +3,8 @@ import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence,
 import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
 import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
 import { INVENTORY_FILE, makeInventory, readInventory, auditInventory, renderRetirementLocations } from "../../scripts/seo/governed-artifact-inventory.mjs";
+import { createProjectionReader } from "../../scripts/seo/governed-projection-read-adapter.mjs";
+import { createSeoPublicationProjection } from "../../supabase/functions/_shared/seo-publication-projection.ts";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -36,10 +38,13 @@ const router =
   );
 
 const seoEdge =
-  readFileSync(
+  (readFileSync(
+    "supabase/functions/_shared/seo-publication-projection.ts",
+    "utf8",
+  ) + "\n" + readFileSync(
     "supabase/functions/seo-sitemap-admin/index.ts",
     "utf8",
-  );
+  ));
 
 const prerender =
   readFileSync(
@@ -496,6 +501,66 @@ describe("governed offline SEO projection and selected Article image authority",
 });
 
 describe("incident-safe offline SEO build", () => {
+  it("keeps text Chart identifiers out of UUID provider image reads and isolates Registry entity types", async () => {
+    const artistId="10000000-0000-4000-8000-000000000001";
+    const image="https://example.invalid/artist-provider.jpg";
+    const rowsByTable: Record<string, any[]> = {
+      registry_artists:[{id:artistId,slug:"fixture-artist",display_name:"Fixture Artist",artist_type:"solo",status:"active"}],
+      wk_chart_programs_v2:[{id:"toprnb",public_slug:"top-rnb-songs-kenya",public_label:"Top R&B Songs Kenya",market_slug:"KE"}],
+      registry_genres:[{id:artistId,slug:"fixture-genre",name:"Fixture Genre",status:"active"}],
+      registry_provider_sources:[
+        {id:"20000000-0000-4000-8000-000000000001",entity_type:"artist",entity_id:artistId,status:"active",metadata:{image}},
+        {id:"20000000-0000-4000-8000-000000000002",entity_type:"track",entity_id:artistId,status:"active",metadata:{image:"https://example.invalid/wrong-entity.jpg"}},
+      ],
+    };
+    const providerQueries:any[]=[];
+    const fake={query:async(sql:string,params:any[])=>{
+      const match=/FROM public\."([a-z0-9_]+)"/.exec(sql);
+      if(!match)throw Error("Unexpected fixture query");
+      const table=match[1];
+      let rows=rowsByTable[table]??[];
+      if(table==="registry_provider_sources") {
+        providerQueries.push(params);
+        expect(sql).toContain('"entity_type" = $1');
+        expect(params[0]).toBe("artist");
+        expect(params[1]).toBe(artistId);
+        expect(params).not.toContain("toprnb");
+        rows=rows.filter(row=>row.entity_type===params[0]&&row.entity_id===params[1]&&row.status==="active");
+      }
+      return {rows:sql.startsWith("SELECT count")?[{count:rows.length}]:[{data:rows}]};
+    }};
+    const create=()=>createSeoPublicationProjection("https://wakilisha.africa",{people:[],organizations:[],playlists:[],charts:[]});
+    const manifest=await create().buildSeoMetadataManifest(createProjectionReader(fake) as any);
+    expect(manifest["/charts/top-rnb-songs-kenya/latest"].sourceId).toBe("toprnb");
+    expect(manifest["/artists/fixture-artist"].image).toBe(image);
+    expect(manifest["/genres/fixture-genre"].image).toBeNull();
+    expect(providerQueries).toHaveLength(2);
+    // Malformed IDs in the actual Registry scope are still errors, not silently dropped.
+    rowsByTable.registry_artists[0].id="not-a-uuid";
+    await expect(create().buildSeoMetadataManifest(createProjectionReader(fake) as any)).rejects.toThrow(/Invalid Registry provider-image source UUID/);
+  });
+
+  it("uses a bounded parameterized source reader and one reusable projection implementation", async () => {
+    const queries: any[] = [];
+    const fake = {query:async(sql:string,params:any[])=>{
+      queries.push({sql,params});
+      return {rows:sql.startsWith("SELECT count") ? [{count:1}] : [{data:[{id:"one",slug:"safe"}]}]};
+    }};
+    const reader=createProjectionReader(fake);
+    const value=await reader.from("registry_artists").select("id, slug",{count:"exact"}).eq("status","active").order("id").range(0,499);
+    expect(value).toEqual({data:[{id:"one",slug:"safe"}],count:1,error:null});
+    expect(queries).toHaveLength(2);
+    expect(queries[1].sql).not.toContain("active");
+    expect(queries[1].params).toEqual(["active",500,0]);
+    expect(()=>reader.from("auth.users")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("*")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("id").eq("private_email","x")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("id").limit(501)).toThrow(/bounded/);
+    expect(()=>reader.from("registry_artists").select("id").in("id",[])).toThrow(/bounded/);
+    await expect(Promise.resolve(reader.from("registry_artists").select("id"))).rejects.toThrow(/Unbounded/);
+    expect(typeof createSeoPublicationProjection().buildSeoMetadataManifest).toBe("function");
+  });
+
   it("requires bounded complete source membership and exact metadata identity sets", async () => {
     const rows = Array.from({length:4109}, (_, i) => ({id:String(i)}));
     let calls = 0;
@@ -1181,8 +1246,8 @@ describe("governed publication receipt parity", () => {
     current.retired[0].target = "/journal";
     expect(differences(accepted, current)).toContain("ROUTE_ADDED /journal");
     const originPlan = renderRetirementLocations(current);
-    expect(originPlan).toContain("location = /magazine { return 308 https://wakilisha.africa/journal; }");
-    expect(originPlan).toContain("location = /magazine/ { return 308 https://wakilisha.africa/journal; }");
+    expect(originPlan).toContain("location = /magazine { return 308 https://wakilisha.africa/journal$is_args$args; }");
+    expect(originPlan).toContain("location = /magazine/ { return 308 https://wakilisha.africa/journal$is_args$args; }");
     current.retired[0].target = "/";
     assert.throws(() => verifyReceipt(current, "bad"), /Redirect target missing or changes subject/);
     assert.throws(() => renderRetirementLocations(current), /changes public subject/);
@@ -1605,5 +1670,59 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("governed publication lifecycle identity and evidence", () => {
+  it("binds stable Article ownership and fails closed for unresolved or invalid retirement authority", async () => {
+    const {owners,planLifecycle,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',v='00000000-0000-4000-8000-000000000003',v2='00000000-0000-4000-8000-000000000004';
+const oldEpoch=sha('old'),epoch=sha('next');
+const entry=(id,ver,title)=>({sourceTable:'wk_article_publication_snapshots',sourceId:ver,subjectId:id,revisionId:ver,title,robots:'index, follow'});
+const old=owners({'/magazine/story':entry(a,v,'Original')});
+const accepted={sourceEpoch:oldEpoch,routes:old,retired:[]};
+const corrected=owners({'/magazine/story':entry(a,v2,'Corrected')});
+const moved=owners({'/magazine/new-story':entry(a,v2,'Corrected')});
+const base={accepted,current:corrected,sourceEpoch:epoch};
+let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS '+name)};
+const event=(reason,target)=>({path:'/magazine/story',source:'magazine',subjectId:a,reason,eventSha256:sha('immutable event'),...(target?{target}:{})});
+const opts=(events)=>{const eventEnvelope={format:1,sourceEpoch:epoch,acceptedSourceEpoch:oldEpoch,events};return {eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))};};
+test('Article correction preserves subject and changes revision',()=>{assert.equal(old[0].subjectId,corrected[0].subjectId);assert.notEqual(old[0].revision,corrected[0].revision);assert.deepEqual(planLifecycle(base).changes,[{path:'/magazine/story',kind:'correction'}]);});
+test('Missing Article stable ID fails closed',()=>assert.throws(()=>owners({'/magazine/story':{...entry(a,v,'Original'),subjectId:undefined}}),/identity binding/));
+test('Missing route is HOLD, not inferred 410 or 308',()=>{const p=planLifecycle({...base,current:moved});assert.equal(p.complete,false);assert.equal(p.unresolved[0].candidateTarget,'/magazine/new-story');assert.deepEqual(p.retired,[]);});
+test('Same-subject exact 308',()=>assert.equal(planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/new-story')])}).retired[0].target,'/magazine/new-story'));
+test('Exact withdrawal 410',()=>assert.equal(planLifecycle({...base,current:[],...opts([event('withdrawn')])}).retired[0].reason,'withdrawn'));
+test('Private subject cannot remain active',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('private')])}),/active subject/));
+test('Different subject cannot take old path',()=>assert.throws(()=>planLifecycle({...base,current:owners({'/magazine/story':entry(b,v2,'Other')})}),/different subject/));
+test('Wrong target rejected',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/wrong')])}),/exact current/));
+test('Tampered event rejected',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/new-story')]),eventEnvelopeSha256:sha('wrong')}),/checksum mismatch/));
+test('Wrong epoch rejected',()=>{const o=opts([event('withdrawn')]);o.eventEnvelope.sourceEpoch=oldEpoch;o.eventEnvelopeSha256=sha(stable(o.eventEnvelope));assert.throws(()=>planLifecycle({...base,current:[],...o}),/epoch/);});
+test('Replayed no-change epoch',()=>assert.equal(planLifecycle({...base,current:old,sourceEpoch:oldEpoch}).changes.length,0));
+test('Changed content inside epoch denied',()=>assert.throws(()=>planLifecycle({...base,sourceEpoch:oldEpoch}),/inside one source epoch/));
+test('Unused event denied',()=>assert.throws(()=>planLifecycle({...base,...opts([event('withdrawn')])}),/Unused/));
+test('Retired resurrection denied',()=>assert.throws(()=>planLifecycle({...base,accepted:{...accepted,routes:[],retired:[event('withdrawn')]}}),/resurrection/));
+test('Chart programme and edition separated',()=>{const o=owners({'/charts/top100/latest':{title:'Latest',robots:'index, follow',sourceTable:'wk_chart_programs_v2',sourceId:'top100'},'/charts/top100/2026-12-08':{title:'Edition',robots:'index, follow',sourceTable:'wk_chart_editions_v2',sourceId:'charts2-recording-example'}});assert.equal(o.length,2);assert(o.some(r=>r.subjectId==='program:top100'));});
+test('Legacy Chart dated programme owner not silently adopted',()=>assert.throws(()=>owners({'/charts/top100/2026-12-08':{title:'Edition',robots:'index, follow',sourceTable:'wk_chart_programs_v2',sourceId:'top100'}}),/explicit reconciliation/));
+test('Private route rejected',()=>assert.throws(()=>owners({'/admin/private':{title:'Private',robots:'index, follow'}}),/Unsafe/));
+test('Duplicate subject rejected',()=>assert.throws(()=>owners({'/magazine/story':entry(a,v,'One'),'/magazine/other':entry(a,v2,'Two')}),/Multiple canonical/));
+console.log('LIFECYCLE_TESTS='+n);
+  });
+});
+
+describe("governed publication staging isolation", () => {
+  it("seals shell bytes, rejects symlinks and strips credential and process-injection environment variables", async () => {
+    const {treeSeal,cleanEnv}=await import("../../scripts/seo/governed-publication-stage.mjs");
+    const root=fs.realpathSync(mkdtempSync(path.join(tmpdir(),"wk-stage-seal-")));
+    try {
+      writeFileSync(path.join(root,"index.html"),"original shell");
+      const first=treeSeal(root);
+      expect(first).toMatch(/^[a-f0-9]{64}$/);
+      expect(treeSeal(root)).toBe(first);
+      writeFileSync(path.join(root,"index.html"),"changed shell");
+      expect(treeSeal(root)).not.toBe(first);
+      fs.symlinkSync(path.join(root,"index.html"),path.join(root,"alias"));
+      expect(()=>treeSeal(root)).toThrow(/symlink/);
+      expect(cleanEnv({PATH:"/bin",HOME:"/tmp",WAKILISHA_SEO_SOURCE_DATABASE_URL:"secret",NODE_OPTIONS:"injection",SUPABASE_ACCESS_TOKEN:"private",PGPASSWORD:"secret",VITE_KEY:"private"})).toEqual({PATH:"/bin",HOME:"/tmp"});
+    } finally {rmSync(root,{recursive:true,force:true});}
   });
 });

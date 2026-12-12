@@ -5799,6 +5799,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
+      seo_governed_public_rows_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       source_content_fingerprint: {
         Args: { p_metadata: Json; p_registry_links: Json }
         Returns: string

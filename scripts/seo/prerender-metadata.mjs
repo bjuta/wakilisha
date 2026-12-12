@@ -1414,7 +1414,7 @@ function pageSchema(model, url) {
     const sameAs = Array.isArray(artistMeta.sameAs) ? artistMeta.sameAs.filter(Boolean) : [];
     const country = firstNonEmpty(model.country, artistMeta.country);
     const artistEntity = {
-      "@type": "MusicGroup",
+      "@type": artistMeta.artistType === "solo" ? "Person" : ["band","group","collective"].includes(artistMeta.artistType) ? "MusicGroup" : "Thing",
       "@id": `${url}#artist`,
       name: firstNonEmpty(model.entityName, model.title, artistMeta.name, entityName),
       url,
@@ -1423,24 +1423,7 @@ function pageSchema(model, url) {
       genre: genres.length ? genres : undefined,
       sameAs: sameAs.length ? sameAs : undefined,
       homeLocation: country ? { "@type": "Country", name: country } : undefined,
-      interactionStatistic: [
-        Number.isFinite(Number(artistMeta.trackCount))
-          ? {
-              "@type": "InteractionCounter",
-              interactionType: "https://schema.org/ListenAction",
-              userInteractionCount: Number(artistMeta.trackCount),
-              name: "Tracks on WAKILISHA",
-            }
-          : undefined,
-        Number.isFinite(Number(artistMeta.releaseCount))
-          ? {
-              "@type": "InteractionCounter",
-              interactionType: "https://schema.org/DiscoverAction",
-              userInteractionCount: Number(artistMeta.releaseCount),
-              name: "Releases on WAKILISHA",
-            }
-          : undefined,
-      ].filter(Boolean),
+
     };
 
     const cleanArtistEntity = Object.fromEntries(
