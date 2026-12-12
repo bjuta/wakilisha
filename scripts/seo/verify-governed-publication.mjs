@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readInventory, auditInventory, routeFile, safePublicRoute, renderRetirementLocations } from './governed-artifact-inventory.mjs';
+import { assertPublicationFresh } from './governed-publication-evidence.mjs';
 
 const ORIGIN = 'https://wakilisha.africa';
 const HEX = /^[a-f0-9]{64}$/;
@@ -161,6 +162,11 @@ function auditArtifact(rootDir, current, {requireInventory=false} = {}) {
   if (inventory) {
     if (inventory.sourceEpoch !== current.sourceEpoch || inventory.manifestSha256 !== current.manifestSha256 ||
         JSON.stringify(inventory.routes) !== JSON.stringify(expectedPaths)) stop('Governed artifact inventory differs from current receipt');
+    const captured = Date.parse(current.capturedAt);
+    const deadline = Date.parse(current.sourceEvidenceValidUntil);
+    if (!Number.isFinite(deadline) || captured > Date.now() || deadline <= captured || deadline - captured > 900000) stop('Missing or invalid current source evidence validity');
+    assertPublicationFresh(current.sourceEvidenceValidUntil, captured);
+    assertPublicationFresh(current.sourceEvidenceValidUntil);
     auditInventory(root, inventory);
   }
   return current.routes.length;
