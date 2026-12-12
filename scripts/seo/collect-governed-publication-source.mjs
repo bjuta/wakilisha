@@ -91,6 +91,8 @@ const STATIC_INPUTS = Object.freeze([
   'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql',
   'supabase/functions/seo-sitemap-admin/index.ts',
   'supabase/functions/_shared/seo-bounded-read.ts',
+  'supabase/functions/_shared/public-music-route.ts',
+  'supabase/functions/public-content-read/index.ts',
 ]);
 
 function fail(reason) { throw new Error('[governed-source-scan] ' + reason); }
