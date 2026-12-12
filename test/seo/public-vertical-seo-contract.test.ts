@@ -1264,6 +1264,8 @@ describe("governed publication receipt parity", () => {
       const candidateMetadata = JSON.stringify(Object.fromEntries(candidate.routes.map((route: any) => [route.path, {title:route.path,robots:"index, follow"}])));
       const inventory = makeInventory(Buffer.from(candidateMetadata), candidate.sourceEpoch);
       candidate.manifestSha256 = inventory.manifestSha256;
+      candidate.capturedAt = new Date(Date.now()-1000).toISOString();
+      candidate.sourceEvidenceValidUntil = new Date(Date.now()+120000).toISOString().replace('Z','000Z');
       put(dir, "current.json", JSON.stringify(candidate));
       const candidateEnv = { ...env, WAKILISHA_CURRENT_PUBLICATION_SHA256: sha(readFileSync(currentFile)) };
       const verifyCandidate = () => spawnSync(process.execPath, [script, "--verify-candidate", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
@@ -1285,6 +1287,7 @@ describe("governed publication receipt parity", () => {
       expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+      assert.throws(()=>auditArtifact(dir,{...candidate,sourceEvidenceValidUntil:"2026-01-01T00:00:00.000000Z"}), /validity|expired/);
       const planDir = mkdtempSync(path.join(tmpdir(),"wk-origin-plan-"));
       try {
         const plan = path.join(planDir,"retirements.conf");
