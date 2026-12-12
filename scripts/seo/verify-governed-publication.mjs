@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readInventory, auditInventory, routeFile, safePublicRoute } from './governed-artifact-inventory.mjs';
 
 const ORIGIN = 'https://wakilisha.africa';
 const HEX = /^[a-f0-9]{64}$/;
@@ -30,6 +31,7 @@ function keyOf(record) { return record.source + ':' + record.subjectId; }
 function verifyReceipt(receipt, label) {
   if (!isObject(receipt) || receipt.format !== 1 || receipt.origin !== ORIGIN || receipt.complete !== true) stop('Invalid or incomplete receipt: ' + label);
   validHash(receipt.sourceEpoch, label + ' source epoch');
+  if (Object.hasOwn(receipt, 'manifestSha256')) validHash(receipt.manifestSha256, label + ' manifest digest');
   if (typeof receipt.capturedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(receipt.capturedAt) || !Number.isFinite(Date.parse(receipt.capturedAt))) stop('Invalid capture instant: ' + label);
   if (!isObject(receipt.surfaces) || Object.keys(receipt.surfaces).length !== SURFACES.length) stop('Incomplete source surface set: ' + label);
   for (const surface of SURFACES) {
@@ -69,6 +71,7 @@ function differences(accepted, current) {
   verifyReceipt(accepted, 'accepted'); verifyReceipt(current, 'current');
   if (Date.parse(current.capturedAt) < Date.parse(accepted.capturedAt)) stop('Current receipt predates accepted publication');
   const issues = [];
+  if (accepted.manifestSha256 !== current.manifestSha256) issues.push('MANIFEST_CHANGED');
   for (const s of SURFACES) {
     if (accepted.surfaces[s].digest !== current.surfaces[s].digest || accepted.surfaces[s].rowCount !== current.surfaces[s].rowCount) issues.push('SOURCE_CHANGED ' + s);
   }
@@ -123,10 +126,11 @@ function extractSeo(html, route) {
   if (!isObject(jsonld) && !Array.isArray(jsonld)) stop('Invalid JSON-LD document: ' + route);
   return sha256(block);
 }
-function auditArtifact(rootDir, current) {
+function auditArtifact(rootDir, current, {requireInventory=false} = {}) {
   verifyReceipt(current, 'current');
   const root = fs.realpathSync(rootDir);
-  const manifest = JSON.parse(safeRead(root, 'seo-metadata-manifest.json'));
+  const manifestText = safeRead(root, 'seo-metadata-manifest.json');
+  const manifest = JSON.parse(manifestText);
   const xml = safeRead(root, 'sitemap.xml');
   if (!isObject(manifest)) stop('Missing SEO manifest');
   const locations = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
@@ -134,7 +138,8 @@ function auditArtifact(rootDir, current) {
   const expectedUrls = new Set(current.routes.map(r => ORIGIN + r.path));
   if (locations.length !== sitemapRoutes.size) stop('Duplicate sitemap canonical route');
   for (const route of current.routes) {
-    const relative = route.path === '/' ? 'index.html' : route.path.slice(1) + '/index.html';
+    const relative = routeFile(route.path);
+    if (requireInventory && !safePublicRoute(route.path)) stop('Unsafe governed candidate route: ' + route.path);
     const actual = extractSeo(safeRead(root, relative), route.path);
     if (actual !== route.seoSha256) stop('Rendered SEO source digest mismatch: ' + route.path);
     if (!sitemapRoutes.has(ORIGIN + route.path)) stop('Public route missing from sitemap: ' + route.path);
@@ -144,9 +149,19 @@ function auditArtifact(rootDir, current) {
     if (!expectedUrls.has(url)) stop('Unlisted public sitemap route: ' + url);
   }
   for (const retired of current.retired) {
-    const relative = retired.path === '/' ? 'index.html' : retired.path.slice(1) + '/index.html';
+    const relative = routeFile(retired.path);
     if (fs.existsSync(path.join(root, relative))) stop('Retired route still has public HTML: ' + retired.path);
     if (sitemapRoutes.has(ORIGIN + retired.path) || Object.hasOwn(manifest, retired.path)) stop('Retired route still publicly indexed: ' + retired.path);
+  }
+  const expectedPaths = current.routes.map(route => route.path).sort();
+  if (JSON.stringify(Object.keys(manifest).sort()) !== JSON.stringify(expectedPaths)) stop('SEO manifest membership mismatch');
+  if (current.manifestSha256 && sha256(manifestText) !== current.manifestSha256) stop('SEO manifest digest mismatch');
+  const inventory = readInventory(root);
+  if (requireInventory && (!inventory || !current.manifestSha256)) stop('Candidate requires independently bound governed artifact inventory');
+  if (inventory) {
+    if (inventory.sourceEpoch !== current.sourceEpoch || inventory.manifestSha256 !== current.manifestSha256 ||
+        JSON.stringify(inventory.routes) !== JSON.stringify(expectedPaths)) stop('Governed artifact inventory differs from current receipt');
+    auditInventory(root, inventory);
   }
   return current.routes.length;
 }
@@ -170,7 +185,7 @@ function main() {
     // This is an offline check of newly rendered bytes against the current
     // independently pinned receipt. It must never be a snapshot-reuse or
     // activation receipt, including when the source happens to be unchanged.
-    const count = auditArtifact(process.argv[5], current);
+    const count = auditArtifact(process.argv[5], current, {requireInventory:true});
     console.log('GOVERNED_PUBLICATION_CANDIDATE_ROUTES=' + count);
     console.log('GOVERNED_PUBLICATION_CANDIDATE_RETIREMENTS=' + current.retired.length);
     console.log('GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS');
