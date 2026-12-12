@@ -2,7 +2,7 @@ import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as sta
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
 import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
 import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
-import { INVENTORY_FILE, makeInventory, auditInventory, readInventory } from "../../scripts/seo/governed-artifact-inventory.mjs";
+import { INVENTORY_FILE, makeInventory, renderRetirementLocations } from "../../scripts/seo/governed-artifact-inventory.mjs";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -1119,8 +1119,12 @@ describe("governed publication receipt parity", () => {
     current.retired[0].reason = "redirected";
     current.retired[0].target = "/journal";
     expect(differences(accepted, current)).toContain("ROUTE_ADDED /journal");
+    const originPlan = renderRetirementLocations(current);
+    expect(originPlan).toContain("location = /magazine { return 308 https://wakilisha.africa/journal; }");
+    expect(originPlan).toContain("location = /magazine/ { return 308 https://wakilisha.africa/journal; }");
     current.retired[0].target = "/";
     assert.throws(() => verifyReceipt(current, "bad"), /Redirect target missing or changes subject/);
+    assert.throws(() => renderRetirementLocations(current), /changes public subject/);
 
     const historical = structuredClone(accepted);
     historical.retired.push({
@@ -1133,6 +1137,10 @@ describe("governed publication receipt parity", () => {
     assert.throws(() => differences(accepted, historical), /Content changed inside one source epoch/);
     nextEpoch(historical);
     expect(differences(accepted, historical)).toEqual(["RETIREMENT_ADDED /historical reason=superseded"]);
+    expect(renderRetirementLocations(historical)).toContain("location = /historical { return 410; }");
+    const unsafe = structuredClone(historical);
+    unsafe.retired[0].path = "/foo;return";
+    assert.throws(() => renderRetirementLocations(unsafe), /Unsafe or conflicting/);
   });
 
   it("rejects incomplete scans, stale receipts, changed path ownership, and private-route leaks", () => {
@@ -1216,6 +1224,15 @@ describe("governed publication receipt parity", () => {
       expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+      const planDir = mkdtempSync(path.join(tmpdir(),"wk-origin-plan-"));
+      try {
+        const plan = path.join(planDir,"retirements.conf");
+        const emit = (file: string) => spawnSync(process.execPath, [script,"--emit-origin-retirements",acceptedFile,currentFile,dir,file], {env:candidateEnv,encoding:"utf8"});
+        expect(emit(path.join(dir,"bad.conf")).stderr).toContain("outside the public artifact");
+        expect(emit(plan).status).toBe(0);
+        expect(readFileSync(plan,"utf8")).toContain("governed retirement locations");
+        expect(emit(plan).status).not.toBe(0);
+      } finally { rmSync(planDir,{recursive:true,force:true}); }
       put(dir, "unexpected/index.html", html("/unexpected"));
       expect(verifyCandidate().stderr).toContain("Unexpected HTML outside governed inventory");
       rmSync(path.join(dir,"unexpected"),{recursive:true,force:true});
