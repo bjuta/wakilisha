@@ -2,6 +2,7 @@ import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as sta
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
 import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
 import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
+import { INVENTORY_FILE, makeInventory, auditInventory, readInventory } from "../../scripts/seo/governed-artifact-inventory.mjs";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -1166,6 +1167,9 @@ describe("governed publication receipt parity", () => {
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url></urlset>');
       expect(auditArtifact(dir, accepted)).toBe(2);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/extra": {} }));
+      assert.throws(() => auditArtifact(dir, accepted), /SEO manifest membership mismatch/);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
 
       put(dir, "accepted.json", JSON.stringify(accepted));
       put(dir, "current.json", JSON.stringify(accepted));
@@ -1188,6 +1192,9 @@ describe("governed publication receipt parity", () => {
       nextEpoch(candidate);
       candidate.routes.push(item("/artists/new-artist", "artists", "artist-uuid"));
       candidate.surfaces.artists.digest = sha("new publication");
+      const candidateMetadata = JSON.stringify(Object.fromEntries(candidate.routes.map((route: any) => [route.path, {title:route.path,robots:"index, follow"}])));
+      const inventory = makeInventory(Buffer.from(candidateMetadata), candidate.sourceEpoch);
+      candidate.manifestSha256 = inventory.manifestSha256;
       put(dir, "current.json", JSON.stringify(candidate));
       const candidateEnv = { ...env, WAKILISHA_CURRENT_PUBLICATION_SHA256: sha(readFileSync(currentFile)) };
       const verifyCandidate = () => spawnSync(process.execPath, [script, "--verify-candidate", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
@@ -1196,7 +1203,8 @@ describe("governed publication receipt parity", () => {
       expect(stale.stderr).toContain("Artifact missing or unsafe");
 
       put(dir, "artists/new-artist/index.html", html("/artists/new-artist"));
-      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/artists/new-artist": {} }));
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      put(dir, INVENTORY_FILE, JSON.stringify(inventory));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url><url><loc>https://wakilisha.africa/artists/new-artist</loc></url></urlset>');
       const reuse = spawnSync(process.execPath, [script, "--verify", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
       expect(reuse.status).not.toBe(0);
@@ -1208,6 +1216,19 @@ describe("governed publication receipt parity", () => {
       expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+      put(dir, "unexpected/index.html", html("/unexpected"));
+      expect(verifyCandidate().stderr).toContain("Unexpected HTML outside governed inventory");
+      rmSync(path.join(dir,"unexpected"),{recursive:true,force:true});
+      put(dir, "search/index.html", html("/search"));
+      expect(verifyCandidate().stderr).toContain("Robots mismatch");
+      put(dir, "search/index.html", html("/search").replace('content="index, follow"','content="noindex, follow"'));
+      expect(verifyCandidate().status).toBe(0);
+      rmSync(path.join(dir,"search"),{recursive:true,force:true});
+      put(dir, "seo-metadata-manifest.json", candidateMetadata + " ");
+      expect(verifyCandidate().stderr).toContain("SEO manifest digest mismatch");
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      rmSync(path.join(dir, INVENTORY_FILE));
+      expect(verifyCandidate().stderr).toContain("Candidate requires independently bound governed artifact inventory");
 
       rmSync(path.join(dir, "artists"), { recursive: true, force: true });
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
