@@ -18,8 +18,8 @@ export function cleanPublicMusicSlug(storedSlugRaw: unknown, titleRaw: unknown, 
 }
 
 type MainArtist = { artistId: string; slug: string; isPrimary: boolean; creditOrder: number };
-type TrackRow = { id: unknown; slug: unknown; title: unknown };
-type CreditRow = { track_id: unknown; artist_id: unknown; artist_slug: unknown; artist_name_text?: unknown; is_primary: unknown; credit_order: unknown; status: unknown };
+type TrackRow = Record<string, unknown>;
+type CreditRow = Record<string, unknown>;
 type RouteArtist = MainArtist & { name: string; semanticSlug: string };
 
 export function comparePublicTrackArtists(a: MainArtist, b: MainArtist): number {
@@ -34,6 +34,7 @@ export function isBoundPublicMainArtist(a: MainArtist): boolean {
 // legacy stored/semantic slug matches. The resolver currently reads at most
 // 500 credit rows per artist; refuse to issue a route if it could truncate.
 export function buildCanonicalTrackRoutes(tracks: TrackRow[], credits: CreditRow[]): Map<string, RouteArtist> {
+  if (tracks.some(row => typeof row.id !== "string" || !row.id.trim())) throw new Error("Missing Track source identity");
   const tracksById = new Map(tracks.map(row => [String(row.id), row]));
   if (tracksById.size !== tracks.length) throw new Error("Duplicate Track source identity");
   const primaryCounts = new Map<string, number>();
