@@ -1,5 +1,6 @@
 import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
+import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -432,9 +433,38 @@ describe("governed offline SEO projection and selected Article image authority",
 });
 
 describe("incident-safe offline SEO build", () => {
+  it("requires bounded complete source membership and exact metadata identity sets", async () => {
+    const rows = Array.from({length:4109}, (_, i) => ({id:String(i)}));
+    let calls = 0;
+    const read = async (from:number, to:number) => {
+      calls++;
+      return {data:rows.slice(from,to+1),count:rows.length,error:null};
+    };
+    expect((await fetchAllPages("credits",read)).data).toEqual(rows);
+    expect(calls).toBe(9);
+    await expect(fetchAllPages("truncated",async()=>({data:rows.slice(0,100),count:rows.length}))).rejects.toThrow(/incomplete/);
+    await expect(fetchAllPages("no count",async()=>({data:[],count:null}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("changed",async(from,to)=>({data:rows.slice(from,to+1),count:rows.length+(from?1:0)}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("over budget",async()=>({data:[],count:20001}))).rejects.toThrow(/budget/);
+    await expect(fetchAllPages("duplicate",async()=>({data:rows.slice(0,500),count:1000}))).rejects.toThrow(/duplicate/);
+    await expect(fetchAllPages("error",async()=>({data:[],count:0,error:{message:"source failed"}}))).rejects.toThrow(/source failed/);
+    expect(requireExactSeoIds("detail",["a","b"],[{id:"b"},{id:"a"}])).toHaveLength(2);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"}])).toThrow(/incomplete/);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"},{id:"a"}])).toThrow(/duplicate/);
+    expect(()=>requireExactSeoIds("detail",["a"],[{id:"z"}])).toThrow(/unexpected/);
+    expect(seoEdge).toContain('const { items, releaseArtistByReleaseId, trackArtistByTrackId } = await buildInternalItems(db)');
+    expect(seoEdge).not.toContain("buildRelationshipArtistMaps");
+    expect(seoEdge).not.toContain("fetchRowsBySlug");
+    expect(seoEdge).toContain("Conflicting canonical sitemap route identity");
+    expect(seoEdge).toContain("requireExactSeoIds(table, batch, data)");
+    expect(seoEdge).toContain("Published Article SEO authority drifted");
+    expect(seoEdge).not.toContain(".limit(20000)");
+    expect(seoEdge).not.toContain(".limit(10000)");
+  });
+
   it("uses exact active publication snapshots for Article social metadata and excludes drafts", () => {
     expect(seoEdge).toContain('db.from("wk_article_publication_snapshots").select(');
-    expect(seoEdge).toContain('.eq("is_active", true).limit(5000)');
+    expect(seoEdge).toContain('.eq("is_active", true).eq("wp_status", "publish").order("id"');
     expect(seoEdge).toContain('source_table: "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('sourceTable === "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('wk_article_publication_snapshots: "id, article_id, resource_id, version_id, slug, title, excerpt, seo');
