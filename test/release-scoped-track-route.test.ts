@@ -462,10 +462,10 @@ describe("canonical public Track and Release routes", () => {
     );
 
     expect(buildItems).toMatch(
-      /fetchAllPages\(\s*"registry_tracks",[\s\S]*?\.select\("id, slug, updated_at"\)/,
+      /fetchAllPages\(\s*"registry_tracks",\s*\(from, to\) =>\s*db\s*\.from\("registry_tracks"\)\s*\.select\("id, slug, updated_at", \{ count: "exact" \}\)\s*\.eq\("status", "active"\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
     );
     expect(buildItems).toMatch(
-      /fetchAllPages\(\s*"registry_releases",[\s\S]*?\.select\("id, slug, metadata, updated_at"\)/,
+      /fetchAllPages\(\s*"registry_releases",\s*\(from, to\) =>\s*db\s*\.from\("registry_releases"\)\s*\.select\("id, slug, metadata, updated_at", \{ count: "exact" \}\)\s*\.in\("status", \["active", "draft"\]\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
     );
     expect(buildItems).not.toMatch(
       /\.from\("registry_tracks"\)\s*\.select\("\*"\)/,
@@ -476,13 +476,15 @@ describe("canonical public Track and Release routes", () => {
 
     const detailLookup = seoEdge.slice(
       seoEdge.indexOf("const SEO_METADATA_DETAIL_PROJECTIONS:"),
-      seoEdge.indexOf("async function fetchRowsBySlug("),
+      seoEdge.indexOf("async function fetchSeoContentOverrideMap("),
     );
     for (const field of ["title", "normalized_title", "artwork_url", "metadata", "created_at", "updated_at"]) {
       expect(detailLookup).toContain(field);
     }
     expect(detailLookup).toContain('registry_releases: "id, slug, title, normalized_title, release_date, artwork_url, description, metadata, created_at, updated_at"');
-    expect(detailLookup).toContain('const batchSize = SEO_METADATA_DETAIL_PROJECTIONS[table] ? 250 : 5000;');
+    expect(detailLookup).toContain('const batchSize = 250;');
+    expect(detailLookup).toContain('requireExactSeoIds(table, batch, data)');
+    expect(seoEdge).not.toContain("async function fetchRowsBySlug(");
     expect(detailLookup).toContain('.in("id", batch)');
     expect(detailLookup).toContain('.limit(batch.length)');
     expect(detailLookup).not.toContain('.select("*").in("id", uniqueIds)');
