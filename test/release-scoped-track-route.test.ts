@@ -119,7 +119,7 @@ describe("canonical public Track and Release routes", () => {
     expect(articleService).not.toContain("wk_slug_redirects");
 
     expect(seoEdge).toContain(
-      'loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`)',
+      'loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`)',
     );
     expect(seoEdge).toContain(
       '.eq("status", "active")',
@@ -234,6 +234,8 @@ describe("canonical public Track and Release routes", () => {
     expect(publicTrackBranch).toContain(
       "const mainArtists = artistsWithRoles",
     );
+    expect(publicTrackBranch).toContain(".filter(isBoundPublicMainArtist)");
+    expect(publicTrackBranch).toContain(".sort(comparePublicTrackArtists)");
     expect(publicTrackBranch).toContain(
       "const canonicalMainArtist = mainArtists[0]",
     );
@@ -462,7 +464,7 @@ describe("canonical public Track and Release routes", () => {
     );
 
     expect(buildItems).toMatch(
-      /fetchAllPages\(\s*"registry_tracks",\s*\(from, to\) =>\s*db\s*\.from\("registry_tracks"\)\s*\.select\("id, slug, updated_at", \{ count: "exact" \}\)\s*\.eq\("status", "active"\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
+      /fetchAllPages\(\s*"registry_tracks",\s*\(from, to\) =>\s*db\s*\.from\("registry_tracks"\)\s*\.select\("id, slug, title, updated_at", \{ count: "exact" \}\)\s*\.eq\("status", "active"\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
     );
     expect(buildItems).toMatch(
       /fetchAllPages\(\s*"registry_releases",\s*\(from, to\) =>\s*db\s*\.from\("registry_releases"\)\s*\.select\("id, slug, metadata, updated_at", \{ count: "exact" \}\)\s*\.in\("status", \["active", "draft"\]\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
@@ -489,7 +491,7 @@ describe("canonical public Track and Release routes", () => {
     expect(detailLookup).toContain('.limit(batch.length)');
     expect(detailLookup).not.toContain('.select("*").in("id", uniqueIds)');
 
-    expect(seoEdge).toContain('loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`)');
+    expect(seoEdge).toContain('loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`)');
     expect(seoEdge).toContain('loc: makeUrl(`/releases/${artistSlug}/${row.slug}`)');
     expect(sitemapBuilder).toContain('if (sitemapHtmlLinkCount < 1000)');
   });
