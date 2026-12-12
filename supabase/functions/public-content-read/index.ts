@@ -2,6 +2,7 @@
 // v18: Published Article trust enrichment through the server-owned read contract
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { releaseTypeLabelFromActiveTrackCount } from "../_shared/release-taxonomy.ts";
+import { slugify, cleanPublicMusicSlug, comparePublicTrackArtists, isBoundPublicMainArtist } from "../_shared/public-music-route.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -86,30 +87,10 @@ function formatDuration(ms: number | null | undefined): string {
   const sec = totalSec % 60;
   return min + ":" + String(sec).padStart(2, "0");
 }
-function slugify(text: string): string { return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-$/g, "").slice(0, 200); }
 
 const MUSIC_ENTITY_SELECT = "id, slug, title, duration_ms, artwork_url, isrc, explicit, track_number, disc_number, release_id, metadata, status, preview_url";
 const RELEASE_ENTITY_SELECT = "id, slug, title, release_date, release_type, artwork_url, label_id, metadata, status, description";
 const PUBLIC_MUSIC_RELATIONSHIP_STATUSES = ["active", "needs_review", "draft"];
-
-function cleanPublicMusicSlug(storedSlugRaw: unknown, titleRaw: unknown, artistSlugRaw: unknown): string {
-  const storedSlug = slugify(String(storedSlugRaw || ""));
-  const titleSlug = slugify(String(titleRaw || ""));
-  const artistSlug = slugify(String(artistSlugRaw || ""));
-
-  if (!storedSlug && titleSlug) return titleSlug;
-  if (!storedSlug || !titleSlug || !artistSlug) return storedSlug || titleSlug;
-
-  if (storedSlug === titleSlug) return titleSlug;
-
-  const titleThenArtist = `${titleSlug}-${artistSlug}`;
-  const artistThenTitle = `${artistSlug}-${titleSlug}`;
-
-  if (storedSlug === titleThenArtist || storedSlug.startsWith(`${titleThenArtist}-`)) return titleSlug;
-  if (storedSlug === artistThenTitle || storedSlug.startsWith(`${artistThenTitle}-`)) return titleSlug;
-
-  return storedSlug;
-}
 
 async function findTrackByScopedPublicSlug(
   supabase: ReturnType<typeof createClient>,
@@ -2801,12 +2782,8 @@ Deno.serve(async (req) => {
       }));
 
       const mainArtists = artistsWithRoles
-        .filter((artist) => artist.isPrimary && artist.artistId && artist.slug)
-        .sort(
-          (a, b) =>
-            a.creditOrder - b.creditOrder
-            || a.artistId.localeCompare(b.artistId),
-        );
+        .filter(isBoundPublicMainArtist)
+        .sort(comparePublicTrackArtists);
 
       if (mainArtists.length === 0) {
         return jsonResponse(
