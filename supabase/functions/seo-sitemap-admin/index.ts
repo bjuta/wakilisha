@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { fetchAllPages, requireExactSeoIds } from "../_shared/seo-bounded-read.ts";
+import { buildCanonicalTrackRoutes } from "../_shared/public-music-route.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -761,7 +762,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
       (from, to) =>
         db
           .from("registry_tracks")
-          .select("id, slug, updated_at", { count: "exact" })
+          .select("id, slug, title, updated_at", { count: "exact" })
           .eq("status", "active")
           .order("id", { ascending: true })
           .range(from, to),
@@ -802,7 +803,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
         db
           .from("registry_track_artists")
           .select(
-            "id, track_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
+            "id, track_id, artist_id, artist_slug, artist_name_text, is_primary, is_featured, credit_order, status",
             { count: "exact" },
           )
           .eq("status", "active")
@@ -1014,46 +1015,7 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
     );
   }
 
-  const trackArtistByTrackId =
-    new Map<string, OrderedArtistCandidate>();
-
-  for (const row of trackArtists.data ?? []) {
-    const trackId =
-      String(row.track_id || "").trim();
-    const slug =
-      String(row.artist_slug || "").trim();
-
-    if (
-      !trackId ||
-      !slug ||
-      !Boolean(row.is_primary)
-    ) {
-      continue;
-    }
-
-    const candidate: OrderedArtistCandidate = {
-      slug,
-      name:
-        String(
-          row.artist_name_text || slug,
-        ).trim(),
-      isPrimary: true,
-      creditOrder:
-        normalizedCreditOrder(
-          row.credit_order,
-        ),
-    };
-
-    trackArtistByTrackId.set(
-      trackId,
-      preferredOrderedArtist(
-        trackArtistByTrackId.get(
-          trackId,
-        ),
-        candidate,
-      ),
-    );
-  }
+  const trackArtistByTrackId = buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? []);
 
   for (const row of releases.data ?? []) {
     if (
@@ -1079,15 +1041,14 @@ async function buildInternalItems(db: ReturnType<typeof createClient>) {
   for (const row of tracks.data ?? []) {
     const trackId = String(row.id);
     const linkedArtist = trackArtistByTrackId.get(trackId);
-    const artistSlug = String(linkedArtist?.slug || "").trim();
-
-    // A public Track without an active ordered MainArtist route authority is
-    // omitted from canonical discovery instead of being reconstructed from
-    // metadata strings.
-    if (!artistSlug) continue;
+    // The shared public resolver authority requires a bound MainArtist,
+    // semantic slug and a unique lookup in the selected Artist scope.
+    if (!linkedArtist) continue;
+    const artistSlug = linkedArtist.slug;
+    const semanticSlug = linkedArtist.semanticSlug;
 
     items.push({
-      loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`),
+      loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`),
       lastmod: dateOnly(row.updated_at),
       url_type: "track",
       source_table: "registry_tracks",
