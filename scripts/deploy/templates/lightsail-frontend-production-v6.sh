@@ -145,6 +145,12 @@ printf '\n=== PROTECTED CRITICAL ===\n'
 npm run test:critical
 echo 'PROTECTED_CRITICAL=PASS'
 
+# The explicit first-adoption mode keeps the same merged-main, public build
+# configuration, dependency and critical-test gates. It must never enter live rsync.
+if [ "$WAKILISHA_GOVERNED_LEGACY_MODE" = "1" ]; then
+  exec python3 "$REPO/scripts/deploy/governed-production-frontend.py" "$EXPECTED_MAIN" "$PREVIEW_REF" "$HOST" "$SSH_USER" "$SSH_KEY" "$LIVE_ROOT" "$BACKUP_ROOT"
+fi
+
 printf '\n=== EXACT MERGED-MAIN BUILD ===\n'
 rm -rf dist
 npm run build
@@ -331,7 +337,7 @@ ssh \
   -o BatchMode=yes \
   -o StrictHostKeyChecking=accept-new \
   "${SSH_USER}@${HOST}" \
-  "set -eu; sudo rsync -a --delete '$REMOTE_STAGE/' '$LIVE_ROOT/'"
+  "set -eu; sudo -n mkdir -p -m 0700 '$BACKUP_ROOT/.governed-origin-state'; sudo -n test ! -L '$BACKUP_ROOT/.governed-origin-state'; test \"\$(sudo -n stat -c '%u:%a' '$BACKUP_ROOT/.governed-origin-state')\" = '0:700'; sudo -n flock -n '$BACKUP_ROOT/.governed-origin-state/origin.lock' /bin/sh -c 'test ! -e \"\$1/pending.json\" && test ! -e \"\$1/before.conf\" && rsync -a --delete \"\$2/\" \"\$3/\"' sh '$BACKUP_ROOT/.governed-origin-state' '$REMOTE_STAGE' '$LIVE_ROOT'"
 
 echo 'FRONTEND_ACTIVATION=COMPLETE'
 

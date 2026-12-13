@@ -713,7 +713,12 @@ describe("incident-safe offline SEO build", () => {
     expect(invalidSource.status).not.toBe(0);
     expect(invalidSource.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_CHECK");
 
-    for (const result of [missingDir, missingPin, invalidSource]) {
+    const missingLegacy = spawnSync("bash", [
+      runner, "--expected-main", "a".repeat(40), "--label", "seo-preflight-test", "--governed-legacy",
+    ], {cwd:process.cwd(),env:{...process.env,WAKILISHA_LEGACY_EVIDENCE_DIR:"",WAKILISHA_GOVERNED_STATE_DIR:"",WAKILISHA_SEO_MANAGED_CLI:""},encoding:"utf8"});
+    expect(missingLegacy.status).not.toBe(0);
+    expect(missingLegacy.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_GOVERNED_LEGACY_PREFLIGHT");
+    for (const result of [missingDir, missingPin, invalidSource, missingLegacy]) {
       expect(result.stdout).not.toContain("EXACT_MERGED_MAIN=PASS");
       expect(result.stdout).not.toContain("MERGED_MAIN_DEPENDENCIES=PASS");
       expect(result.stdout).not.toContain("ROLLBACK_SNAPSHOT=PASS");
