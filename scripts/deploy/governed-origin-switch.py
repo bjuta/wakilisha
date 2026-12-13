@@ -33,6 +33,12 @@ def retirement_lines(text):
         require(seen.get(route.rstrip('/') if route.endswith('/') else route+'/')==body,'Incomplete slash variant')
     return seen
 
+def equivalent_return(existing, governed):
+    # Caller must supply canonical HTTPS server exact locations only.
+    if existing == governed: return True
+    m = re.fullmatch(r'return 308 https://wakilisha\.africa(/[a-zA-Z0-9_./-]+)\$is_args\$args;', governed)
+    return bool(m and existing == 'return 308 '+m.group(1)+'$is_args$args;')
+
 def render_include(release, retirement_text, existing_exact):
     """existing_exact: exact route -> complete return directive, from reviewed live includes.
     Equivalent pre-existing locations are preserved; conflicting ones HOLD.
@@ -41,7 +47,7 @@ def render_include(release, retirement_text, existing_exact):
     lines=['# WAKILISHA immutable public release. Root and retirements switch together.', 'root '+release+';']
     for route,body in retirements.items():
         if route in existing_exact:
-            require(existing_exact[route]==body,'Conflicting existing origin location: '+route)
+            require(equivalent_return(existing_exact[route],body),'Conflicting existing origin location: '+route)
         else: lines.append('location = '+route+' { '+body+' }')
     return ('\n'.join(lines)+'\n').encode('utf-8')
 

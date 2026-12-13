@@ -1755,6 +1755,34 @@ describe("historical legacy origin reconciliation", () => {
 });
 
 describe("governed publication staging isolation", () => {
+  it("independently binds first-adoption candidates to exact historical inputs and retirement history", async () => {
+    const {verifyLegacyAdoptionInputs}=await import("../../scripts/seo/governed-legacy-adoption-input.mjs");
+    const {verifyLegacyCandidate,SURFACES}=await import("../../scripts/seo/verify-governed-publication.mjs");
+    const {owners,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+    const id="00000000-0000-4000-8000-000000000001",target="/tracks/artist/song",old="/tracks/artist/song-2";
+    const currentManifest={ [target]:{title:"Song",robots:"index, follow",sourceTable:"registry_tracks",sourceId:id} };
+    const manifestBytes=Buffer.from(JSON.stringify(currentManifest)),manifestSha256=sha(manifestBytes);
+    const event={path:old,target,source:"tracks",subjectId:id,reason:"redirected",historicalMigrationSha256:sha("migration"),historicalTriplesSha256:sha("triples")};
+    const redirectBytes=Buffer.from(JSON.stringify({format:1,kind:"wk-seo-historical-numbered-track-redirect-evidence",publicationActivationAuthority:false,manifestSha256,historicalMigrationSha256:event.historicalMigrationSha256,historicalTriplesSha256:event.historicalTriplesSha256,events:[event]}));
+    const indexBytes=Buffer.from(JSON.stringify({format:1,kind:"wk-seo-observed-legacy-artifact-index",publicationActivationAuthority:false,originContinuitySha256:sha("continuity"),files:{"seo-metadata-manifest.json":{sha256:manifestSha256,size:manifestBytes.length},"tracks/artist/song/index.html":{sha256:sha("html"),size:4}}}));
+    const {revision,...owner}=owners(currentManifest)[0];
+    const legacy={format:1,kind:"wakilisha-normalized-legacy-adoption-baseline",origin:"https://wakilisha.africa",publicationActivationAuthority:false,observationSha256:sha("observation"),identityEvidenceSha256:sha("identity"),manifestSha256,artifactIndexSha256:sha(indexBytes),originRetirementEvidenceSha256:sha(redirectBytes),paths:[target],routes:[owner],retired:[{path:old,target,source:"tracks",subjectId:id,reason:"redirected",eventSha256:sha(stable(event))}]};
+    const baselineBytes=Buffer.from(stable(legacy)),legacySha256=sha(baselineBytes);
+    const raw={baselineBytes,legacySha256,manifestBytes,manifestSha256,indexBytes,redirectBytes};
+    const input=verifyLegacyAdoptionInputs(raw);
+    const epoch=sha("current epoch");
+    const current={format:1,origin:"https://wakilisha.africa",complete:true,sourceEpoch:epoch,capturedAt:"2026-12-13T00:00:00Z",publicationActivationAuthority:false,legacyBaselineSha256:legacySha256,manifestSha256,surfaces:Object.fromEntries(SURFACES.map((source:string)=>[source,{complete:true,sourceEpoch:epoch,rowCount:1,digest:sha(source)}])),routes:[{...owner,revision,seoSha256:sha("seo")}],retired:legacy.retired};
+    const candidate={...input,current,currentManifest};
+    expect(verifyLegacyCandidate(candidate).complete).toBe(true);
+    expect(()=>verifyLegacyAdoptionInputs({...raw,indexBytes:Buffer.from("{}")})).toThrow(/checksum/);
+    expect(()=>verifyLegacyAdoptionInputs({...raw,redirectBytes:Buffer.from("{}")})).toThrow(/checksum/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,legacyBaselineSha256:sha("other")}})).toThrow(/not bound/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,retired:[]}})).toThrow(/retirement history/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,retired:[{...legacy.retired[0],eventSha256:sha("forged")}]}})).toThrow(/retirement history/);
+    expect(()=>verifyLegacyCandidate({...candidate,currentManifest:{[target]:{...currentManifest[target],title:"Different"}}})).toThrow(/manifest ownership/);
+    const resurrected={...currentManifest,[old]:{...currentManifest[target],sourceId:"00000000-0000-4000-8000-000000000002"}};
+    expect(()=>verifyLegacyCandidate({...candidate,currentManifest:resurrected,current:{...current,routes:owners(resurrected).map((x:any)=>({...x,seoSha256:sha("seo")})),retired:[]}})).toThrow(/resurrection/);
+  });
   it("seals shell bytes, rejects symlinks and strips credential and process-injection environment variables", async () => {
     const {treeSeal,cleanEnv}=await import("../../scripts/seo/governed-publication-stage.mjs");
     const root=fs.realpathSync(mkdtempSync(path.join(tmpdir(),"wk-stage-seal-")));

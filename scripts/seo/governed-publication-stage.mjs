@@ -6,7 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {owners,planLifecycle,stable,sha} from './governed-publication-lifecycle.mjs';
+import {owners,planLifecycle,planLegacyAdoption,stable,sha} from './governed-publication-lifecycle.mjs';
+import {readLegacyAdoptionInputs,readLegacyAdoptionEvents} from './governed-legacy-adoption-input.mjs';
 import {verifyReceipt} from './verify-governed-publication.mjs';
 import {assertFreshGovernedViteShell,readGovernedOfflineProjection} from './prerender-metadata.mjs';
 import {assembleManagedProjection} from './assemble-governed-publication-projection.mjs';
@@ -27,17 +28,19 @@ function treeSeal(root){
   }}walk(root);return hash(JSON.stringify(rows));
 }
 function cleanEnv(env){return Object.fromEntries(Object.entries(env).filter(([k])=>['PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT'].includes(k)));}
-function stageDecision(accepted,capture,eventEnvelope){
+function stageDecision(accepted,capture,eventEnvelope,legacySha256){
   if(capture?.format!==1||capture.kind!=='wakilisha-governed-public-projection'||capture.publicationActivationAuthority!==false||!capture.article||sha(stable(capture.article.stories))!==capture.articleSha256)fail('Invalid managed capture envelope');
   verifyProjectionBinding(capture);
   const replay=validateReplay(capture.first,capture.second);
   if(capture.validUntil!==replay.validUntil||sha(stable(capture.metadata))!==capture.metadataSha256)fail('Invalid capture seal');
-  return planLifecycle({accepted,current:owners(capture.metadata),sourceEpoch:capture.second.sourceEpoch,...(eventEnvelope?{eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))}:{})});
+  const input={current:owners(capture.metadata),sourceEpoch:capture.second.sourceEpoch,...(eventEnvelope!==undefined?{eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))}:{})};
+  return legacySha256===undefined?planLifecycle({accepted,...input}):planLegacyAdoption({legacy:accepted,legacySha256,...input});
 }
 function main(){
   const [mode,state,shell,baselineFile,acceptedFile,eventFile]=process.argv.slice(2);
   if(mode==='--shell-seal'&&process.argv.length===4){console.log(treeSeal(state));return;}
-  if(mode!=='--stage' || ![7,8].includes(process.argv.length))fail('Use --stage PRIVATE_STATE FRESH_VITE_SHELL ACCEPTED_METADATA ACCEPTED_RECEIPT [RETIREMENT_EVIDENCE]');
+  const firstAdoption=mode==='--stage-legacy';
+  if(!['--stage','--stage-legacy'].includes(mode) || ![7,8].includes(process.argv.length))fail('Use --stage|--stage-legacy PRIVATE_STATE FRESH_VITE_SHELL ACCEPTED_METADATA ACCEPTED_RECEIPT_OR_LEGACY_BASELINE [RETIREMENT_EVIDENCE]');
   if(process.env.CI||process.env.GITHUB_ACTIONS)fail('Live stage forbidden in CI');
   if(!path.isAbsolute(state)||fs.realpathSync(state)!==state||!fs.lstatSync(state).isDirectory()||(fs.statSync(state).mode&0o077))fail('Private state directory required (0700)');
   const env=process.env, safe=cleanEnv(env);
@@ -45,11 +48,15 @@ function main(){
   if(fs.existsSync(path.join(state,'pending.json'))){console.log('SEO_STAGE=HOLD_PENDING_CANDIDATE');process.exitCode=3;return;}
   if(!HEX.test(env.WAKILISHA_FRESH_SHELL_SHA256||'')||treeSeal(shell)!==env.WAKILISHA_FRESH_SHELL_SHA256)fail('Fresh Vite shell pin mismatch');
   assertFreshGovernedViteShell(shell);
-  const baseline=pinned(baselineFile,env.WAKILISHA_ACCEPTED_METADATA_SHA256), accepted=pinned(acceptedFile,env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256);
-  verifyReceipt(accepted,'accepted');
-  const acceptedOwners=owners(baseline),declared=accepted.routes.map(({path,source,subjectId,revision})=>({path,source,subjectId,revision})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
-  if(stable(acceptedOwners)!==stable(declared)||hash(regular(baselineFile))!==accepted.manifestSha256)fail('Accepted ownership mismatch');
-  const events=eventFile?pinned(eventFile,env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256):undefined;
+  const legacyInput=firstAdoption?readLegacyAdoptionInputs(acceptedFile,baselineFile,env.WAKILISHA_LEGACY_BASELINE_SHA256,env.WAKILISHA_ACCEPTED_METADATA_SHA256):undefined;
+  const baseline=firstAdoption?legacyInput.acceptedManifest:pinned(baselineFile,env.WAKILISHA_ACCEPTED_METADATA_SHA256);
+  const accepted=firstAdoption?legacyInput.legacy:pinned(acceptedFile,env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256);
+  if(!firstAdoption){
+    verifyReceipt(accepted,'accepted');
+    const acceptedOwners=owners(baseline),declared=accepted.routes.map(({path,source,subjectId,revision})=>({path,source,subjectId,revision})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+    if(stable(acceptedOwners)!==stable(declared)||hash(regular(baselineFile))!==accepted.manifestSha256)fail('Accepted ownership mismatch');
+  }
+  const events=firstAdoption?readLegacyAdoptionEvents(eventFile,env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256).eventEnvelope:eventFile?pinned(eventFile,env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256):undefined;
   const lock=path.join(state,'stage.lock');
   try{fs.mkdirSync(lock,{mode:0o700});}catch(e){if(e.code==='EEXIST'){console.log('SEO_STAGE=HOLD_LOCKED');process.exitCode=3;return;}throw e;}
   let run;try{run=fs.mkdtempSync(path.join(state,'candidate-'));fs.chmodSync(run,0o700);}catch(e){fs.rmdirSync(lock);throw e;}
@@ -66,11 +73,11 @@ function main(){
     if(c.status!==0)fail('Managed capture failed; no activation attempted');
     const match=/^GOVERNED_PUBLIC_PROJECTION_SHA256=([a-f0-9]{64})$/m.exec(c.stdout||'');if(!match)fail('Missing capture pin');
     const capture=pinned(captureFile,match[1]);
-    const lifecycle=stageDecision(accepted,capture,events);
+    const lifecycle=stageDecision(accepted,capture,events,legacyInput?.legacySha256);
     if(!lifecycle.complete){write(path.join(run,'hold.json'),{reason:'unresolved_retirements',sourceEpoch:capture.second.sourceEpoch,unresolved:lifecycle.unresolved});console.log('SEO_STAGE=HOLD_UNRESOLVED_RETIREMENTS');process.exitCode=3;return;}
-    if(capture.second.sourceEpoch===accepted.sourceEpoch){if(lifecycle.changes.length)fail('Changed source inside accepted epoch');write(path.join(run,'result.json'),{result:'unchanged',sourceEpoch:accepted.sourceEpoch});console.log('SEO_STAGE=UNCHANGED');return;}
+    if(!firstAdoption&&capture.second.sourceEpoch===accepted.sourceEpoch){if(lifecycle.changes.length)fail('Changed source inside accepted epoch');write(path.join(run,'result.json'),{result:'unchanged',sourceEpoch:accepted.sourceEpoch});console.log('SEO_STAGE=UNCHANGED');return;}
     const scanFile=path.join(run,'second-scan.json'),scanPin=write(scanFile,capture.second);
-    const projection=assembleManagedProjection({capture,acceptedManifest:baseline,secondSha:scanPin,acceptedReceipt:accepted,eventEnvelope:events,eventEnvelopeSha256:events?sha(stable(events)):undefined});
+    const projection=assembleManagedProjection({capture,acceptedManifest:baseline,secondSha:scanPin,...(firstAdoption?{legacyAdoption:legacyInput}:{acceptedReceipt:accepted}),eventEnvelope:events,eventEnvelopeSha256:events!==undefined?sha(stable(events)):undefined});
     const projectionFile=path.join(run,'projection.json'),projectionPin=write(projectionFile,projection);
     const offline={...safe,WAKILISHA_GOVERNED_SEO_PROJECTION:projectionFile,WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256:projectionPin,WAKILISHA_APPROVED_SOURCE_EPOCH:projection.sourceEpoch,WAKILISHA_APPROVED_SOURCE_SCAN_SHA256:scanPin};
     readGovernedOfflineProjection(offline);
@@ -80,9 +87,10 @@ function main(){
     const receipt=path.join(run,'candidate-receipt.json');
     step('scripts/seo/governed-publication-lifecycle.mjs',['--compose-candidate-receipt',scanFile,path.join(run,'dist'),receipt],offline);
     const receiptPin=hash(regular(receipt));
-    const verification={...safe,WAKILISHA_ACCEPTED_PUBLICATION_SHA256:env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256,WAKILISHA_CURRENT_PUBLICATION_SHA256:receiptPin};
-    step('scripts/seo/verify-governed-publication.mjs',['--emit-origin-retirements',acceptedFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf')],verification);
-    const resultPin=write(path.join(run,'result.json'),{result:'staged',sourceEpoch:projection.sourceEpoch,projectionPin,scanPin,receiptPin,artifactSha256:treeSeal(path.join(run,'dist')),retirementsSha256:hash(regular(path.join(run,'retirements.conf'))),publicationActivationAuthority:false});
+    const verification={...safe,WAKILISHA_CURRENT_PUBLICATION_SHA256:receiptPin,...(firstAdoption?{WAKILISHA_LEGACY_BASELINE_SHA256:legacyInput.legacySha256,WAKILISHA_ACCEPTED_METADATA_SHA256:env.WAKILISHA_ACCEPTED_METADATA_SHA256,...(eventFile?{WAKILISHA_RETIREMENT_EVIDENCE_SHA256:env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256}:{})}:{WAKILISHA_ACCEPTED_PUBLICATION_SHA256:env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256})};
+    const verifyArgs=firstAdoption?['--emit-legacy-origin-retirements',acceptedFile,baselineFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf'),...(eventFile?[eventFile]:[])]:['--emit-origin-retirements',acceptedFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf')];
+    step('scripts/seo/verify-governed-publication.mjs',verifyArgs,verification);
+    const resultPin=write(path.join(run,'result.json'),{result:'staged',...(firstAdoption?{legacyBaselineSha256:legacyInput.legacySha256}:{}),sourceEpoch:projection.sourceEpoch,projectionPin,scanPin,receiptPin,artifactSha256:treeSeal(path.join(run,'dist')),retirementsSha256:hash(regular(path.join(run,'retirements.conf'))),publicationActivationAuthority:false});
     write(path.join(state,'pending.json'),{candidate:run,resultPin,sourceEpoch:projection.sourceEpoch,validUntil:projection.sourceEvidenceValidUntil});
     console.log('SEO_STAGE=STAGED');console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
   }finally{console.log('STAGE_EVIDENCE_DIR='+run);fs.rmdirSync(lock);}

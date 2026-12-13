@@ -31,6 +31,11 @@ with tempfile.TemporaryDirectory(prefix='wk-origin-') as tmp:
         try:m.render_include(root/'two',retirement,{'/artists/old':'return 410;'})
         except RuntimeError:print('NGINX_EXISTING_REDIRECT_CONFLICT=PASS')
         else:raise AssertionError('conflict accepted')
+        relative=m.render_include(root/'two',retirement,{'/artists/old':'return 308 /artists/new$is_args$args;'})
+        assert b'location = /artists/old {' not in relative and b'location = /artists/old/ {' in relative
+        assert not m.equivalent_return('return 308 /artists/different$is_args$args;','return 308 https://wakilisha.africa/artists/new$is_args$args;')
+        assert not m.equivalent_return('return 308 /artists/new;','return 308 https://wakilisha.africa/artists/new$is_args$args;')
+        print('NGINX_EXISTING_RELATIVE_REDIRECT_PRESERVATION=PASS')
         try:m.activate(active,candidate+b'\nINVALID;\n',m.digest(before),lambda:cmd('-t'),lambda:cmd('-s','reload'),lambda:wait(new),lambda:wait(old))
         except RuntimeError as e:assert str(e)=='ORIGIN_ACTIVATION_REJECTED_ROLLBACK_VERIFIED'
         else:raise AssertionError('invalid config accepted')

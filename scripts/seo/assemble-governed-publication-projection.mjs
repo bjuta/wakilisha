@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { verifyManagedScan, validateReplay, verifyProjectionBinding } from "./collect-governed-managed-sql.mjs";
 import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
-import { owners, planLifecycle, stable as lifecycleStable, sha as lifecycleSha } from "./governed-publication-lifecycle.mjs";
+import { owners, planLifecycle, planLegacyAdoption, stable as lifecycleStable, sha as lifecycleSha } from "./governed-publication-lifecycle.mjs";
 import { verifyReceipt } from "./verify-governed-publication.mjs";
 
 const SITE = "https://wakilisha.africa";
@@ -205,7 +205,7 @@ function assembleProjectionData({metadata,article,acceptedManifest,second,second
     generatedFrom:"managed-source-replay-and-readonly-publication-projections",
   };
 }
-function assembleManagedProjection({capture,acceptedManifest,secondSha,now=Date.now(),acceptedReceipt,eventEnvelope,eventEnvelopeSha256}) {
+function assembleManagedProjection({capture,acceptedManifest,secondSha,now=Date.now(),acceptedReceipt,legacyAdoption,eventEnvelope,eventEnvelopeSha256}) {
   if (capture?.format!==1 || capture.kind!=="wakilisha-governed-public-projection" || capture.publicationActivationAuthority!==false ||
       !capture.metadata || typeof capture.metadata!=="object" || Array.isArray(capture.metadata) ||
       sha(stableJson(capture.metadata))!==capture.metadataSha256) fail("Invalid pinned managed public projection");
@@ -220,7 +220,11 @@ function assembleManagedProjection({capture,acceptedManifest,secondSha,now=Date.
       time(article.capturedAt,"Article")>now) fail("Managed Article projection mismatch");
   if (secondSha !== sha(JSON.stringify(second,null,2)+"\n")) fail("Managed source scan digest is not bound to the second capture");
   let lifecycle=null;
-  if (acceptedReceipt !== undefined) {
+  if (legacyAdoption !== undefined) {
+    if(acceptedReceipt!==undefined||legacyAdoption?.legacy?.publicationActivationAuthority!==false||lifecycleStable(acceptedManifest)!==lifecycleStable(legacyAdoption.acceptedManifest)) fail("Mixed or mismatched legacy adoption input");
+    lifecycle=planLegacyAdoption({legacy:legacyAdoption.legacy,legacySha256:legacyAdoption.legacySha256,current:owners(capture.metadata),sourceEpoch:second.sourceEpoch,eventEnvelope,eventEnvelopeSha256});
+    if (!lifecycle.complete) fail("HOLD_UNRESOLVED_RETIREMENTS: "+lifecycle.unresolved.map(r=>r.path).slice(0,10).join(", ")+" (total="+lifecycle.unresolved.length+")");
+  } else if (acceptedReceipt !== undefined) {
     verifyReceipt(acceptedReceipt,"accepted lifecycle");
     if (acceptedReceipt.manifestSha256 !== sha(JSON.stringify(acceptedManifest,null,2)+"\n")) fail("Accepted receipt manifest digest differs from exact baseline");
     const prior=owners(acceptedManifest);

@@ -143,6 +143,11 @@ async function composeCandidateReceipt({projection,scan,scanSha256,artifactDir,r
   const surfaces=Object.fromEntries(SURFACES.map(source=>{const r=scan.surfaces[source];if(!r)fail('Missing managed surface: '+source);return [source,{complete:true,sourceEpoch:scan.sourceEpoch,rowCount:r.rowCount,digest:r.digest}];}));
   const routes=owners(projection.metadata).map(r=>({...r,seoSha256:extractSeo(read(routeFile(r.path)).toString('utf8'),r.path)}));
   const receipt={format:1,origin:'https://wakilisha.africa',complete:true,sourceEpoch:projection.sourceEpoch,capturedAt:projection.capturedAt,sourceEvidenceValidUntil:projection.sourceEvidenceValidUntil,manifestSha256:sha(manifest),surfaces,routes,retired,publicationActivationAuthority:false};
+  if(projection.lifecycle?.kind==='wakilisha-legacy-adoption-plan'){
+    requireHash(projection.lifecycle.legacyBaselineSha256);
+    if(projection.lifecycle.complete!==true||projection.lifecycle.sourceEpoch!==receipt.sourceEpoch||stable(retired)!==stable(projection.lifecycle.retired))fail('Unbound legacy adoption candidate');
+    receipt.legacyBaselineSha256=projection.lifecycle.legacyBaselineSha256;
+  }
   verifyReceipt(receipt,'candidate');auditArtifact(root,receipt,{requireInventory:true});return receipt;
 }
 export {composeCandidateReceipt};

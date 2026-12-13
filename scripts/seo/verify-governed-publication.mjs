@@ -8,6 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readInventory, auditInventory, routeFile, safePublicRoute, renderRetirementLocations } from './governed-artifact-inventory.mjs';
 import { assertPublicationFresh } from './governed-publication-evidence.mjs';
+import {owners,planLegacyAdoption,stable} from './governed-publication-lifecycle.mjs';
+import {readLegacyAdoptionInputs,readLegacyAdoptionEvents} from './governed-legacy-adoption-input.mjs';
 
 const ORIGIN = 'https://wakilisha.africa';
 const HEX = /^[a-f0-9]{64}$/;
@@ -32,6 +34,7 @@ function keyOf(record) { return record.source + ':' + record.subjectId; }
 function verifyReceipt(receipt, label) {
   if (!isObject(receipt) || receipt.format !== 1 || receipt.origin !== ORIGIN || receipt.complete !== true) stop('Invalid or incomplete receipt: ' + label);
   validHash(receipt.sourceEpoch, label + ' source epoch');
+  if(Object.hasOwn(receipt,'legacyBaselineSha256'))validHash(receipt.legacyBaselineSha256,label+' legacy baseline');
   if (Object.hasOwn(receipt, 'manifestSha256')) validHash(receipt.manifestSha256, label + ' manifest digest');
   if (typeof receipt.capturedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(receipt.capturedAt) || !Number.isFinite(Date.parse(receipt.capturedAt))) stop('Invalid capture instant: ' + label);
   if (!isObject(receipt.surfaces) || Object.keys(receipt.surfaces).length !== SURFACES.length) stop('Incomplete source surface set: ' + label);
@@ -179,20 +182,20 @@ function readPinnedJson(filename, hash, label) {
   if (sha256(bytes) !== hash) stop(label + ' receipt hash mismatch');
   return verifyReceipt(JSON.parse(bytes.toString('utf8')), label);
 }
-function main() {
-  const mode = process.argv[2];
-  const emitRetirements = mode === '--emit-origin-retirements';
-  if (process.argv.length !== (emitRetirements ? 7 : 6) || !['--plan', '--verify', '--verify-candidate', '--emit-origin-retirements'].includes(mode)) stop('Use --plan|--verify|--verify-candidate ACCEPTED.json CURRENT.json SNAPSHOT_DIR or --emit-origin-retirements ACCEPTED.json CURRENT.json SNAPSHOT_DIR OUTPUT.conf');
-  const accepted = readPinnedJson(process.argv[3], process.env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256, 'accepted');
-  const current = readPinnedJson(process.argv[4], process.env.WAKILISHA_CURRENT_PUBLICATION_SHA256, 'current');
-  const issues = differences(accepted, current);
-  console.log('GOVERNED_PUBLICATION_SOURCE_DIFF=' + issues.length);
-  for (const issue of issues.slice(0, 30)) console.log(issue);
-  if (emitRetirements) {
-    auditArtifact(process.argv[5], current, {requireInventory:true});
-    const output = process.argv[6];
+function verifyLegacyCandidate({legacy,legacySha256,current,currentManifest,eventEnvelope,eventEnvelopeSha256}){
+  verifyReceipt(current,'first adoption candidate');
+  if(current.publicationActivationAuthority!==false||current.legacyBaselineSha256!==legacySha256)stop('Candidate not bound to legacy baseline');
+  const sorted=rows=>[...rows].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+  const declared=current.routes.map(({path,source,subjectId,revision})=>({path,source,subjectId,revision}));
+  if(stable(sorted(declared))!==stable(owners(currentManifest)))stop('Candidate manifest ownership differs from receipt');
+  const plan=planLegacyAdoption({legacy,legacySha256,current:current.routes,sourceEpoch:current.sourceEpoch,eventEnvelope,eventEnvelopeSha256});
+  if(!plan.complete)stop('HOLD_UNRESOLVED_RETIREMENTS: '+plan.unresolved.length);
+  if(stable(sorted(current.retired))!==stable(sorted(plan.retired)))stop('Candidate retirement history differs from independent legacy plan');
+  return plan;
+}
+function emitRetirementFile(rootDir,current,output){
     if (!path.isAbsolute(output) || path.extname(output) !== '.conf') stop('Retirement plan requires a new absolute .conf file');
-    const root = fs.realpathSync(process.argv[5]);
+    const root = fs.realpathSync(rootDir);
     const directory = fs.realpathSync(path.dirname(output));
     const target = path.join(directory,path.basename(output));
     if (directory === root || directory.startsWith(root + path.sep)) stop('Retirement plan must be outside the public artifact');
@@ -202,6 +205,34 @@ function main() {
     console.log('GOVERNED_ORIGIN_RETIREMENTS=' + current.retired.length);
     console.log('GOVERNED_PUBLICATION_ORIGIN_HTTP_VERIFIED=false');
     console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
+}
+function main() {
+  const mode = process.argv[2];
+  if(mode==='--emit-legacy-origin-retirements'){
+    if(![8,9].includes(process.argv.length))stop('Use --emit-legacy-origin-retirements LEGACY_BASELINE.json LEGACY_MANIFEST.json CURRENT.json SNAPSHOT_DIR OUTPUT.conf [RETIREMENT_EVIDENCE.json]');
+    const [baselineFile,manifestFile,currentFile,root,output,eventFile]=process.argv.slice(3);
+    const input=readLegacyAdoptionInputs(baselineFile,manifestFile,process.env.WAKILISHA_LEGACY_BASELINE_SHA256,process.env.WAKILISHA_ACCEPTED_METADATA_SHA256);
+    const events=readLegacyAdoptionEvents(eventFile,process.env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256);
+    const current=readPinnedJson(currentFile,process.env.WAKILISHA_CURRENT_PUBLICATION_SHA256,'current');
+    auditArtifact(root,current,{requireInventory:true});
+    const manifestText=safeRead(fs.realpathSync(root),'seo-metadata-manifest.json');
+    if(sha256(manifestText)!==current.manifestSha256)stop('Candidate manifest drift');
+    verifyLegacyCandidate({...input,current,currentManifest:JSON.parse(manifestText),...events});
+    emitRetirementFile(root,current,output);
+    console.log('GOVERNED_LEGACY_CANDIDATE_PARITY=PASS');
+    console.log('PRODUCTION_NETWORK_READS=0');
+    return;
+  }
+  const emitRetirements = mode === '--emit-origin-retirements';
+  if (process.argv.length !== (emitRetirements ? 7 : 6) || !['--plan', '--verify', '--verify-candidate', '--emit-origin-retirements'].includes(mode)) stop('Use --plan|--verify|--verify-candidate ACCEPTED.json CURRENT.json SNAPSHOT_DIR or --emit-origin-retirements ACCEPTED.json CURRENT.json SNAPSHOT_DIR OUTPUT.conf');
+  const accepted = readPinnedJson(process.argv[3], process.env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256, 'accepted');
+  const current = readPinnedJson(process.argv[4], process.env.WAKILISHA_CURRENT_PUBLICATION_SHA256, 'current');
+  const issues = differences(accepted, current);
+  console.log('GOVERNED_PUBLICATION_SOURCE_DIFF=' + issues.length);
+  for (const issue of issues.slice(0, 30)) console.log(issue);
+  if (emitRetirements) {
+    auditArtifact(process.argv[5], current, {requireInventory:true});
+    emitRetirementFile(process.argv[5],current,process.argv[6]);
   } else if (mode === '--verify-candidate') {
     // This is an offline check of newly rendered bytes against the current
     // independently pinned receipt. It must never be a snapshot-reuse or
@@ -224,7 +255,7 @@ function main() {
   console.log('PRODUCTION_NETWORK_READS=0');
 }
 
-export { SURFACES, verifyReceipt, differences, extractSeo, auditArtifact };
+export { SURFACES, verifyReceipt, differences, extractSeo, auditArtifact, verifyLegacyCandidate };
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { main(); } catch (err) { console.error(err instanceof Error ? err.message : String(err)); process.exitCode = 1; }
 }
