@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Bounded, out-of-band publication staging. Does not activate the origin.
-// Only the source collector gets the dedicated reader credentials.
+// Only the source collector gets the existing authenticated managed CLI path.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,7 +10,7 @@ import {owners,planLifecycle,stable,sha} from './governed-publication-lifecycle.
 import {verifyReceipt} from './verify-governed-publication.mjs';
 import {assertFreshGovernedViteShell,readGovernedOfflineProjection} from './prerender-metadata.mjs';
 import {assembleManagedProjection} from './assemble-governed-publication-projection.mjs';
-import {validateReplay} from './collect-governed-managed-sql.mjs';
+import {validateReplay,verifyProjectionBinding} from './collect-governed-managed-sql.mjs';
 const ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const HEX=/^[a-f0-9]{64}$/;
 const fail=m=>{throw new Error('[seo-stage] '+m)};
@@ -29,6 +29,7 @@ function treeSeal(root){
 function cleanEnv(env){return Object.fromEntries(Object.entries(env).filter(([k])=>['PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT'].includes(k)));}
 function stageDecision(accepted,capture,eventEnvelope){
   if(capture?.format!==1||capture.kind!=='wakilisha-governed-public-projection'||capture.publicationActivationAuthority!==false||!capture.article||sha(stable(capture.article.stories))!==capture.articleSha256)fail('Invalid managed capture envelope');
+  verifyProjectionBinding(capture);
   const replay=validateReplay(capture.first,capture.second);
   if(capture.validUntil!==replay.validUntil||sha(stable(capture.metadata))!==capture.metadataSha256)fail('Invalid capture seal');
   return planLifecycle({accepted,current:owners(capture.metadata),sourceEpoch:capture.second.sourceEpoch,...(eventEnvelope?{eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))}:{})});
@@ -58,9 +59,9 @@ function main(){
   try{
     if(fs.existsSync(path.join(state,'pending.json'))){console.log('SEO_STAGE=HOLD_PENDING_CANDIDATE');process.exitCode=3;return;}
     const captureFile=path.join(run,'capture.json');
-    const sourceEnv={...safe,WAKILISHA_SEO_SOURCE_DATABASE_URL:env.WAKILISHA_SEO_SOURCE_DATABASE_URL,WAKILISHA_SEO_SOURCE_DB_CA_FILE:env.WAKILISHA_SEO_SOURCE_DB_CA_FILE,WAKILISHA_SEO_SOURCE_PROJECT_REF:env.WAKILISHA_SEO_SOURCE_PROJECT_REF,WAKILISHA_SEO_SOURCE_DB_HOST:env.WAKILISHA_SEO_SOURCE_DB_HOST,WAKILISHA_SEO_SOURCE_DB_ROLE:env.WAKILISHA_SEO_SOURCE_DB_ROLE};
+    const sourceEnv={...safe,WAKILISHA_SEO_MANAGED_CLI:env.WAKILISHA_SEO_MANAGED_CLI};
     // Collector fingerprints files relative to its repository root, not the staging cwd.
-    const c=spawnSync(process.execPath,[path.join(ROOT,'scripts/seo/collect-governed-managed-sql.mjs'),'--collect-public-projection',captureFile],{cwd:ROOT,env:sourceEnv,timeout:180000,maxBuffer:1024*1024,encoding:'utf8'});
+    const c=spawnSync(process.execPath,[path.join(ROOT,'scripts/seo/collect-governed-managed-sql.mjs'),'--collect-managed-statement',captureFile],{cwd:ROOT,env:sourceEnv,timeout:180000,maxBuffer:1024*1024,encoding:'utf8'});
     // Never persist child stderr from a credentialed connection.
     if(c.status!==0)fail('Managed capture failed; no activation attempted');
     const match=/^GOVERNED_PUBLIC_PROJECTION_SHA256=([a-f0-9]{64})$/m.exec(c.stdout||'');if(!match)fail('Missing capture pin');

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { verifyManagedScan, validateReplay } from "./collect-governed-managed-sql.mjs";
+import { verifyManagedScan, validateReplay, verifyProjectionBinding } from "./collect-governed-managed-sql.mjs";
 import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 import { owners, planLifecycle, stable as lifecycleStable, sha as lifecycleSha } from "./governed-publication-lifecycle.mjs";
 import { verifyReceipt } from "./verify-governed-publication.mjs";
@@ -209,6 +209,7 @@ function assembleManagedProjection({capture,acceptedManifest,secondSha,now=Date.
   if (capture?.format!==1 || capture.kind!=="wakilisha-governed-public-projection" || capture.publicationActivationAuthority!==false ||
       !capture.metadata || typeof capture.metadata!=="object" || Array.isArray(capture.metadata) ||
       sha(stableJson(capture.metadata))!==capture.metadataSha256) fail("Invalid pinned managed public projection");
+  verifyProjectionBinding(capture);
   const {first,second}=capture;
   scanReceipt(first,"first"); scanReceipt(second,"second");
   const replay=validateReplay(first,second);

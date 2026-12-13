@@ -1726,3 +1726,25 @@ describe("governed publication staging isolation", () => {
     } finally {rmSync(root,{recursive:true,force:true});}
   });
 });
+
+describe("password-free single-statement SEO acquisition", () => {
+  it("binds one managed query to its independent statement receipt and denies legacy relabeling", async () => {
+    const {managedStatementSql,managedSourceSql,cliRows,verifyProjectionBinding,verifyManagedScan}=await import("../../scripts/seo/collect-governed-managed-sql.mjs");
+    const sql=managedStatementSql();
+    expect(sql.startsWith("WITH resolver AS MATERIALIZED")).toBe(true);
+    expect(sql).toContain("platform_private.seo_snapshot_resolver_bundle_v1()");
+    expect(sql).toContain("pg-jsonb-row-sha256-v4");
+    expect(sql).not.toContain("editorial.seo_governed_publication_evidence_v1()");
+    expect(managedSourceSql()).toContain("editorial.seo_governed_publication_evidence_v1()");
+    expect(cliRows('Target: project pgzizndxdyhqmtyywjmt\n[{"evidence":{}}]')).toEqual([{evidence:{}}]);
+    for(const invalid of ['Target: project wrong\n[{"evidence":{}}]','[{"evidence":{}},{"evidence":{}}]','prefix [{"evidence":{}}]','{"error":"denied","rows":[{"evidence":{}}]}'])
+      expect(()=>cliRows(invalid)).toThrow();
+    const binding={inputSha256:"1".repeat(64),metadataSha256:"2".repeat(64),articleSha256:"3".repeat(64)};
+    const receipt={protocol:"pg-jsonb-row-sha256-v4",statementBinding:binding,capturedAt:"2026-12-13T00:00:00.000Z"};
+    const capture={first:receipt,second:receipt,metadataSha256:binding.metadataSha256,articleSha256:binding.articleSha256,article:{capturedAt:receipt.capturedAt}};
+    expect(()=>verifyProjectionBinding(capture)).not.toThrow();
+    expect(()=>verifyProjectionBinding({...capture,metadataSha256:"0".repeat(64)})).toThrow();
+    expect(()=>verifyProjectionBinding({...capture,first:{...receipt,protocol:"pg-jsonb-row-sha256-v3"}})).toThrow();
+    expect(()=>verifyManagedScan(receipt)).toThrow();
+  });
+});

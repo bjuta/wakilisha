@@ -104,6 +104,8 @@ const STATIC_INPUTS = Object.freeze([
   'supabase/functions/_shared/seo-bounded-read.ts',
   'supabase/functions/_shared/seo-publication-projection.ts',
   'scripts/seo/governed-projection-read-adapter.mjs',
+  'scripts/seo/managed-projection-snapshot.mjs',
+  'supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql',
   'supabase/functions/_shared/public-music-route.ts',
   'supabase/functions/public-content-read/index.ts',
 ]);
