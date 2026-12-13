@@ -1724,6 +1724,36 @@ console.log('LIFECYCLE_TESTS='+n);
   });
 });
 
+describe("historical legacy origin reconciliation", () => {
+  it("binds exact historical bytes and refuses invented ownership, epochs and sitemap exceptions", async () => {
+    const {reconcileLegacyObservation}=await import("../../scripts/seo/governed-legacy-observation.mjs");
+    const hash=(bytes: Buffer|string)=>crypto.createHash("sha256").update(bytes).digest("hex");
+    const subject="00000000-0000-4000-8000-000000000001",snapshot="00000000-0000-4000-8000-000000000002",revision="00000000-0000-4000-8000-000000000003";
+    const manifestSha256=hash("manifest");
+    const row=(path:string,sourceTable:string|null=null,sourceId:string|null=null)=>({path,sourceTable,sourceId,subjectId:null,revisionId:null,manifestMember:true,sitemapMember:true,htmlSha256:hash(path),seoSha256:hash("seo"+path) as string|null,issues:[] as string[]});
+    const exceptions=["/player/full","/search","/sitemap.html"];
+    const routes=[row("/"),row("/magazine/story","wk_article_publication_snapshots",snapshot),row("/charts/top100/latest","wk_chart_programs_v2","top100"),row("/charts/top100/2026-12-08","wk_chart_programs_v2","top100"),...exceptions.map(path=>({...row(path),manifestMember:false,seoSha256:path==="/sitemap.html"?null:hash("seo"+path),issues:[path==="/sitemap.html"?"missing_primary_seo_block":"robots_mismatch"]}))];
+    const observation={format:1,kind:"wk-seo-legacy-origin-observation",origin:"https://wakilisha.africa",sourceEpoch:null,publicationActivationAuthority:false,manifestSha256,nginxDumpSha256:hash("origin"),entryAssetSha256:hash("asset"),sitemapSha256:hash("sitemap"),legacyRootWithoutSlash:true,htmlCount:routes.length+6,extraHtml:["admin/index.html","admin/settings/index.html","admin/settings/seo/index.html","auth/index.html","preview/index.html","profile/index.html"],manifestOnly:[],sitemapOnly:exceptions,routes,sitemapObservation:{uniqueSafePaths:routes.length,locElements:routes.length+1,urlElements:routes.length+1,validLocationOccurrences:routes.length+1,candidateInventoryConformant:false,invalidLocationSamples:[],aliases:{root_without_slash:1},issues:{duplicate_canonical_locations:1},duplicatePaths:[{path:"/",count:2}]}};
+    const identity={format:1,kind:"legacy-identity-observation",sourceEpoch:null,publicationActivationAuthority:false,databaseIsolation:"read committed",transport:"managed-read-only",statementSnapshot:"1:1:",manifestSha256,articles:[{path:"/magazine/story",active:true,status:"publish",subjectId:subject,snapshotId:snapshot,revisionId:revision}],charts:[{path:"/charts/top100/2026-12-08",legacySourceId:"top100",editionId:"edition-test",subjectId:"edition:edition-test"}]};
+    const input=(o=observation,b=identity)=>{const observationBytes=Buffer.from(JSON.stringify(o)),identityBytes=Buffer.from(JSON.stringify(b));return {observationBytes,identityBytes,observationSha256:hash(observationBytes),identitySha256:hash(identityBytes)};};
+    const good=reconcileLegacyObservation(input());
+    expect(good.routes).toHaveLength(4);
+    expect(good.routes).toContainEqual({path:"/magazine/story",source:"magazine",subjectId:subject});
+    expect(good.routes).toContainEqual({path:"/charts/top100/2026-12-08",source:"charts",subjectId:"edition:edition-test"});
+    expect(good.sitemapOnlyExceptions).toEqual(exceptions);
+    expect(good).not.toHaveProperty("sourceEpoch");
+    expect(good.publicationActivationAuthority).toBe(false);
+    expect(good.artifactIndexVerified).toBe(false);
+    expect(good.originRetirementsVerified).toBe(false);
+    expect(()=>reconcileLegacyObservation({...input(),identitySha256:hash("wrong")})).toThrow(/checksum/);
+    expect(()=>reconcileLegacyObservation(input(observation,{...identity,articles:[]}))).toThrow(/snapshot binding mismatch/);
+    expect(()=>reconcileLegacyObservation(input(observation,{...identity,charts:[{...identity.charts[0],legacySourceId:"different"}]}))).toThrow(/Dated Chart binding mismatch/);
+    expect(()=>reconcileLegacyObservation(input({...observation,sitemapOnly:[...exceptions,"/unknown"]}))).toThrow(/inventory/);
+    expect(()=>reconcileLegacyObservation(input({...observation,sourceEpoch:hash("invented")} as unknown as typeof observation))).toThrow(/boundary/);
+    expect(()=>reconcileLegacyObservation(input({...observation,routes:routes.map(r=>r.path==="/search"?{...r,issues:[]}:r)}))).toThrow(/Unexpected sitemap-only route evidence/);
+  });
+});
+
 describe("governed publication staging isolation", () => {
   it("seals shell bytes, rejects symlinks and strips credential and process-injection environment variables", async () => {
     const {treeSeal,cleanEnv}=await import("../../scripts/seo/governed-publication-stage.mjs");
