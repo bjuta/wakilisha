@@ -30,4 +30,17 @@ Consolidate the migration, schema and replay consumers only through a separately
 
 Source: [official v3 migration guide](https://supabase.com/docs/guides/local-development/cli/migrating-to-v3), [official local/hosted command guide](https://supabase.com/docs/guides/local-development/local-and-hosted-projects), [#1377](https://github.com/bjuta/wakilisha/issues/1377), [#1371](https://github.com/bjuta/wakilisha/pull/1371).
 
-Current limitation: the documented matrix reconciles the known active pins; the full operator PATH/cache inventory and machine-enforced registry integration have not yet been accepted. Do not claim a unified CLI runtime or completed upgrade from this document.
+## Operator binary inventory (13 December 2026)
+
+Operator readback (not a vendor signature attestation):
+
+| Executable | Version | Observed SHA-256 |
+| --- | --- | --- |
+| Homebrew PATH CLI, resolving to `/opt/homebrew/Cellar/supabase/2.107.0/bin/supabase` | 2.107.0 | `ce144c21c06e5ad5b9bdb6566fabcdadb15f32d72c8fbe8ba77eae994753a601` |
+| Dedicated absolute-path managed SEO executable selected by the accepted scheduler configuration | 3.1.0 | `9a20366df5eff359fbbbf85aa0befc8a39d2b0a74daa5bfc3812f92d21aa876e` |
+
+The two PATH listings resolve to the same Homebrew executable. Cached npm package versions: 2.107.0, 2.108.0, 2.114.0, 2.115.0, 2.116.0, 2.118.0, 2.121.0, 3.1.0, 3.2.0. Cache presence is not an executable admission or permission to use an unreviewed version. Do not delete historical caches or upgrade either accepted executable. No installations, upgrades, database calls or scheduler changes in the inventory.
+
+The reviewed version registry is [supabase-cli-authority.json](supabase-cli-authority.json). The draft offline verifier `node scripts/control-plane/verify-supabase-cli-pins.mjs` checks 18 reviewed literal pin anchors and is wired into `npm run control-plane:verify` in the draft. Exact-main source inspection and a wrong-version negative fixture passed. This is a static drift check for the listed entrypoints, not runtime authentication/target enforcement, exhaustive detection of future new CLI callers, or vendor binary attestation. Full repository execution/protected CI and coordinated merge remain pending. Existing runtime pins remain unchanged; do not claim a unified CLI runtime or completed upgrade.
+
+The SEO acquisition failure remains unresolved and is not attributable to a version conflict on the basis of this inventory. Preserve the diagnostic correction and do not initiate another full-source capture before the resource gate under #1371.
