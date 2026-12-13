@@ -43,6 +43,19 @@ fi
 
 printf 'REPO=%s\n' "$REPO"
 
+# Repeat postflight and Finish do not stop Vite, build or transfer assets.
+if [ -n "${WAKILISHA_GOVERNED_REPEAT_FINISH_ACTION:-}" ]; then
+  case "$WAKILISHA_GOVERNED_REPEAT_FINISH_ACTION" in
+    --observe-repeat|--finish-repeat|--recover-repeat) ;;
+    *) echo 'PRODUCTION_FINISH=FAIL_INVALID_ACTION'; exit 2 ;;
+  esac
+  git fetch origin main
+  test "$(git rev-parse HEAD)" = "$EXPECTED_MAIN" && test "$(git rev-parse origin/main)" = "$EXPECTED_MAIN" || {
+    echo 'PRODUCTION_FINISH=FAIL_MAIN_SHA'; exit 1;
+  }
+  exec python3 "$REPO/scripts/deploy/governed-production-frontend.py" "$WAKILISHA_GOVERNED_REPEAT_FINISH_ACTION" "$EXPECTED_MAIN" "$PREVIEW_REF" "$HOST" "$SSH_USER" "$SSH_KEY" "$LIVE_ROOT" "$BACKUP_ROOT"
+fi
+
 printf '\n=== STOP SAME-REPO PREVIEW VITE IF PRESENT ===\n'
 PORT_PID="$(lsof -nP -iTCP:5173 -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true)"
 
@@ -147,6 +160,9 @@ echo 'PROTECTED_CRITICAL=PASS'
 
 # The explicit first-adoption mode keeps the same merged-main, public build
 # configuration, dependency and critical-test gates. It must never enter live rsync.
+if [ "${WAKILISHA_GOVERNED_REPEAT_MODE:-0}" = "1" ]; then
+  exec python3 "$REPO/scripts/deploy/governed-production-frontend.py" --repeat "$EXPECTED_MAIN" "$PREVIEW_REF" "$HOST" "$SSH_USER" "$SSH_KEY" "$LIVE_ROOT" "$BACKUP_ROOT"
+fi
 if [ "$WAKILISHA_GOVERNED_LEGACY_MODE" = "1" ]; then
   exec python3 "$REPO/scripts/deploy/governed-production-frontend.py" "$EXPECTED_MAIN" "$PREVIEW_REF" "$HOST" "$SSH_USER" "$SSH_KEY" "$LIVE_ROOT" "$BACKUP_ROOT"
 fi

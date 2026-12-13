@@ -1484,6 +1484,28 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
       };
       expect(validateReplay(accepted,replay).sourceEpoch).toBe(accepted.sourceEpoch);
       expect(validateReplay(accepted,replay).publicationActivationAuthority).toBe(false);
+      // The acquisition adapter may generate a tombstone only from positive
+      // source state bound to a complete current managed-statement projection.
+      const {retirementBasis,retirementRequests,retirementFactsSql}=await import("../../scripts/seo/governed-publication-stage.mjs");
+      const {owners,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+      const id="00000000-0000-4000-8000-000000000001",keep="00000000-0000-4000-8000-000000000002";
+      const entry=(sourceId:string)=>({sourceTable:"registry_tracks",sourceId,title:"Fixture",robots:"index, follow"});
+      const previous={"/tracks/artist/old":entry(id),"/tracks/artist/keep":entry(keep)};
+      const metadata={"/tracks/artist/keep":entry(keep)};
+      const prior={sourceEpoch:accepted.sourceEpoch,capturedAt:accepted.capturedAt,routes:owners(previous),retired:[]};
+      const stamp="2026-11-22T12:01:00.000Z";
+      const scan=verifyManagedEvidence({...make(),protocol:"pg-jsonb-row-sha256-v4",isolation:"read committed",capturedAt:stamp,publicationEvidence:restrictedFixture(stamp)},root,{inputSha256:sha("fixture input"),metadataSha256:sha(stable(metadata)),articleSha256:sha("fixture article")});
+      const requests=retirementRequests(prior,metadata);
+      const fact={path:"/tracks/artist/old",source:"tracks",subjectId:id,fact:{identity:id,state:"archived",authority:"public.registry_tracks",changedAt:stamp}};
+      const proof={format:1,kind:"wakilisha-authoritative-retirement-source",acceptedSourceEpoch:prior.sourceEpoch,acceptedReceiptSha256:sha("fixture receipt"),sourceEpoch:scan.sourceEpoch,capturedAt:stamp,querySha256:sha(retirementFactsSql(requests)),projectionSha256:sha(stable(scan)),observedScan:scan,facts:[fact],publicationActivationAuthority:false};
+      expect(retirementBasis(prior,metadata,proof).envelope.events[0].reason).toBe("withdrawn");
+      expect(retirementBasis(prior,metadata,{...proof,facts:[]}).complete).toBe(false);
+      expect(retirementBasis(prior,metadata,{...proof,facts:[{...fact,fact:{...fact.fact,state:"needs_review"}}]}).complete).toBe(false);
+      expect(retirementBasis(prior,metadata,{...proof,facts:[{...fact,fact:{...fact.fact,changedAt:prior.capturedAt}}]}).complete).toBe(false);
+      expect(()=>retirementBasis(prior,metadata,{...proof,facts:[fact,fact]})).toThrow(/Ambiguous/);
+      expect(()=>retirementBasis(prior,metadata,{...proof,querySha256:sha("forged query")})).toThrow(/query or scan/);
+      expect(()=>retirementBasis(prior,{...metadata,"/tracks/artist/different":entry(id)},proof)).toThrow();
+
       const changedGovernance = make();
       changedGovernance.tables.find(row => row.name === "credit_governance")!.digest = "c".repeat(64);
       const governedCorrection = verifyManagedEvidence(changedGovernance, root);

@@ -4,7 +4,7 @@ set -euo pipefail
 RUNNER_VERSION="6"
 BASE_EXPECTED_MAIN="57e4c9de7a205bbffde0ff97c9ec40f9a46b1b65"
 BASE_PREVIEW_REF="oeownzbanzbuvuyidwqh"
-TEMPLATE_SHA256="f09247b490703332b4113a66058d210ba42b2a13b45c5468bb7680089bc28959"
+TEMPLATE_SHA256="7d2eb8c9de94df19ee199361d1b4b0524cd0f90cfd13460e6a178515e43f1ee2"
 
 SCRIPT_DIR="$(
   CDPATH= cd -- "$(dirname -- "$0")" >/dev/null 2>&1
@@ -18,6 +18,8 @@ DEPLOY_LABEL=""
 FORBID_REF=""
 SELF_TEST=0
 GOVERNED_LEGACY=0
+GOVERNED_REPEAT=0
+GOVERNED_FINISH_ACTION=""
 
 usage() {
   cat <<'USAGE'
@@ -33,6 +35,18 @@ First governed adoption (explicit operator action):
   Add --governed-legacy to the exact merged-main command, with the private
   legacy evidence directory, state directory, baseline and manifest pins,
   and previously authenticated managed CLI path supplied in environment.
+
+Repeat governed publication (explicit operator action):
+  Add --governed-repeat instead of --governed-legacy. Supply the original
+  private legacy evidence and stage directories, legacy baseline pin,
+  independently accepted checkpoint SHA-256, and existing managed CLI.
+  Unresolved retirement or journal evidence holds. No legacy rsync fallback.
+
+Repeat postflight and Finish (no build or deployment):
+  --governed-observe-repeat records the exact pending generation's live proof.
+  --governed-finish-repeat requires separately pinned postflight and workload
+  acceptance files. --governed-recover-repeat reconciles a failed or unstarted
+  attempt only while the accepted parent is independently verified active.
 
 Validation only:
   scripts/deploy/production-frontend.sh --self-test
@@ -71,6 +85,19 @@ while [ "$#" -gt 0 ]; do
       }
       FORBID_REF="$2"
       shift 2
+      ;;
+    --governed-observe-repeat|--governed-finish-repeat|--governed-recover-repeat)
+      test -z "$GOVERNED_FINISH_ACTION" || { echo 'PRODUCTION_FINISH=FAIL_CONFLICTING_ACTIONS'; exit 2; }
+      case "$1" in
+        --governed-observe-repeat) GOVERNED_FINISH_ACTION=--observe-repeat ;;
+        --governed-finish-repeat) GOVERNED_FINISH_ACTION=--finish-repeat ;;
+        --governed-recover-repeat) GOVERNED_FINISH_ACTION=--recover-repeat ;;
+      esac
+      shift
+      ;;
+    --governed-repeat)
+      GOVERNED_REPEAT=1
+      shift
       ;;
     --governed-legacy)
       GOVERNED_LEGACY=1
@@ -322,11 +349,39 @@ if [ -n "$FORBID_REF" ]; then
   }
 fi
 
+if { [ "$GOVERNED_LEGACY" -eq 1 ] && [ "$GOVERNED_REPEAT" -eq 1 ]; } || { [ -n "$GOVERNED_FINISH_ACTION" ] && { [ "$GOVERNED_LEGACY" -eq 1 ] || [ "$GOVERNED_REPEAT" -eq 1 ]; }; }; then
+  echo 'PRODUCTION_FRONTEND_RUNNER=FAIL_CONFLICTING_GOVERNED_MODES'
+  exit 2
+fi
+
 # A code-only Production build MUST reuse independently accepted public SEO.
 # Verify the signed-off snapshot before npm ci, critical tests or any remote write.
 # The default build repeats this check; this gate prevents wasting an operator's
 # time when either accepted snapshot input is missing or invalid.
-if [ "$GOVERNED_LEGACY" -eq 1 ]; then
+if [ -n "$GOVERNED_FINISH_ACTION" ]; then
+  echo 'GOVERNED_REPEAT_FINISH_MODE=EXPLICIT'
+elif [ "$GOVERNED_REPEAT" -eq 1 ]; then
+  printf '\n=== GOVERNED REPEAT PREFLIGHT ===\n'
+  if ! (
+    cd "$SCRIPT_DIR/../.."
+    node --input-type=module -e '
+      import fs from "node:fs";
+      import path from "node:path";
+      import {readLegacyAdoptionInputs} from "./scripts/seo/governed-legacy-adoption-input.mjs";
+      const env=process.env,dir=env.WAKILISHA_LEGACY_EVIDENCE_DIR,state=env.WAKILISHA_GOVERNED_STATE_DIR,cli=env.WAKILISHA_SEO_MANAGED_CLI;
+      if(![dir,state,cli].every(v=>typeof v==="string"&&path.isAbsolute(v)))throw Error("Absolute private evidence, state and managed CLI paths required");
+      if(!/^[a-f0-9]{64}$/.test(env.WAKILISHA_ACCEPTED_CHECKPOINT_SHA256||""))throw Error("Independent accepted checkpoint pin required");
+      if(fs.realpathSync(state)!==state||!fs.statSync(state).isDirectory()||(fs.statSync(state).mode&0o077)||!fs.lstatSync(path.join(state,"accepted-generation.json")).isFile())throw Error("Private accepted generation state required");
+      if(!fs.statSync(cli).isFile())throw Error("Existing managed CLI required");
+      const base=JSON.parse(fs.readFileSync(path.join(dir,"legacy-baseline.json"),"utf8"));
+      readLegacyAdoptionInputs(path.join(dir,"legacy-baseline.json"),path.join(dir,"seo-metadata-manifest.json"),env.WAKILISHA_LEGACY_BASELINE_SHA256,base.manifestSha256);
+    '
+  ); then
+    echo 'PRODUCTION_FRONTEND_RUNNER=FAIL_GOVERNED_REPEAT_PREFLIGHT'
+    exit 1
+  fi
+  echo 'GOVERNED_REPEAT_PREFLIGHT=PASS'
+elif [ "$GOVERNED_LEGACY" -eq 1 ]; then
   printf '\n=== GOVERNED FIRST-ADOPTION PREFLIGHT ===\n'
   if ! (
     cd "$SCRIPT_DIR/../.."
@@ -382,6 +437,10 @@ fi
 
 fi
 export WAKILISHA_GOVERNED_LEGACY_MODE="$GOVERNED_LEGACY"
+export WAKILISHA_GOVERNED_REPEAT_MODE="$GOVERNED_REPEAT"
+export WAKILISHA_GOVERNED_REPEAT_FINISH_ACTION="$GOVERNED_FINISH_ACTION"
+export WAKILISHA_GOVERNED_REPEAT_FINISH_MODE=0
+if [ -n "$GOVERNED_FINISH_ACTION" ]; then export WAKILISHA_GOVERNED_REPEAT_FINISH_MODE=1; fi
 
 TMP_RUNNER="$(
   mktemp "${TMPDIR:-/tmp}/wakilisha-production-frontend.XXXXXX.sh"
