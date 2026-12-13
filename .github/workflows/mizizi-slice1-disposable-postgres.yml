@@ -18,10 +18,13 @@ on:
       - "scripts/control-plane/verify-mizizi-db05-posthold-grant-fence-v1.sql"
       - "scripts/control-plane/verify-mizizi-db02-observation-completion-v1.sql"
       - "supabase/migrations/**"
+      - "supabase/roles.sql"
       - "scripts/control-plane/verify-rnb18-stage1-replay-authority.sql"
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
       - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
       - "scripts/acceptance/run-seo-governed-evidence-ci.sh"
+      - "scripts/acceptance/verify-seo-managed-statement-ci.mjs"
+      - "scripts/acceptance/seo-managed-statement-fixture.sql"
       - "scripts/control-plane/verify-public-music-identity-track-review-decision-authority-v1.sql"
       - "scripts/acceptance/reviewed-distinct-recording-disposable.sql"
       - "scripts/acceptance/run-reviewed-distinct-recording-ci.sh"
@@ -74,6 +77,12 @@ jobs:
         with:
           version: 2.121.0
 
+      - name: Install Node for offline projection and SQL snapshot proof
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
       - name: Start disposable local database and replay migrations
         id: replay
         shell: bash
@@ -81,7 +90,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql'; then
+          if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261212060230_seo_governed_public_rows_v1.sql'; then
+            bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA" --public-rows
+          elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Ex 'supabase/migrations/(20261212064201_seo_chart_read_transport_v1|20261213052147_seo_managed_statement_snapshot_v1)\.sql'; then
+            echo 'SEO transport migration must be paired with its exact public-rows migration' >&2
+            exit 1
+          elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql'; then
             bash scripts/acceptance/run-reviewed-distinct-recording-ci.sh "$BASE_SHA"
           elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261210141458_seo_governed_publication_evidence.sql'; then
             bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA"

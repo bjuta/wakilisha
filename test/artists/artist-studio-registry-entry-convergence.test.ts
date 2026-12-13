@@ -100,9 +100,11 @@ const adminClaimsPage = read(
 const routeAudit = read(
   "scripts/performance/audit-public-route-splitting.mjs",
 );
-const seoEdge = read(
+const seoEdge = (read(
+  "supabase/functions/_shared/seo-publication-projection.ts",
+) + "\n" + read(
   "supabase/functions/seo-sitemap-admin/index.ts",
-);
+));
 const prerender = read(
   "scripts/seo/prerender-metadata.mjs",
 );

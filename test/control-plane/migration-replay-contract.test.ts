@@ -34,6 +34,11 @@ import {
   SEO_CI_MARKERS,
   REGISTRY_CI_REPLAY_PROOF_MODE,
   REGISTRY_CI_MARKERS,
+  SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE,
+  SEO_PUBLIC_ROWS_CI_MARKERS,
+  SEO_STATEMENT_CI_REPLAY_PROOF_MODE,
+  SEO_STATEMENT_CI_MARKERS,
+  validateSeoPublicRowsPair,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -117,6 +122,38 @@ describe(
       expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,ci_markers:charts.ci_markers}})).toContain("disposable CI missing ordered independent replay/auth/storage/cleanup markers");
       for(const drift of [{verifier_sha256:"0".repeat(64)},{behavior_fixture_sha256:"0".repeat(64)},{generated_candidate_types_sha256:"4".repeat(64)}])
         expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,...drift}})).toContain("Registry CI exact verifier, fixture or unchanged schema evidence missing");
+    });
+    it("requires exact paired SEO replay evidence without claiming an intermediate CI ledger", () => {
+      const files=["docs/engineering/replay-proofs/20261212060230_seo_governed_public_rows_v1.sql.json","docs/engineering/replay-proofs/20261212064201_seo_chart_read_transport_v1.sql.json"];
+      const pair=files.map(file=>JSON.parse(readFileSync(file,"utf8")));
+      const entries=pair.map(proof=>({path:proof.migration_file,status:"A"}));
+      const map=new Map(pair.map(proof=>[proof.migration_file,proof]));
+      expect(validateSeoPublicRowsPair(entries,map)).toEqual([]);
+      const thirdPath="supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql";
+      const third={...pair[1],proof_mode:SEO_STATEMENT_CI_REPLAY_PROOF_MODE,migration_file:thirdPath,migration_version:"20261213052147",migration_sha256:"dec76f15f04df3acebe4aeb01c090c7273707f0696f143ff3a3bbfeea99db851",schema_migration_count:295,schema_migration_head:"20261213052147",baseline_migration_count:294,ci_markers:SEO_STATEMENT_CI_MARKERS,generated_schema_delta:{added:0,removed:0,changed:0},generated_baseline_types_sha256:"1".repeat(64),generated_candidate_types_sha256:"1".repeat(64),local_roles_git_blob_sha:"1".repeat(40),statement_fixture_git_blob_sha:"2".repeat(40),statement_driver_git_blob_sha:"3".repeat(40)};
+      const thirdEntry={path:thirdPath,status:"A"};
+      const withThird=new Map([...map,[thirdPath,third]]);
+      expect(validateSeoPublicRowsPair([...entries,thirdEntry],withThird)).toEqual([]);
+      expect(validateSeoPublicRowsPair([...entries,thirdEntry],map)).not.toEqual([]);
+      const thirdArgs={proof:third,migrationFile:thirdPath,migrationSha256:third.migration_sha256,baseMainSha:third.base_main_sha};
+      expect(validateDisposableCiReplayProof(thirdArgs)).toEqual([]);
+      for(const drift of [{schema_migration_count:294},{generated_candidate_types_sha256:"2".repeat(64)},{ci_markers:SEO_PUBLIC_ROWS_CI_MARKERS},{statement_driver_git_blob_sha:"invalid"}])
+        expect(validateDisposableCiReplayProof({...thirdArgs,proof:{...third,...drift}})).not.toEqual([]);
+      expect(validateSeoPublicRowsPair(entries.slice(0,1),map)).not.toEqual([]);
+      expect(validateSeoPublicRowsPair(entries,new Map([[entries[0].path,pair[0]]]))).not.toEqual([]);
+      expect(validateSeoPublicRowsPair(entries,new Map([[entries[0].path,pair[0]],
+        [entries[1].path,{...pair[1],workflow_run_id:1}]]))).not.toEqual([]);
+      for (const proof of pair) {
+        const args={proof,migrationFile:proof.migration_file,
+          migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+        expect(proof.proof_mode).toBe(SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE);
+        expect(validateDisposableCiReplayProof(args)).toEqual([]);
+        for(const drift of [{schema_migration_count:293},{schema_migration_head:"20261212060230"},
+            {workflow_run_id:1},{schema_artifact_digest:"sha256:"+"0".repeat(64)},
+            {verifier_git_blob_sha:"0".repeat(40)},{ci_markers:proof.ci_markers.slice(1)},
+            {proof_mode:SEO_CI_REPLAY_PROOF_MODE},{migration_sha256:"0".repeat(64)}])
+          expect(validateDisposableCiReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
+      }
     });
     it("seals the exact owner-reported local replay without impersonating GitHub Actions", () => {
       const proof=JSON.parse(readFileSync(

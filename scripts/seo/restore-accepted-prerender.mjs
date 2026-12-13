@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { INVENTORY_FILE, readInventory, auditInventory } from "./governed-artifact-inventory.mjs";
 
 const SOURCE = process.env.WAKILISHA_ACCEPTED_PRERENDER_DIR || "";
 const EXPECTED_SHA = (process.env.WAKILISHA_ACCEPTED_PRERENDER_SHA256 || "").toLowerCase();
@@ -48,7 +49,12 @@ function validateMaterial(root) {
   if (!metadata || typeof metadata !== "object" || !Object.keys(metadata).length) fail("Empty SEO metadata manifest");
   if (!Array.isArray(fallback.stories) || !fallback.stories.length) fail("Empty Magazine fallback");
   if (!sitemap.includes("<urlset") || !sitemap.includes("<loc>")) fail("Invalid sitemap XML");
-  const files = [...new Set([...REQUIRED, ...htmlPaths(root)])].sort();
+  const inventory = readInventory(root);
+  if (inventory) {
+    if (!inventory.routes.includes("/sitemap.html")) fail("Missing governed HTML sitemap route");
+    auditInventory(root, inventory);
+  }
+  const files = [...new Set([...REQUIRED, ...htmlPaths(root), ...(inventory ? [INVENTORY_FILE, "sitemap.html"] : [])])].sort();
   // Fail at seal/check time, before a Vite build, if any route lacks canonical SEO
   // authority or the accepted Magazine fallback no longer matches its inline copy.
   for (const relative of files.filter(name => name === "index.html" || name.endsWith("/index.html"))) {
@@ -151,7 +157,7 @@ function main() {
     restored++;
   }
 
-  for (const file of REQUIRED.filter(name => !name.endsWith(".html"))) {
+  for (const file of [...REQUIRED.filter(name => !name.endsWith(".html")), ...(files.includes(INVENTORY_FILE) ? [INVENTORY_FILE, "sitemap.html"] : [])]) {
     fs.copyFileSync(path.join(root, file), path.join(OUTPUT, file));
   }
   console.log("ACCEPTED_PRERENDER_RESTORED=" + restored);

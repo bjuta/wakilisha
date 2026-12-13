@@ -1,5 +1,10 @@
 import { collectWithClient, DEFINITIONS as SOURCE_SCAN_TABLES, stableJson as stableSourceJson, STATIC_INPUTS as SOURCE_STATIC_INPUTS, exactEnvironment as exactSourceEnvironment } from "../../scripts/seo/collect-governed-publication-source.mjs";
 import { FORMAT as MANAGED_SCAN_FORMAT, managedSourceSql, verifyManagedEvidence, verifyManagedScan, validateReplay, collectManagedWithClient } from "../../scripts/seo/collect-governed-managed-sql.mjs";
+import { fetchAllPages, requireExactSeoIds } from "../../supabase/functions/_shared/seo-bounded-read.ts";
+import { buildCanonicalTrackRoutes, cleanPublicMusicSlug } from "../../supabase/functions/_shared/public-music-route.ts";
+import { INVENTORY_FILE, makeInventory, readInventory, auditInventory, renderRetirementLocations } from "../../scripts/seo/governed-artifact-inventory.mjs";
+import { createProjectionReader } from "../../scripts/seo/governed-projection-read-adapter.mjs";
+import { createSeoPublicationProjection } from "../../supabase/functions/_shared/seo-publication-projection.ts";
 import tls from "node:tls";
 import crypto from "node:crypto";
 import assert from "node:assert/strict";
@@ -33,10 +38,13 @@ const router =
   );
 
 const seoEdge =
-  readFileSync(
+  (readFileSync(
+    "supabase/functions/_shared/seo-publication-projection.ts",
+    "utf8",
+  ) + "\n" + readFileSync(
     "supabase/functions/seo-sitemap-admin/index.ts",
     "utf8",
-  );
+  ));
 
 const prerender =
   readFileSync(
@@ -400,6 +408,67 @@ describe("governed offline SEO projection and selected Article image authority",
     }
   });
 
+  it("materializes one full-source route inventory and restores it without inventing indexable paths", () => {
+    const root = mkdtempSync(path.join(tmpdir(),"wk-governed-materialization-"));
+    try {
+      const dist = path.join(root,"dist");
+      const accepted = path.join(root,"accepted");
+      mkdirSync(dist);
+      const shell = '<!doctype html><html><head><title>Fresh Vite shell</title></head><body><div id="root"></div></body></html>';
+      writeFileSync(path.join(dist,"index.html"),shell);
+      const projection: any = {
+        ...fixture(), format:2, capturedAt:new Date(Date.now()-1000).toISOString(),
+        publicationActivationAuthority:false,
+        generatedFrom:"managed-source-replay-and-readonly-publication-projections",
+        publicationEvidenceProtocol:"wk-seo-publication-evidence-v1",
+        sourceEvidenceValidUntil:new Date(Date.now()+120000).toISOString().replace("Z","000Z"),
+      };
+      for (const route of ["/","/magazine","/artists","/artist-studio","/releases","/playlists","/charts","/sitemap.html"]) {
+        projection.metadata[route]={title:route,robots:"index, follow"};
+      }
+      for (const entry of Object.values(projection.metadata) as any[]) entry.robots="index, follow";
+      // Synthetic route identities exercise the existing minimum sitemap budget,
+      // not live source authority or real Artists.
+      for (let i=0;i<1001;i++) {
+        const route="/artists/fixture-"+i;
+        projection.metadata[route]={title:"Fixture "+i,robots:"index, follow",sourceTable:"registry_artists",sourceId:"fixture-"+i,kind:"artist",description:"Synthetic contract fixture.",ogType:"profile"};
+      }
+      const bytes=JSON.stringify(projection);
+      const input=path.join(root,"projection.json");
+      writeFileSync(input,bytes);
+      const env={...process.env,WAKILISHA_GOVERNED_SEO_PROJECTION:input,
+        WAKILISHA_GOVERNED_SEO_PROJECTION_SHA256:crypto.createHash("sha256").update(bytes).digest("hex"),
+        WAKILISHA_APPROVED_SOURCE_EPOCH:projection.sourceEpoch,
+        WAKILISHA_APPROVED_SOURCE_SCAN_SHA256:projection.sourceScanSha256,
+        VITE_PUBLIC_SUPABASE_URL:"",VITE_PUBLIC_SUPABASE_ANON_KEY:""};
+      const run=(script:string,args:string[]=[],extra={})=>{
+        const result=spawnSync(process.execPath,[path.resolve("scripts/seo",script),...args],{cwd:root,env:{...env,...extra},encoding:"utf8",timeout:15000});
+        expect(result.status,result.stderr||result.error?.message).toBe(0);
+        return result.stdout;
+      };
+      run("prerender-metadata.mjs",["--governed-offline"]);
+      run("build-public-magazine-fallback.mjs",["--governed-offline"]);
+      expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
+      const inv=readInventory(dist)!;
+      expect(auditInventory(dist,inv)).toBe(Object.keys(projection.metadata).length);
+      expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).not.toContain("<loc>https://wakilisha.africa/search</loc>");
+      expect(readFileSync(path.join(dist,"search","index.html"),"utf8")).toContain('content="noindex, follow"');
+      expect(readFileSync(path.join(dist,"sitemap.html"),"utf8")).toContain('id="wk-jsonld-primary"');
+      expect(readFileSync(path.join(dist,"magazine","album-review-alusa-continua","index.html"),"utf8")).toContain("selected.webp");
+      fs.cpSync(dist,accepted,{recursive:true});
+      const seal=run("restore-accepted-prerender.mjs",["--seal"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted});
+      const pin=seal.match(/ACCEPTED_PRERENDER_SHA256=([a-f0-9]{64})/)?.[1];
+      expect(pin).toBeTruthy();
+      rmSync(dist,{recursive:true,force:true});mkdirSync(dist);
+      writeFileSync(path.join(dist,"index.html"),shell);
+      expect(run("restore-accepted-prerender.mjs",["--restore"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted,WAKILISHA_ACCEPTED_PRERENDER_SHA256:pin})).toContain("ACCEPTED_PRERENDER_NETWORK_READS=0");
+      expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
+      expect(readInventory(dist)).toEqual(inv);
+      expect(auditInventory(dist,inv)).toBe(inv.routes.length);
+      expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).toBe(readFileSync(path.join(accepted,"sitemap.xml"),"utf8"));
+    } finally {rmSync(root,{recursive:true,force:true});}
+  },30000);
+
   it("renders a new Article's exact editor-selected image in initial HTTP SEO and Article JSON-LD without network fetches", () => {
     const input = fixture();
     activateGovernedOfflineProjection(input);
@@ -432,9 +501,109 @@ describe("governed offline SEO projection and selected Article image authority",
 });
 
 describe("incident-safe offline SEO build", () => {
+  it("keeps text Chart identifiers out of UUID provider image reads and isolates Registry entity types", async () => {
+    const artistId="10000000-0000-4000-8000-000000000001";
+    const image="https://example.invalid/artist-provider.jpg";
+    const rowsByTable: Record<string, any[]> = {
+      registry_artists:[{id:artistId,slug:"fixture-artist",display_name:"Fixture Artist",artist_type:"solo",status:"active"}],
+      wk_chart_programs_v2:[{id:"toprnb",public_slug:"top-rnb-songs-kenya",public_label:"Top R&B Songs Kenya",market_slug:"KE"}],
+      registry_genres:[{id:artistId,slug:"fixture-genre",name:"Fixture Genre",status:"active"}],
+      registry_provider_sources:[
+        {id:"20000000-0000-4000-8000-000000000001",entity_type:"artist",entity_id:artistId,status:"active",metadata:{image}},
+        {id:"20000000-0000-4000-8000-000000000002",entity_type:"track",entity_id:artistId,status:"active",metadata:{image:"https://example.invalid/wrong-entity.jpg"}},
+      ],
+    };
+    const providerQueries:any[]=[];
+    const fake={query:async(sql:string,params:any[])=>{
+      const match=/FROM public\."([a-z0-9_]+)"/.exec(sql);
+      if(!match)throw Error("Unexpected fixture query");
+      const table=match[1];
+      let rows=rowsByTable[table]??[];
+      if(table==="registry_provider_sources") {
+        providerQueries.push(params);
+        expect(sql).toContain('"entity_type" = $1');
+        expect(params[0]).toBe("artist");
+        expect(params[1]).toBe(artistId);
+        expect(params).not.toContain("toprnb");
+        rows=rows.filter(row=>row.entity_type===params[0]&&row.entity_id===params[1]&&row.status==="active");
+      }
+      return {rows:sql.startsWith("SELECT count")?[{count:rows.length}]:[{data:rows}]};
+    }};
+    const create=()=>createSeoPublicationProjection("https://wakilisha.africa",{people:[],organizations:[],playlists:[],charts:[]});
+    const manifest=await create().buildSeoMetadataManifest(createProjectionReader(fake) as any);
+    expect(manifest["/charts/top-rnb-songs-kenya/latest"].sourceId).toBe("toprnb");
+    expect(manifest["/artists/fixture-artist"].image).toBe(image);
+    expect(manifest["/genres/fixture-genre"].image).toBeNull();
+    expect(providerQueries).toHaveLength(2);
+    // Malformed IDs in the actual Registry scope are still errors, not silently dropped.
+    rowsByTable.registry_artists[0].id="not-a-uuid";
+    await expect(create().buildSeoMetadataManifest(createProjectionReader(fake) as any)).rejects.toThrow(/Invalid Registry provider-image source UUID/);
+  });
+
+  it("uses a bounded parameterized source reader and one reusable projection implementation", async () => {
+    const queries: any[] = [];
+    const fake = {query:async(sql:string,params:any[])=>{
+      queries.push({sql,params});
+      return {rows:sql.startsWith("SELECT count") ? [{count:1}] : [{data:[{id:"one",slug:"safe"}]}]};
+    }};
+    const reader=createProjectionReader(fake);
+    const value=await reader.from("registry_artists").select("id, slug",{count:"exact"}).eq("status","active").order("id").range(0,499);
+    expect(value).toEqual({data:[{id:"one",slug:"safe"}],count:1,error:null});
+    expect(queries).toHaveLength(2);
+    expect(queries[1].sql).not.toContain("active");
+    expect(queries[1].params).toEqual(["active",500,0]);
+    expect(()=>reader.from("auth.users")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("*")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("id").eq("private_email","x")).toThrow(/Unreviewed/);
+    expect(()=>reader.from("registry_artists").select("id").limit(501)).toThrow(/bounded/);
+    expect(()=>reader.from("registry_artists").select("id").in("id",[])).toThrow(/bounded/);
+    await expect(Promise.resolve(reader.from("registry_artists").select("id"))).rejects.toThrow(/Unbounded/);
+    expect(typeof createSeoPublicationProjection().buildSeoMetadataManifest).toBe("function");
+  });
+
+  it("requires bounded complete source membership and exact metadata identity sets", async () => {
+    const rows = Array.from({length:4109}, (_, i) => ({id:String(i)}));
+    let calls = 0;
+    const read = async (from:number, to:number) => {
+      calls++;
+      return {data:rows.slice(from,to+1),count:rows.length,error:null};
+    };
+    expect((await fetchAllPages("credits",read)).data).toEqual(rows);
+    expect(calls).toBe(9);
+    await expect(fetchAllPages("truncated",async()=>({data:rows.slice(0,100),count:rows.length}))).rejects.toThrow(/incomplete/);
+    await expect(fetchAllPages("no count",async()=>({data:[],count:null}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("changed",async(from,to)=>({data:rows.slice(from,to+1),count:rows.length+(from?1:0)}))).rejects.toThrow(/count/);
+    await expect(fetchAllPages("over budget",async()=>({data:[],count:20001}))).rejects.toThrow(/budget/);
+    await expect(fetchAllPages("duplicate",async()=>({data:rows.slice(0,500),count:1000}))).rejects.toThrow(/duplicate/);
+    await expect(fetchAllPages("error",async()=>({data:[],count:0,error:{message:"source failed"}}))).rejects.toThrow(/source failed/);
+    expect(requireExactSeoIds("detail",["a","b"],[{id:"b"},{id:"a"}])).toHaveLength(2);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"}])).toThrow(/incomplete/);
+    expect(()=>requireExactSeoIds("detail",["a","b"],[{id:"a"},{id:"a"}])).toThrow(/duplicate/);
+    expect(()=>requireExactSeoIds("detail",["a"],[{id:"z"}])).toThrow(/unexpected/);
+    expect(seoEdge).toContain('const { items, releaseArtistByReleaseId, trackArtistByTrackId } = await buildInternalItems(db)');
+    expect(seoEdge).not.toContain("buildRelationshipArtistMaps");
+    expect(seoEdge).not.toContain("fetchRowsBySlug");
+    expect(seoEdge).toContain("Conflicting canonical sitemap route identity");
+    expect(seoEdge).toContain("requireExactSeoIds(table, batch, data)");
+    expect(seoEdge).toContain("Published Article SEO authority drifted");
+    expect(seoEdge).not.toContain(".limit(20000)");
+    expect(seoEdge).not.toContain(".limit(10000)");
+    const track = (id: string, slug: string, title = slug) => ({id,slug,title});
+    const credit = (track_id: string, artist_id: string | null, artist_slug: string, credit_order = 0, extra = {}) =>
+      ({track_id,artist_id,artist_slug,credit_order,is_primary:true,status:"active",...extra});
+    expect(cleanPublicMusicSlug("song-band-v2","Song","band")).toBe("song");
+    expect(cleanPublicMusicSlug("song-remix","Song","band")).toBe("song-remix");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","z","aaa"),credit("t","a","zzz")]).get("t")?.slug).toBe("zzz");
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t",null,"aaa")]).size).toBe(0);
+    expect(buildCanonicalTrackRoutes([track("t","song")],[credit("t","a","aaa",0,{status:"shadow"})]).size).toBe(0);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song"),track("b","song-band","Song")],[credit("a","x","band"),credit("b","x","band")])).toThrow(/Ambiguous/);
+    expect(()=>buildCanonicalTrackRoutes([track("a","song")],[credit("a","x","band"),...Array.from({length:500},(_,i)=>credit("other"+i,"x","band"))])).toThrow(/budget/);
+    expect(seoEdge).toContain("buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? [])");
+  });
+
   it("uses exact active publication snapshots for Article social metadata and excludes drafts", () => {
     expect(seoEdge).toContain('db.from("wk_article_publication_snapshots").select(');
-    expect(seoEdge).toContain('.eq("is_active", true).limit(5000)');
+    expect(seoEdge).toContain('.eq("is_active", true).eq("wp_status", "publish").order("id"');
     expect(seoEdge).toContain('source_table: "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('sourceTable === "wk_article_publication_snapshots"');
     expect(seoEdge).toContain('wk_article_publication_snapshots: "id, article_id, resource_id, version_id, slug, title, excerpt, seo');
@@ -544,7 +713,12 @@ describe("incident-safe offline SEO build", () => {
     expect(invalidSource.status).not.toBe(0);
     expect(invalidSource.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_CHECK");
 
-    for (const result of [missingDir, missingPin, invalidSource]) {
+    const missingLegacy = spawnSync("bash", [
+      runner, "--expected-main", "a".repeat(40), "--label", "seo-preflight-test", "--governed-legacy",
+    ], {cwd:process.cwd(),env:{...process.env,WAKILISHA_LEGACY_EVIDENCE_DIR:"",WAKILISHA_GOVERNED_STATE_DIR:"",WAKILISHA_SEO_MANAGED_CLI:""},encoding:"utf8"});
+    expect(missingLegacy.status).not.toBe(0);
+    expect(missingLegacy.stdout).toContain("PRODUCTION_FRONTEND_RUNNER=FAIL_GOVERNED_LEGACY_PREFLIGHT");
+    for (const result of [missingDir, missingPin, invalidSource, missingLegacy]) {
       expect(result.stdout).not.toContain("EXACT_MERGED_MAIN=PASS");
       expect(result.stdout).not.toContain("MERGED_MAIN_DEPENDENCIES=PASS");
       expect(result.stdout).not.toContain("ROLLBACK_SNAPSHOT=PASS");
@@ -1076,8 +1250,12 @@ describe("governed publication receipt parity", () => {
     current.retired[0].reason = "redirected";
     current.retired[0].target = "/journal";
     expect(differences(accepted, current)).toContain("ROUTE_ADDED /journal");
+    const originPlan = renderRetirementLocations(current);
+    expect(originPlan).toContain("location = /magazine { return 308 https://wakilisha.africa/journal$is_args$args; }");
+    expect(originPlan).toContain("location = /magazine/ { return 308 https://wakilisha.africa/journal$is_args$args; }");
     current.retired[0].target = "/";
     assert.throws(() => verifyReceipt(current, "bad"), /Redirect target missing or changes subject/);
+    assert.throws(() => renderRetirementLocations(current), /changes public subject/);
 
     const historical = structuredClone(accepted);
     historical.retired.push({
@@ -1090,6 +1268,10 @@ describe("governed publication receipt parity", () => {
     assert.throws(() => differences(accepted, historical), /Content changed inside one source epoch/);
     nextEpoch(historical);
     expect(differences(accepted, historical)).toEqual(["RETIREMENT_ADDED /historical reason=superseded"]);
+    expect(renderRetirementLocations(historical)).toContain("location = /historical { return 410; }");
+    const unsafe = structuredClone(historical);
+    unsafe.retired[0].path = "/foo;return";
+    assert.throws(() => renderRetirementLocations(unsafe), /Unsafe or conflicting/);
   });
 
   it("rejects incomplete scans, stale receipts, changed path ownership, and private-route leaks", () => {
@@ -1124,6 +1306,9 @@ describe("governed publication receipt parity", () => {
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url></urlset>');
       expect(auditArtifact(dir, accepted)).toBe(2);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/extra": {} }));
+      assert.throws(() => auditArtifact(dir, accepted), /SEO manifest membership mismatch/);
+      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
 
       put(dir, "accepted.json", JSON.stringify(accepted));
       put(dir, "current.json", JSON.stringify(accepted));
@@ -1146,6 +1331,11 @@ describe("governed publication receipt parity", () => {
       nextEpoch(candidate);
       candidate.routes.push(item("/artists/new-artist", "artists", "artist-uuid"));
       candidate.surfaces.artists.digest = sha("new publication");
+      const candidateMetadata = JSON.stringify(Object.fromEntries(candidate.routes.map((route: any) => [route.path, {title:route.path,robots:"index, follow"}])));
+      const inventory = makeInventory(Buffer.from(candidateMetadata), candidate.sourceEpoch);
+      candidate.manifestSha256 = inventory.manifestSha256;
+      candidate.capturedAt = new Date(Date.now()-1000).toISOString();
+      candidate.sourceEvidenceValidUntil = new Date(Date.now()+120000).toISOString().replace('Z','000Z');
       put(dir, "current.json", JSON.stringify(candidate));
       const candidateEnv = { ...env, WAKILISHA_CURRENT_PUBLICATION_SHA256: sha(readFileSync(currentFile)) };
       const verifyCandidate = () => spawnSync(process.execPath, [script, "--verify-candidate", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
@@ -1154,7 +1344,8 @@ describe("governed publication receipt parity", () => {
       expect(stale.stderr).toContain("Artifact missing or unsafe");
 
       put(dir, "artists/new-artist/index.html", html("/artists/new-artist"));
-      put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {}, "/artists/new-artist": {} }));
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      put(dir, INVENTORY_FILE, JSON.stringify(inventory));
       put(dir, "sitemap.xml", '<urlset><url><loc>https://wakilisha.africa/</loc></url><url><loc>https://wakilisha.africa/magazine</loc></url><url><loc>https://wakilisha.africa/artists/new-artist</loc></url></urlset>');
       const reuse = spawnSync(process.execPath, [script, "--verify", acceptedFile, currentFile, dir], { env: candidateEnv, encoding: "utf8" });
       expect(reuse.status).not.toBe(0);
@@ -1166,6 +1357,29 @@ describe("governed publication receipt parity", () => {
       expect(candidateResult.stdout).toContain("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_RECEIPT_PARITY=PASS");
       expect(candidateResult.stdout).not.toContain("GOVERNED_PUBLICATION_ARTIFACT_PARITY=PASS");
+      assert.throws(()=>auditArtifact(dir,{...candidate,sourceEvidenceValidUntil:"2026-01-01T00:00:00.000000Z"}), /validity|expired/);
+      const planDir = mkdtempSync(path.join(tmpdir(),"wk-origin-plan-"));
+      try {
+        const plan = path.join(planDir,"retirements.conf");
+        const emit = (file: string) => spawnSync(process.execPath, [script,"--emit-origin-retirements",acceptedFile,currentFile,dir,file], {env:candidateEnv,encoding:"utf8"});
+        expect(emit(path.join(dir,"bad.conf")).stderr).toContain("outside the public artifact");
+        expect(emit(plan).status).toBe(0);
+        expect(readFileSync(plan,"utf8")).toContain("governed retirement locations");
+        expect(emit(plan).status).not.toBe(0);
+      } finally { rmSync(planDir,{recursive:true,force:true}); }
+      put(dir, "unexpected/index.html", html("/unexpected"));
+      expect(verifyCandidate().stderr).toContain("Unexpected HTML outside governed inventory");
+      rmSync(path.join(dir,"unexpected"),{recursive:true,force:true});
+      put(dir, "search/index.html", html("/search"));
+      expect(verifyCandidate().stderr).toContain("Robots mismatch");
+      put(dir, "search/index.html", html("/search").replace('content="index, follow"','content="noindex, follow"'));
+      expect(verifyCandidate().status).toBe(0);
+      rmSync(path.join(dir,"search"),{recursive:true,force:true});
+      put(dir, "seo-metadata-manifest.json", candidateMetadata + " ");
+      expect(verifyCandidate().stderr).toContain("SEO manifest digest mismatch");
+      put(dir, "seo-metadata-manifest.json", candidateMetadata);
+      rmSync(path.join(dir, INVENTORY_FILE));
+      expect(verifyCandidate().stderr).toContain("Candidate requires independently bound governed artifact inventory");
 
       rmSync(path.join(dir, "artists"), { recursive: true, force: true });
       put(dir, "seo-metadata-manifest.json", JSON.stringify({ "/": {}, "/magazine": {} }));
@@ -1461,5 +1675,154 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("governed publication lifecycle identity and evidence", () => {
+  it("binds stable Article ownership and fails closed for unresolved or invalid retirement authority", async () => {
+    const {owners,planLifecycle,planLegacyAdoption,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',v='00000000-0000-4000-8000-000000000003',v2='00000000-0000-4000-8000-000000000004';
+const oldEpoch=sha('old'),epoch=sha('next');
+const entry=(id,ver,title)=>({sourceTable:'wk_article_publication_snapshots',sourceId:ver,subjectId:id,revisionId:ver,title,robots:'index, follow'});
+const old=owners({'/magazine/story':entry(a,v,'Original')});
+const accepted={sourceEpoch:oldEpoch,routes:old,retired:[]};
+const corrected=owners({'/magazine/story':entry(a,v2,'Corrected')});
+const moved=owners({'/magazine/new-story':entry(a,v2,'Corrected')});
+const base={accepted,current:corrected,sourceEpoch:epoch};
+let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS '+name)};
+const event=(reason,target)=>({path:'/magazine/story',source:'magazine',subjectId:a,reason,eventSha256:sha('immutable event'),...(target?{target}:{})});
+const opts=(events)=>{const eventEnvelope={format:1,sourceEpoch:epoch,acceptedSourceEpoch:oldEpoch,events};return {eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))};};
+test('Article correction preserves subject and changes revision',()=>{assert.equal(old[0].subjectId,corrected[0].subjectId);assert.notEqual(old[0].revision,corrected[0].revision);assert.deepEqual(planLifecycle(base).changes,[{path:'/magazine/story',kind:'correction'}]);});
+test('Missing Article stable ID fails closed',()=>assert.throws(()=>owners({'/magazine/story':{...entry(a,v,'Original'),subjectId:undefined}}),/identity binding/));
+test('Missing route is HOLD, not inferred 410 or 308',()=>{const p=planLifecycle({...base,current:moved});assert.equal(p.complete,false);assert.equal(p.unresolved[0].candidateTarget,'/magazine/new-story');assert.deepEqual(p.retired,[]);});
+test('Same-subject exact 308',()=>assert.equal(planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/new-story')])}).retired[0].target,'/magazine/new-story'));
+test('Exact withdrawal 410',()=>assert.equal(planLifecycle({...base,current:[],...opts([event('withdrawn')])}).retired[0].reason,'withdrawn'));
+test('Private subject cannot remain active',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('private')])}),/active subject/));
+test('Different subject cannot take old path',()=>assert.throws(()=>planLifecycle({...base,current:owners({'/magazine/story':entry(b,v2,'Other')})}),/different subject/));
+test('Wrong target rejected',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/wrong')])}),/exact current/));
+test('Tampered event rejected',()=>assert.throws(()=>planLifecycle({...base,current:moved,...opts([event('redirected','/magazine/new-story')]),eventEnvelopeSha256:sha('wrong')}),/checksum mismatch/));
+test('Wrong epoch rejected',()=>{const o=opts([event('withdrawn')]);o.eventEnvelope.sourceEpoch=oldEpoch;o.eventEnvelopeSha256=sha(stable(o.eventEnvelope));assert.throws(()=>planLifecycle({...base,current:[],...o}),/epoch/);});
+test('Replayed no-change epoch',()=>assert.equal(planLifecycle({...base,current:old,sourceEpoch:oldEpoch}).changes.length,0));
+test('Changed content inside epoch denied',()=>assert.throws(()=>planLifecycle({...base,sourceEpoch:oldEpoch}),/inside one source epoch/));
+test('Unused event denied',()=>assert.throws(()=>planLifecycle({...base,...opts([event('withdrawn')])}),/Unused/));
+test('Retired resurrection denied',()=>assert.throws(()=>planLifecycle({...base,accepted:{...accepted,routes:[],retired:[event('withdrawn')]}}),/resurrection/));
+test('Chart programme and edition separated',()=>{const o=owners({'/charts/top100/latest':{title:'Latest',robots:'index, follow',sourceTable:'wk_chart_programs_v2',sourceId:'top100'},'/charts/top100/2026-12-08':{title:'Edition',robots:'index, follow',sourceTable:'wk_chart_editions_v2',sourceId:'charts2-recording-example'}});assert.equal(o.length,2);assert(o.some(r=>r.subjectId==='program:top100'));});
+test('Legacy Chart dated programme owner not silently adopted',()=>assert.throws(()=>owners({'/charts/top100/2026-12-08':{title:'Edition',robots:'index, follow',sourceTable:'wk_chart_programs_v2',sourceId:'top100'}}),/explicit reconciliation/));
+test('Private route rejected',()=>assert.throws(()=>owners({'/admin/private':{title:'Private',robots:'index, follow'}}),/Unsafe/));
+test('Duplicate subject rejected',()=>assert.throws(()=>owners({'/magazine/story':entry(a,v,'One'),'/magazine/other':entry(a,v2,'Two')}),/Multiple canonical/));
+const pins={observationSha256:sha('origin'),manifestSha256:sha('manifest'),artifactIndexSha256:sha('index'),identityEvidenceSha256:sha('bindings'),originRetirementEvidenceSha256:sha('prior retirements')};
+const legacy={format:1,kind:'wakilisha-normalized-legacy-adoption-baseline',origin:'https://wakilisha.africa',...pins,paths:old.map(r=>r.path),routes:old.map(({path,source,subjectId})=>({path,source,subjectId})),retired:[]};
+const adoption=(baseline=legacy,current=corrected,events)=>{const legacySha256=sha(stable(baseline));const eventEnvelope=events===undefined?undefined:{format:1,sourceEpoch:epoch,legacyBaselineSha256:legacySha256,events};return {legacy:baseline,legacySha256,current,sourceEpoch:epoch,...(eventEnvelope?{eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))}:{})};};
+test('Legacy adoption has no fabricated historical epoch or revision correction',()=>{const p=planLegacyAdoption(adoption());assert.equal(p.complete,true);assert.deepEqual(p.changes,[]);assert.equal(p.sourceEpoch,epoch);assert.equal(p.publicationActivationAuthority,false);assert(!Object.hasOwn(legacy,'sourceEpoch'));});
+test('Legacy adoption rejects invented prior epoch',()=>assert.throws(()=>planLegacyAdoption(adoption({...legacy,sourceEpoch:oldEpoch})),/not a governed epoch/));
+test('Legacy adoption rejects tampered baseline pin',()=>assert.throws(()=>planLegacyAdoption({...adoption(),legacySha256:sha('wrong')}),/checksum mismatch/));
+test('Legacy adoption rejects missing independent origin retirement evidence',()=>assert.throws(()=>planLegacyAdoption(adoption({...legacy,originRetirementEvidenceSha256:null})),/checksum/));
+test('Legacy adoption rejects incomplete or conflicting observed path bindings',()=>{assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/magazine/other']})),/binding/);assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/magazine/story','/magazine/other']})),/Incomplete/);});
+test('Legacy disappearance is HOLD without events',()=>{const p=planLegacyAdoption(adoption(legacy,moved));assert.equal(p.complete,false);assert.equal(p.unresolved[0].candidateTarget,'/magazine/new-story');assert.deepEqual(p.retired,[]);});
+test('Legacy independently bound redirect and withdrawal are exact',()=>{assert.equal(planLegacyAdoption(adoption(legacy,moved,[event('redirected','/magazine/new-story')])).retired[0].target,'/magazine/new-story');const other=owners({'/magazine/other':entry(b,v2,'Other')});assert.equal(planLegacyAdoption(adoption(legacy,other,[event('withdrawn')])).retired[0].reason,'withdrawn');});
+test('Legacy retirement cannot use invented prior epoch envelope',()=>{const o=adoption(legacy,moved,[event('redirected','/magazine/new-story')]);o.eventEnvelope.acceptedSourceEpoch=oldEpoch;o.eventEnvelopeSha256=sha(stable(o.eventEnvelope));assert.throws(()=>planLegacyAdoption(o),/epoch or shape/);});
+test('Legacy adoption rejects path reuse and wrong redirect target',()=>{assert.throws(()=>planLegacyAdoption(adoption(legacy,owners({'/magazine/story':entry(b,v2,'Other')}))),/different subject/);assert.throws(()=>planLegacyAdoption(adoption(legacy,moved,[event('redirected','/magazine/wrong')])),/exact current/);});
+test('Legacy adoption rejects unreconciled Article and dated Chart identity',()=>{assert.throws(()=>planLegacyAdoption(adoption({...legacy,routes:[{path:'/magazine/story',source:'magazine',subjectId:'legacy-id'}]})),/Article ownership/);assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/charts/top100/2026-12-08'],routes:[{path:'/charts/top100/2026-12-08',source:'charts',subjectId:'program:top100'}]})),/Chart ownership/);});
+test('Legacy existing retirement history cannot be silently resurrected',()=>{const previous={...event('withdrawn'),path:'/magazine/other'};assert.throws(()=>planLegacyAdoption(adoption({...legacy,retired:[previous]})),/became active/);});
+test('Legacy evidence cannot enter ordinary governed lifecycle',()=>assert.throws(()=>planLifecycle({...base,accepted:legacy}),/checksum/));
+console.log('LIFECYCLE_TESTS='+n);
+  });
+});
+
+describe("historical legacy origin reconciliation", () => {
+  it("binds exact historical bytes and refuses invented ownership, epochs and sitemap exceptions", async () => {
+    const {reconcileLegacyObservation}=await import("../../scripts/seo/governed-legacy-observation.mjs");
+    const hash=(bytes: Buffer|string)=>crypto.createHash("sha256").update(bytes).digest("hex");
+    const subject="00000000-0000-4000-8000-000000000001",snapshot="00000000-0000-4000-8000-000000000002",revision="00000000-0000-4000-8000-000000000003";
+    const manifestSha256=hash("manifest");
+    const row=(path:string,sourceTable:string|null=null,sourceId:string|null=null)=>({path,sourceTable,sourceId,subjectId:null,revisionId:null,manifestMember:true,sitemapMember:true,htmlSha256:hash(path),seoSha256:hash("seo"+path) as string|null,issues:[] as string[]});
+    const exceptions=["/player/full","/search","/sitemap.html"];
+    const routes=[row("/"),row("/magazine/story","wk_article_publication_snapshots",snapshot),row("/charts/top100/latest","wk_chart_programs_v2","top100"),row("/charts/top100/2026-12-08","wk_chart_programs_v2","top100"),...exceptions.map(path=>({...row(path),manifestMember:false,seoSha256:path==="/sitemap.html"?null:hash("seo"+path),issues:[path==="/sitemap.html"?"missing_primary_seo_block":"robots_mismatch"]}))];
+    const observation={format:1,kind:"wk-seo-legacy-origin-observation",origin:"https://wakilisha.africa",sourceEpoch:null,publicationActivationAuthority:false,manifestSha256,nginxDumpSha256:hash("origin"),entryAssetSha256:hash("asset"),sitemapSha256:hash("sitemap"),legacyRootWithoutSlash:true,htmlCount:routes.length+6,extraHtml:["admin/index.html","admin/settings/index.html","admin/settings/seo/index.html","auth/index.html","preview/index.html","profile/index.html"],manifestOnly:[],sitemapOnly:exceptions,routes,sitemapObservation:{uniqueSafePaths:routes.length,locElements:routes.length+1,urlElements:routes.length+1,validLocationOccurrences:routes.length+1,candidateInventoryConformant:false,invalidLocationSamples:[],aliases:{root_without_slash:1},issues:{duplicate_canonical_locations:1},duplicatePaths:[{path:"/",count:2}]}};
+    const identity={format:1,kind:"legacy-identity-observation",sourceEpoch:null,publicationActivationAuthority:false,databaseIsolation:"read committed",transport:"managed-read-only",statementSnapshot:"1:1:",manifestSha256,articles:[{path:"/magazine/story",active:true,status:"publish",subjectId:subject,snapshotId:snapshot,revisionId:revision}],charts:[{path:"/charts/top100/2026-12-08",legacySourceId:"top100",editionId:"edition-test",subjectId:"edition:edition-test"}]};
+    const input=(o=observation,b=identity)=>{const observationBytes=Buffer.from(JSON.stringify(o)),identityBytes=Buffer.from(JSON.stringify(b));return {observationBytes,identityBytes,observationSha256:hash(observationBytes),identitySha256:hash(identityBytes)};};
+    const good=reconcileLegacyObservation(input());
+    expect(good.routes).toHaveLength(4);
+    expect(good.routes).toContainEqual({path:"/magazine/story",source:"magazine",subjectId:subject});
+    expect(good.routes).toContainEqual({path:"/charts/top100/2026-12-08",source:"charts",subjectId:"edition:edition-test"});
+    expect(good.sitemapOnlyExceptions).toEqual(exceptions);
+    expect(good).not.toHaveProperty("sourceEpoch");
+    expect(good.publicationActivationAuthority).toBe(false);
+    expect(good.artifactIndexVerified).toBe(false);
+    expect(good.originRetirementsVerified).toBe(false);
+    expect(()=>reconcileLegacyObservation({...input(),identitySha256:hash("wrong")})).toThrow(/checksum/);
+    expect(()=>reconcileLegacyObservation(input(observation,{...identity,articles:[]}))).toThrow(/snapshot binding mismatch/);
+    expect(()=>reconcileLegacyObservation(input(observation,{...identity,charts:[{...identity.charts[0],legacySourceId:"different"}]}))).toThrow(/Dated Chart binding mismatch/);
+    expect(()=>reconcileLegacyObservation(input({...observation,sitemapOnly:[...exceptions,"/unknown"]}))).toThrow(/inventory/);
+    expect(()=>reconcileLegacyObservation(input({...observation,sourceEpoch:hash("invented")} as unknown as typeof observation))).toThrow(/boundary/);
+    expect(()=>reconcileLegacyObservation(input({...observation,routes:routes.map(r=>r.path==="/search"?{...r,issues:[]}:r)}))).toThrow(/Unexpected sitemap-only route evidence/);
+  });
+});
+
+describe("governed publication staging isolation", () => {
+  it("independently binds first-adoption candidates to exact historical inputs and retirement history", async () => {
+    const {verifyLegacyAdoptionInputs}=await import("../../scripts/seo/governed-legacy-adoption-input.mjs");
+    const {verifyLegacyCandidate,SURFACES}=await import("../../scripts/seo/verify-governed-publication.mjs");
+    const {owners,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+    const id="00000000-0000-4000-8000-000000000001",target="/tracks/artist/song",old="/tracks/artist/song-2";
+    const currentManifest={ [target]:{title:"Song",robots:"index, follow",sourceTable:"registry_tracks",sourceId:id} };
+    const manifestBytes=Buffer.from(JSON.stringify(currentManifest)),manifestSha256=sha(manifestBytes);
+    const event={path:old,target,source:"tracks",subjectId:id,reason:"redirected",historicalMigrationSha256:sha("migration"),historicalTriplesSha256:sha("triples")};
+    const redirectBytes=Buffer.from(JSON.stringify({format:1,kind:"wk-seo-historical-numbered-track-redirect-evidence",publicationActivationAuthority:false,manifestSha256,historicalMigrationSha256:event.historicalMigrationSha256,historicalTriplesSha256:event.historicalTriplesSha256,events:[event]}));
+    const indexBytes=Buffer.from(JSON.stringify({format:1,kind:"wk-seo-observed-legacy-artifact-index",publicationActivationAuthority:false,originContinuitySha256:sha("continuity"),files:{"seo-metadata-manifest.json":{sha256:manifestSha256,size:manifestBytes.length},"tracks/artist/song/index.html":{sha256:sha("html"),size:4}}}));
+    const {revision,...owner}=owners(currentManifest)[0];
+    const legacy={format:1,kind:"wakilisha-normalized-legacy-adoption-baseline",origin:"https://wakilisha.africa",publicationActivationAuthority:false,observationSha256:sha("observation"),identityEvidenceSha256:sha("identity"),manifestSha256,artifactIndexSha256:sha(indexBytes),originRetirementEvidenceSha256:sha(redirectBytes),paths:[target],routes:[owner],retired:[{path:old,target,source:"tracks",subjectId:id,reason:"redirected",eventSha256:sha(stable(event))}]};
+    const baselineBytes=Buffer.from(stable(legacy)),legacySha256=sha(baselineBytes);
+    const raw={baselineBytes,legacySha256,manifestBytes,manifestSha256,indexBytes,redirectBytes};
+    const input=verifyLegacyAdoptionInputs(raw);
+    const epoch=sha("current epoch");
+    const current={format:1,origin:"https://wakilisha.africa",complete:true,sourceEpoch:epoch,capturedAt:"2026-12-13T00:00:00Z",publicationActivationAuthority:false,legacyBaselineSha256:legacySha256,manifestSha256,surfaces:Object.fromEntries(SURFACES.map((source:string)=>[source,{complete:true,sourceEpoch:epoch,rowCount:1,digest:sha(source)}])),routes:[{...owner,revision,seoSha256:sha("seo")}],retired:legacy.retired};
+    const candidate={...input,current,currentManifest};
+    expect(verifyLegacyCandidate(candidate).complete).toBe(true);
+    expect(()=>verifyLegacyAdoptionInputs({...raw,indexBytes:Buffer.from("{}")})).toThrow(/checksum/);
+    expect(()=>verifyLegacyAdoptionInputs({...raw,redirectBytes:Buffer.from("{}")})).toThrow(/checksum/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,legacyBaselineSha256:sha("other")}})).toThrow(/not bound/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,retired:[]}})).toThrow(/retirement history/);
+    expect(()=>verifyLegacyCandidate({...candidate,current:{...current,retired:[{...legacy.retired[0],eventSha256:sha("forged")}]}})).toThrow(/retirement history/);
+    expect(()=>verifyLegacyCandidate({...candidate,currentManifest:{[target]:{...currentManifest[target],title:"Different"}}})).toThrow(/manifest ownership/);
+    const resurrected={...currentManifest,[old]:{...currentManifest[target],sourceId:"00000000-0000-4000-8000-000000000002"}};
+    expect(()=>verifyLegacyCandidate({...candidate,currentManifest:resurrected,current:{...current,routes:owners(resurrected).map((x:any)=>({...x,seoSha256:sha("seo")})),retired:[]}})).toThrow(/resurrection/);
+  });
+  it("seals shell bytes, rejects symlinks and strips credential and process-injection environment variables", async () => {
+    const {treeSeal,cleanEnv}=await import("../../scripts/seo/governed-publication-stage.mjs");
+    const root=fs.realpathSync(mkdtempSync(path.join(tmpdir(),"wk-stage-seal-")));
+    try {
+      writeFileSync(path.join(root,"index.html"),"original shell");
+      const first=treeSeal(root);
+      expect(first).toMatch(/^[a-f0-9]{64}$/);
+      expect(treeSeal(root)).toBe(first);
+      writeFileSync(path.join(root,"index.html"),"changed shell");
+      expect(treeSeal(root)).not.toBe(first);
+      fs.symlinkSync(path.join(root,"index.html"),path.join(root,"alias"));
+      expect(()=>treeSeal(root)).toThrow(/symlink/);
+      expect(cleanEnv({PATH:"/bin",HOME:"/tmp",WAKILISHA_SEO_SOURCE_DATABASE_URL:"secret",NODE_OPTIONS:"injection",SUPABASE_ACCESS_TOKEN:"private",PGPASSWORD:"secret",VITE_KEY:"private"})).toEqual({PATH:"/bin",HOME:"/tmp"});
+    } finally {rmSync(root,{recursive:true,force:true});}
+  });
+});
+
+describe("password-free single-statement SEO acquisition", () => {
+  it("binds one managed query to its independent statement receipt and denies legacy relabeling", async () => {
+    const {managedStatementSql,managedSourceSql,cliRows,verifyProjectionBinding,verifyManagedScan}=await import("../../scripts/seo/collect-governed-managed-sql.mjs");
+    const sql=managedStatementSql();
+    expect(sql.startsWith("WITH resolver AS MATERIALIZED")).toBe(true);
+    expect(sql).toContain("platform_private.seo_snapshot_resolver_bundle_v1()");
+    expect(sql).toContain("pg-jsonb-row-sha256-v4");
+    expect(sql).not.toContain("editorial.seo_governed_publication_evidence_v1()");
+    expect(managedSourceSql()).toContain("editorial.seo_governed_publication_evidence_v1()");
+    expect(cliRows('Target: project pgzizndxdyhqmtyywjmt\n[{"evidence":{}}]')).toEqual([{evidence:{}}]);
+    for(const invalid of ['Target: project wrong\n[{"evidence":{}}]','[{"evidence":{}},{"evidence":{}}]','prefix [{"evidence":{}}]','{"error":"denied","rows":[{"evidence":{}}]}'])
+      expect(()=>cliRows(invalid)).toThrow();
+    const binding={inputSha256:"1".repeat(64),metadataSha256:"2".repeat(64),articleSha256:"3".repeat(64)};
+    const receipt={protocol:"pg-jsonb-row-sha256-v4",statementBinding:binding,capturedAt:"2026-12-13T00:00:00.000Z"};
+    const capture={first:receipt,second:receipt,metadataSha256:binding.metadataSha256,articleSha256:binding.articleSha256,article:{capturedAt:receipt.capturedAt}};
+    expect(()=>verifyProjectionBinding(capture)).not.toThrow();
+    expect(()=>verifyProjectionBinding({...capture,metadataSha256:"0".repeat(64)})).toThrow();
+    expect(()=>verifyProjectionBinding({...capture,first:{...receipt,protocol:"pg-jsonb-row-sha256-v3"}})).toThrow();
+    expect(()=>verifyManagedScan(receipt)).toThrow();
   });
 });

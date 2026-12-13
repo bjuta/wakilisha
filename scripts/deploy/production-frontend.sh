@@ -4,7 +4,7 @@ set -euo pipefail
 RUNNER_VERSION="6"
 BASE_EXPECTED_MAIN="57e4c9de7a205bbffde0ff97c9ec40f9a46b1b65"
 BASE_PREVIEW_REF="oeownzbanzbuvuyidwqh"
-TEMPLATE_SHA256="923dea89c9a4724d712197e75d90efe9a94f507ac078ac4e0e4272c66e35bfb9"
+TEMPLATE_SHA256="f09247b490703332b4113a66058d210ba42b2a13b45c5468bb7680089bc28959"
 
 SCRIPT_DIR="$(
   CDPATH= cd -- "$(dirname -- "$0")" >/dev/null 2>&1
@@ -17,6 +17,7 @@ EXPECTED_MAIN=""
 DEPLOY_LABEL=""
 FORBID_REF=""
 SELF_TEST=0
+GOVERNED_LEGACY=0
 
 usage() {
   cat <<'USAGE'
@@ -27,6 +28,11 @@ Usage:
     --expected-main <40-char merged main SHA> \
     --label <deployment-label> \
     [--forbid-ref <preview Supabase project ref>]
+
+First governed adoption (explicit operator action):
+  Add --governed-legacy to the exact merged-main command, with the private
+  legacy evidence directory, state directory, baseline and manifest pins,
+  and previously authenticated managed CLI path supplied in environment.
 
 Validation only:
   scripts/deploy/production-frontend.sh --self-test
@@ -65,6 +71,10 @@ while [ "$#" -gt 0 ]; do
       }
       FORBID_REF="$2"
       shift 2
+      ;;
+    --governed-legacy)
+      GOVERNED_LEGACY=1
+      shift
       ;;
     --self-test)
       SELF_TEST=1
@@ -256,6 +266,14 @@ if [ "$SELF_TEST" -eq 1 ]; then
   grep -Fq -- '--connect-timeout 5' "$TMP_SELF"
   grep -Fq -- '--max-time 15' "$TMP_SELF"
 
+  grep -Fq 'exec python3 "$REPO/scripts/deploy/governed-production-frontend.py"' "$TMP_SELF"
+  grep -Fq 'flock -n' "$TMP_SELF"
+  grep -Fq '.governed-origin-state/origin.lock' "$TMP_SELF"
+  python3 - "$SCRIPT_DIR/governed-production-frontend.py" <<'PY'
+import ast, pathlib, sys
+ast.parse(pathlib.Path(sys.argv[1]).read_text())
+PY
+  echo 'PRODUCTION_FRONTEND_GOVERNED_CALLER_AUTHORITY=PASS'
   echo 'PRODUCTION_FRONTEND_AUDIO_NGINX_TEMPLATE_AUTHORITY=PASS'
   echo 'PRODUCTION_FRONTEND_ORIGIN_HEALTH_AUTHORITY=PASS'
   echo 'PRODUCTION_FRONTEND_AUDIO_RUNTIME_DNS_AUTHORITY=PASS'
@@ -308,6 +326,27 @@ fi
 # Verify the signed-off snapshot before npm ci, critical tests or any remote write.
 # The default build repeats this check; this gate prevents wasting an operator's
 # time when either accepted snapshot input is missing or invalid.
+if [ "$GOVERNED_LEGACY" -eq 1 ]; then
+  printf '\n=== GOVERNED FIRST-ADOPTION PREFLIGHT ===\n'
+  if ! (
+    cd "$SCRIPT_DIR/../.."
+    node --input-type=module -e '
+      import fs from "node:fs";
+      import path from "node:path";
+      import {readLegacyAdoptionInputs} from "./scripts/seo/governed-legacy-adoption-input.mjs";
+      const env=process.env;
+      const dir=env.WAKILISHA_LEGACY_EVIDENCE_DIR, state=env.WAKILISHA_GOVERNED_STATE_DIR, cli=env.WAKILISHA_SEO_MANAGED_CLI;
+      if(![dir,state,cli].every(v=>typeof v==="string"&&path.isAbsolute(v)))throw Error("Absolute private evidence, state and managed CLI paths required");
+      if(fs.realpathSync(state)!==state||!fs.statSync(state).isDirectory()||(fs.statSync(state).mode&0o077)||fs.existsSync(path.join(state,"pending.json")))throw Error("Private nonpending stage state required");
+      if(!fs.statSync(cli).isFile())throw Error("Existing managed CLI required");
+      readLegacyAdoptionInputs(path.join(dir,"legacy-baseline.json"),path.join(dir,"seo-metadata-manifest.json"),env.WAKILISHA_LEGACY_BASELINE_SHA256,env.WAKILISHA_ACCEPTED_METADATA_SHA256);
+    '
+  ); then
+    echo 'PRODUCTION_FRONTEND_RUNNER=FAIL_GOVERNED_LEGACY_PREFLIGHT'
+    exit 1
+  fi
+  echo 'GOVERNED_LEGACY_PREFLIGHT=PASS'
+else
 printf '\n=== ACCEPTED PRERENDER RELEASE PREFLIGHT ===\n'
 if [ -z "${WAKILISHA_ACCEPTED_PRERENDER_DIR:-}" ]; then
   echo 'PRODUCTION_FRONTEND_RUNNER=FAIL_ACCEPTED_PRERENDER_DIR_UNSET'
@@ -330,6 +369,19 @@ if ! (
   exit 1
 fi
 echo 'ACCEPTED_PRERENDER_PREFLIGHT=PASS'
+
+# A format-2 governed candidate inventory is not an activation receipt. Until
+# the canonical origin's atomic release and independent current-source gates
+# are installed and accepted, this runner must not promote it as a code-only
+# legacy artifact. Existing accepted format-1 snapshots retain their contract.
+if [ -e "$WAKILISHA_ACCEPTED_PRERENDER_DIR/governed-seo-inventory.json" ]; then
+  echo 'PRODUCTION_FRONTEND_RUNNER=HOLD_GOVERNED_PUBLICATION_ACTIVATION'
+  echo 'STOP: Candidate inventory is not independently accepted Production activation authority.'
+  exit 1
+fi
+
+fi
+export WAKILISHA_GOVERNED_LEGACY_MODE="$GOVERNED_LEGACY"
 
 TMP_RUNNER="$(
   mktemp "${TMPDIR:-/tmp}/wakilisha-production-frontend.XXXXXX.sh"

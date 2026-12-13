@@ -58,10 +58,13 @@ describe("canonical public Track and Release routes", () => {
       "src/services/articles/articleAdminService.ts",
       "utf8",
     );
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const prerender = readFileSync(
       "scripts/seo/prerender-metadata.mjs",
       "utf8",
@@ -119,7 +122,7 @@ describe("canonical public Track and Release routes", () => {
     expect(articleService).not.toContain("wk_slug_redirects");
 
     expect(seoEdge).toContain(
-      'loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`)',
+      'loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`)',
     );
     expect(seoEdge).toContain(
       '.eq("status", "active")',
@@ -234,6 +237,8 @@ describe("canonical public Track and Release routes", () => {
     expect(publicTrackBranch).toContain(
       "const mainArtists = artistsWithRoles",
     );
+    expect(publicTrackBranch).toContain(".filter(isBoundPublicMainArtist)");
+    expect(publicTrackBranch).toContain(".sort(comparePublicTrackArtists)");
     expect(publicTrackBranch).toContain(
       "const canonicalMainArtist = mainArtists[0]",
     );
@@ -284,10 +289,13 @@ describe("canonical public Track and Release routes", () => {
       "supabase/functions/public-content-read/index.ts",
       "utf8",
     );
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const schemaOrg = readFileSync(
       "src/components/seo/SchemaOrg.tsx",
       "utf8",
@@ -448,10 +456,13 @@ describe("canonical public Track and Release routes", () => {
     );
   });
   it("bounds Registry sitemap reads without losing canonical URLs or metadata", () => {
-    const seoEdge = readFileSync(
+    const seoEdge = (readFileSync(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+      "utf8",
+    ) + "\n" + readFileSync(
       "supabase/functions/seo-sitemap-admin/index.ts",
       "utf8",
-    );
+    ));
     const sitemapBuilder = readFileSync(
       "scripts/seo/build-public-sitemap-html.mjs",
       "utf8",
@@ -462,10 +473,10 @@ describe("canonical public Track and Release routes", () => {
     );
 
     expect(buildItems).toMatch(
-      /fetchAllPages\(\s*"registry_tracks",[\s\S]*?\.select\("id, slug, updated_at"\)/,
+      /fetchAllPages\(\s*"registry_tracks",\s*\(from, to\) =>\s*db\s*\.from\("registry_tracks"\)\s*\.select\("id, slug, title, updated_at", \{ count: "exact" \}\)\s*\.eq\("status", "active"\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
     );
     expect(buildItems).toMatch(
-      /fetchAllPages\(\s*"registry_releases",[\s\S]*?\.select\("id, slug, metadata, updated_at"\)/,
+      /fetchAllPages\(\s*"registry_releases",\s*\(from, to\) =>\s*db\s*\.from\("registry_releases"\)\s*\.select\("id, slug, metadata, updated_at", \{ count: "exact" \}\)\s*\.in\("status", \["active", "draft"\]\)\s*\.order\("id", \{ ascending: true \}\)\s*\.range\(from, to\)/,
     );
     expect(buildItems).not.toMatch(
       /\.from\("registry_tracks"\)\s*\.select\("\*"\)/,
@@ -476,18 +487,20 @@ describe("canonical public Track and Release routes", () => {
 
     const detailLookup = seoEdge.slice(
       seoEdge.indexOf("const SEO_METADATA_DETAIL_PROJECTIONS:"),
-      seoEdge.indexOf("async function fetchRowsBySlug("),
+      seoEdge.indexOf("async function fetchSeoContentOverrideMap("),
     );
     for (const field of ["title", "normalized_title", "artwork_url", "metadata", "created_at", "updated_at"]) {
       expect(detailLookup).toContain(field);
     }
     expect(detailLookup).toContain('registry_releases: "id, slug, title, normalized_title, release_date, artwork_url, description, metadata, created_at, updated_at"');
-    expect(detailLookup).toContain('const batchSize = SEO_METADATA_DETAIL_PROJECTIONS[table] ? 250 : 5000;');
+    expect(detailLookup).toContain('const batchSize = 250;');
+    expect(detailLookup).toContain('requireExactSeoIds(table, batch, data)');
+    expect(seoEdge).not.toContain("async function fetchRowsBySlug(");
     expect(detailLookup).toContain('.in("id", batch)');
     expect(detailLookup).toContain('.limit(batch.length)');
     expect(detailLookup).not.toContain('.select("*").in("id", uniqueIds)');
 
-    expect(seoEdge).toContain('loc: makeUrl(`/tracks/${artistSlug}/${row.slug}`)');
+    expect(seoEdge).toContain('loc: makeUrl(`/tracks/${artistSlug}/${semanticSlug}`)');
     expect(seoEdge).toContain('loc: makeUrl(`/releases/${artistSlug}/${row.slug}`)');
     expect(sitemapBuilder).toContain('if (sitemapHtmlLinkCount < 1000)');
   });

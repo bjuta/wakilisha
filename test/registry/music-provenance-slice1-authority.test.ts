@@ -48,9 +48,11 @@ const notificationsPage = read(
 const publicContentRead = read(
   "supabase/functions/public-content-read/index.ts",
 );
-const seoSitemapAdmin = read(
+const seoSitemapAdmin = (read(
+  "supabase/functions/_shared/seo-publication-projection.ts",
+) + "\n" + read(
   "supabase/functions/seo-sitemap-admin/index.ts",
-);
+));
 const artistPage = read(
   "src/pages/artists/detail/page.tsx",
 );
@@ -511,8 +513,23 @@ describe("Music provenance Slice 2 participation and public product", () => {
     expect(seoSitemapAdmin).toContain(
       "normalizedCreditOrder",
     );
+    const sharedRouteAuthority = read(
+      "supabase/functions/_shared/public-music-route.ts",
+    );
     expect(seoSitemapAdmin).toContain(
-      "!Boolean(row.is_primary)",
+      "buildCanonicalTrackRoutes(tracks.data ?? [], trackArtists.data ?? [])",
+    );
+    expect(sharedRouteAuthority).toContain(
+      'if (row.status !== "active" || !row.is_primary) continue;',
+    );
+    expect(sharedRouteAuthority).toContain(
+      "if (!isBoundPublicMainArtist(candidate)) continue;",
+    );
+    expect(sharedRouteAuthority).toContain(
+      "a.creditOrder - b.creditOrder || a.artistId.localeCompare(b.artistId)",
+    );
+    expect(sharedRouteAuthority).toContain(
+      "Ambiguous canonical Track lookup",
     );
     expect(seoSitemapAdmin).not.toContain(
       "row.credit_order || 999",

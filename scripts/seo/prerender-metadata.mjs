@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { INVENTORY_FILE, NONINDEX_UTILITY_PATHS, makeInventory, auditInventory } from "./governed-artifact-inventory.mjs";
 import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -172,6 +173,13 @@ const STATIC_ROUTES = {
   "/api-docs": {
     title: "API Docs",
     description: "Explore WAKILISHA public API documentation.",
+    robots: "index, follow",
+    ogType: "website",
+    kind: "utility",
+  },
+  "/sitemap.html": {
+    title: "Sitemap",
+    description: "Links to public WAKILISHA pages.",
     robots: "index, follow",
     ogType: "website",
     kind: "utility",
@@ -561,6 +569,8 @@ function assertFreshGovernedViteShell(root = DIST_DIR) {
     "public-magazine-fallback.json",
     "sitemap.xml",
     "wakilisha-accepted-prerender-index.json",
+    "sitemap.html",
+    INVENTORY_FILE,
   ]);
   while (stack.length) {
     const directory = stack.pop();
@@ -1404,7 +1414,7 @@ function pageSchema(model, url) {
     const sameAs = Array.isArray(artistMeta.sameAs) ? artistMeta.sameAs.filter(Boolean) : [];
     const country = firstNonEmpty(model.country, artistMeta.country);
     const artistEntity = {
-      "@type": "MusicGroup",
+      "@type": artistMeta.artistType === "solo" ? "Person" : ["band","group","collective"].includes(artistMeta.artistType) ? "MusicGroup" : "Thing",
       "@id": `${url}#artist`,
       name: firstNonEmpty(model.entityName, model.title, artistMeta.name, entityName),
       url,
@@ -1413,24 +1423,7 @@ function pageSchema(model, url) {
       genre: genres.length ? genres : undefined,
       sameAs: sameAs.length ? sameAs : undefined,
       homeLocation: country ? { "@type": "Country", name: country } : undefined,
-      interactionStatistic: [
-        Number.isFinite(Number(artistMeta.trackCount))
-          ? {
-              "@type": "InteractionCounter",
-              interactionType: "https://schema.org/ListenAction",
-              userInteractionCount: Number(artistMeta.trackCount),
-              name: "Tracks on WAKILISHA",
-            }
-          : undefined,
-        Number.isFinite(Number(artistMeta.releaseCount))
-          ? {
-              "@type": "InteractionCounter",
-              interactionType: "https://schema.org/DiscoverAction",
-              userInteractionCount: Number(artistMeta.releaseCount),
-              name: "Releases on WAKILISHA",
-            }
-          : undefined,
-      ].filter(Boolean),
+
     };
 
     const cleanArtistEntity = Object.fromEntries(
@@ -2038,9 +2031,19 @@ async function main() {
     throw new Error("Use --governed-offline for source-pinned out-of-band publication, or no argument for legacy maintenance");
   }
   const offlineMode = process.argv[2] === "--governed-offline";
+  let strictInventory = null;
   if (offlineMode) {
     assertFreshGovernedViteShell();
     const projection = readGovernedOfflineProjection();
+    if (projection.format === 2) {
+      strictInventory = makeInventory(Buffer.from(JSON.stringify(projection.metadata, null, 2) + "\n"), projection.sourceEpoch);
+      for (const required of ["/", "/magazine", "/sitemap.html"]) {
+        if (!strictInventory.routes.includes(required)) throw new Error("Missing governed static route: " + required);
+      }
+      if (projection.nonCanonicalPaths.some(route => strictInventory.routes.includes(route))) {
+        throw new Error("Noncanonical route present in governed indexable inventory");
+      }
+    }
     activateGovernedOfflineProjection(projection);
     writeDbMetadataManifest(projection.metadata);
     console.log("GOVERNED_SEO_OFFLINE_SOURCE_EPOCH=" + projection.sourceEpoch);
@@ -2098,7 +2101,7 @@ async function main() {
   }
 
   const baseHtml = fs.readFileSync(INDEX_PATH, "utf8");
-  const candidatePaths = [
+  const candidatePaths = strictInventory ? [...strictInventory.routes.filter(route => route !== "/sitemap.html"), ...NONINDEX_UTILITY_PATHS] : [
     ...new Set(
       [
         ...readCanonicalSeedPaths(),
@@ -2128,6 +2131,10 @@ async function main() {
     written += 1;
   }
 
+  if (strictInventory) {
+    fs.writeFileSync(path.join(DIST_DIR, INVENTORY_FILE), JSON.stringify(strictInventory, null, 2) + "\n", {flag:"wx"});
+    auditInventory(DIST_DIR, strictInventory, {requireSitemap:false});
+  }
   console.log(`SEO prerender complete: ${written.toLocaleString()} HTML files written.`);
   if (offlineMode) console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
 }

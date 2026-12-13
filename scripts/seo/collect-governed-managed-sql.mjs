@@ -9,9 +9,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPUTS, exactEnvironment } from "./collect-governed-publication-source.mjs";
 import { validatePublicationEvidence, restrictedSurfaceRef, assertPublicationFresh, restrictedReplayDeadline } from "./governed-publication-evidence.mjs";
+import { createProjectionReader } from "./governed-projection-read-adapter.mjs";
+import { projectionSnapshotSql, validateSnapshot, createSnapshotReader } from "./managed-projection-snapshot.mjs";
+import { managedMagazineSql, verifyManagedMagazineEvidence } from "./assemble-governed-publication-projection.mjs";
+import { spawnSync } from "node:child_process";
 
 const ORIGIN = "https://wakilisha.africa";
 const FORMAT = "pg-jsonb-row-sha256-v3";
+const STATEMENT_FORMAT = "pg-jsonb-row-sha256-v4";
+const STATEMENT_MODE = "single-managed-statement-projection-v1";
 const MAX_PER_TABLE = 20000;
 const MAX_TOTAL = 100000;
 const EXPECTED_ROLE = "supabase_read_only_user";
@@ -72,6 +78,38 @@ FROM ${joins};
 `;
 }
 
+// The managed API uses READ COMMITTED. This query acquires all evidence in
+// one statement; no transaction-setting changes or secondary live reads.
+function managedStatementSql() {
+  const trim = sql => sql.trim().replace(/;$/, "");
+  const original = managedSourceSql();
+  const anchor = "editorial.seo_governed_publication_evidence_v1()";
+  if (original.split(anchor).length !== 2) fail("Unexpected source SQL anchor");
+  const scan = original.replace(anchor,"(SELECT data->'publicationEvidence' FROM resolver)").replaceAll(FORMAT,STATEMENT_FORMAT);
+  return `WITH resolver AS MATERIALIZED (SELECT platform_private.seo_snapshot_resolver_bundle_v1() AS data),
+scan AS MATERIALIZED (${trim(scan)}),
+projection AS MATERIALIZED (${trim(projectionSnapshotSql())}),
+magazine AS MATERIALIZED (${trim(managedMagazineSql())})
+SELECT jsonb_build_object('scan',scan.evidence,'projection',projection.evidence,'article',magazine.evidence,'publicRows',resolver.data->'publicRows') AS evidence FROM scan CROSS JOIN projection CROSS JOIN magazine CROSS JOIN resolver;`;
+}
+const exactObject=(v,keys)=>v && typeof v==="object" && !Array.isArray(v) && Object.keys(v).length===keys.length && keys.every(k=>Object.hasOwn(v,k));
+function validBinding(binding) {
+  return exactObject(binding,["inputSha256","metadataSha256","articleSha256"]) &&
+    Object.values(binding).every(v=>typeof v==="string"&&HEX.test(v));
+}
+function scanEpoch(protocol,surfaces,binding) {
+  return sha(stableJson({protocol,project:PROJECT,surfaces,...(binding?{statementBinding:binding}:{})}));
+}
+function statementScan(scan) {return scan?.protocol===STATEMENT_FORMAT;}
+function verifyProjectionBinding(capture) {
+  if(statementScan(capture?.second)) {
+    if(!statementScan(capture.first) || !validBinding(capture.second.statementBinding) ||
+       stableJson(capture.first.statementBinding)!==stableJson(capture.second.statementBinding) ||
+       capture.second.statementBinding.metadataSha256!==capture.metadataSha256 ||
+       capture.second.statementBinding.articleSha256!==capture.articleSha256 ||
+       capture.article?.capturedAt!==capture.second.capturedAt) fail("Managed projection is not bound to its single-statement evidence");
+  } else if(statementScan(capture?.first)) fail("Mixed source acquisition protocols");
+}
 function deriveManagedSurfaces(tables, staticFiles, publicationEvidence) {
   const surfaces = {};
   for (const surface of SURFACES) {
@@ -92,14 +130,16 @@ function deriveManagedSurfaces(tables, staticFiles, publicationEvidence) {
 // trusting a table count or self-asserted epoch. This is integrity, not
 // authentication of a caller-provided scan or publication authorization.
 function verifyManagedScan(scan) {
+  const statement=statementScan(scan);
   if (!scan || scan.format !== 1 || scan.kind !== "wakilisha-governed-source-scan" ||
-      scan.origin !== ORIGIN || scan.projectRef !== PROJECT || scan.protocol !== FORMAT ||
+      scan.origin !== ORIGIN || scan.projectRef !== PROJECT || (!statement && scan.protocol !== FORMAT) ||
       scan.databaseRole !== EXPECTED_ROLE || scan.readOnly !== true ||
-      scan.isolation !== "single-managed-readonly-statement" ||
-      !["repeatable read","serializable"].includes(scan.databaseIsolation) ||
+      scan.isolation !== (statement?STATEMENT_MODE:"single-managed-readonly-statement") ||
+      !(statement?["read committed","repeatable read","serializable"]:["repeatable read","serializable"]).includes(scan.databaseIsolation) ||
+      (statement ? !validBinding(scan.statementBinding) : Object.hasOwn(scan,"statementBinding")) ||
       scan.completeAllowlistScan !== true || scan.sourceAuthorityCoverage !== "review-required" ||
       scan.publicationReceipt !== false || scan.publicationActivationAuthority !== false ||
-      scan.queryCount !== 1 || scan.querySha256 !== sha(managedSourceSql()) ||
+      scan.queryCount !== 1 || scan.querySha256 !== sha(statement?managedStatementSql():managedSourceSql()) ||
       typeof scan.transactionSnapshot !== "string" || !scan.transactionSnapshot ||
       typeof scan.capturedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(scan.capturedAt) ||
       !Number.isFinite(Date.parse(scan.capturedAt))) {
@@ -122,12 +162,14 @@ function verifyManagedScan(scan) {
   const surfaces = deriveManagedSurfaces(scan.tables, scan.static,publicationEvidence);
   if (!scan.surfaces || stableJson(scan.surfaces) !== stableJson(surfaces))
     fail("Managed scan surface fingerprints mismatch");
-  if (scan.sourceEpoch !== sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces})))
+  if (scan.sourceEpoch !== scanEpoch(scan.protocol,surfaces,scan.statementBinding))
     fail("Managed scan source epoch mismatch");
   return scan;
 }
 
-function verifyManagedEvidence(raw, repositoryRoot) {
+function verifyManagedEvidence(raw, repositoryRoot, statementBinding=null) {
+  const statement=statementBinding!==null;
+  if(statement&&!validBinding(statementBinding))fail("Invalid statement binding");
   let record = raw;
   if (Array.isArray(record)) {
     if (record.length !== 1) fail("Expected one managed SQL result row");
@@ -139,11 +181,11 @@ function verifyManagedEvidence(raw, repositoryRoot) {
     try { record = JSON.parse(record); } catch { fail("Managed result is not JSON"); }
   }
   if (!record || typeof record !== "object" || Array.isArray(record)) fail("Managed result must be an object");
-  if (record.protocol !== FORMAT || record.projectRef !== PROJECT ||
+  if (record.protocol !== (statement?STATEMENT_FORMAT:FORMAT) || record.projectRef !== PROJECT ||
       record.role !== EXPECTED_ROLE || record.transactionReadOnly !== "on") {
     fail("Untrusted managed SQL protocol, role, project or read-only status");
   }
-  if (!["repeatable read","serializable"].includes(record.isolation)) fail("Managed source requires a read-only repeatable snapshot");
+  if (!(statement?["read committed","repeatable read","serializable"]:["repeatable read","serializable"]).includes(record.isolation)) fail("Managed source requires a read-only repeatable snapshot");
   const publicationEvidence=validatePublicationEvidence(record.publicationEvidence,record.capturedAt);
   const flags = record.roleFlags;
   if (!flags || flags.superuser !== false || flags.bypassRls !== true ||
@@ -177,13 +219,14 @@ function verifyManagedEvidence(raw, repositoryRoot) {
   const root = fs.realpathSync(repositoryRoot);
   const staticFiles = staticEvidence(root);
   const surfaces = deriveManagedSurfaces(tables, staticFiles,publicationEvidence);
-  const sourceEpoch = sha(stableJson({protocol:FORMAT,project:PROJECT,surfaces}));
+  const sourceEpoch = scanEpoch(record.protocol,surfaces,statementBinding);
   return {
     format:1,kind:"wakilisha-governed-source-scan",origin:ORIGIN,projectRef:PROJECT,
-    protocol:FORMAT,readOnly:true,isolation:"single-managed-readonly-statement",
+    protocol:record.protocol,readOnly:true,isolation:statement?STATEMENT_MODE:"single-managed-readonly-statement",
+    ...(statement?{statementBinding}:{}),
     databaseRole:EXPECTED_ROLE,databaseIsolation:record.isolation,transactionSnapshot:record.transactionSnapshot,publicationEvidence,
     sourceEpoch,capturedAt:record.capturedAt,tables,surfaces,static:staticFiles,
-    querySha256:sha(managedSourceSql()),queryCount:1,rowCount:total,
+    querySha256:sha(statement?managedStatementSql():managedSourceSql()),queryCount:1,rowCount:total,
     completeAllowlistScan:true,sourceAuthorityCoverage:"review-required",
     publicationReceipt:false,publicationActivationAuthority:false,
   };
@@ -197,7 +240,7 @@ function validateReplay(first, second) {
     fail("Managed source replays are reversed or too far apart");
   const validUntil=restrictedReplayDeadline(first.publicationEvidence,second.publicationEvidence);
   assertPublicationFresh(validUntil,Date.parse(second.capturedAt));
-  if (first.sourceEpoch !== second.sourceEpoch ||
+  if (first.protocol!==second.protocol || first.sourceEpoch !== second.sourceEpoch ||
       stableJson(first.tables) !== stableJson(second.tables) ||
       stableJson(first.surfaces) !== stableJson(second.surfaces) ||
       stableJson(first.static) !== stableJson(second.static)) {
@@ -216,7 +259,75 @@ function writeExclusive(file, value) {
   return sha(value);
 }
 
-async function collectManagedWithClient(client,repositoryRoot) {
+// The independently authenticated CLI returns one evidence row. Raw
+// relation inputs are transient; only fingerprints and public render data persist.
+async function verifyStatementProjection(raw,repositoryRoot) {
+  if(!Array.isArray(raw)||raw.length!==1||!exactObject(raw[0],["evidence"]))fail("Expected one statement evidence row");
+  let x=raw[0].evidence;
+  if(typeof x==="string"){try{x=JSON.parse(x);}catch{fail("Invalid statement JSON");}}
+  if(!exactObject(x,["scan","projection","article","publicRows"]))fail("Invalid statement envelope");
+  const {scan,projection,publicRows}=x;
+  validateSnapshot(projection);
+  if(scan?.protocol!==STATEMENT_FORMAT||scan.role!==EXPECTED_ROLE||scan.transactionReadOnly!=="on"||
+     projection.snapshot!==scan.transactionSnapshot||projection.isolation!==scan.isolation)fail("Mixed database statement identity");
+  if(!exactObject(publicRows,["protocol","people","organizations","playlists","charts","publicationActivationAuthority"])||
+     publicRows.protocol!=="wk-seo-public-rows-v1"||publicRows.publicationActivationAuthority!==false||
+     !["people","organizations","playlists","charts"].every(k=>Array.isArray(publicRows[k])&&publicRows[k].length<=500)||
+     publicRows.people.length!==scan.publicationEvidence?.people?.count||
+     publicRows.playlists.length!==scan.publicationEvidence?.playlists?.count)fail("Restricted public projection membership mismatch");
+  const article=verifyManagedMagazineEvidence([{evidence:x.article}]);
+  if(article.capturedAt!==scan.capturedAt)fail("Article statement timestamp differs");
+  const {createSeoPublicationProjection}=await import("../../supabase/functions/_shared/seo-publication-projection.ts");
+  const metadata=JSON.parse(JSON.stringify(await createSeoPublicationProjection(ORIGIN,publicRows).buildSeoMetadataManifest(createSnapshotReader(projection))));
+  if(!metadata||Object.keys(metadata).length<3000||Object.keys(metadata).length>6000)fail("Incomplete governed public projection");
+  const metadataSha256=sha(stableJson(metadata)),articleSha256=sha(stableJson(article.stories));
+  const binding={inputSha256:sha(stableJson({relations:projection.relations,publicRows})),metadataSha256,articleSha256};
+  const evidence=verifyManagedEvidence([{evidence:scan}],repositoryRoot,binding);
+  return {evidence,metadata,metadataSha256,article,articleSha256,publicationActivationAuthority:false};
+}
+function sealProjectionPair(first,second) {
+  const replay=validateReplay(first.evidence,second.evidence);
+  assertPublicationFresh(replay.validUntil);
+  if(first.metadataSha256!==second.metadataSha256||stableJson(first.metadata)!==stableJson(second.metadata)||
+     first.articleSha256!==second.articleSha256||stableJson(first.article.stories)!==stableJson(second.article.stories))fail("Public projection changed during independent replay");
+  const envelope={format:1,kind:"wakilisha-governed-public-projection",first:first.evidence,second:second.evidence,metadata:second.metadata,metadataSha256:second.metadataSha256,article:second.article,articleSha256:second.articleSha256,validUntil:replay.validUntil,publicationActivationAuthority:false};
+  verifyProjectionBinding(envelope);
+  return envelope;
+}
+function cliRows(stdout) {
+  const lines=stdout.trim().split(/\r?\n/);
+  while(lines[0]?.trim().startsWith("Target:")){
+    if(lines.shift().trim()!=="Target: project "+PROJECT)fail("Unexpected managed CLI project");
+  }
+  let v;try{v=JSON.parse(lines.join("\n"));}catch{fail("Managed CLI did not return complete JSON");}
+  for(let i=0;i<4&&!Array.isArray(v);i++){
+    if(!v||typeof v!=="object"||v.error||v.errors||v.success===false)fail("Invalid managed CLI envelope");
+    if(Object.hasOwn(v,"evidence")){v=[v];break;}
+    const keys=["rows","data","result"].filter(k=>Object.hasOwn(v,k));
+    if(keys.length!==1)fail("Ambiguous managed CLI envelope");
+    v=v[keys[0]];
+  }
+  if(!Array.isArray(v)||v.length!==1||!exactObject(v[0],["evidence"]))fail("Expected exactly one managed evidence row");
+  return v;
+}
+async function collectViaManagedCli(repositoryRoot,cliPath) {
+  if(!cliPath||!path.isAbsolute(cliPath)||!fs.statSync(cliPath).isFile())fail("Exact previously authenticated CLI path required");
+  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","HOME","LANG","LC_ALL","TZ","TMPDIR","SYSTEMROOT"].includes(k))),NO_COLOR:"1"};
+  const run=(args,timeout,maxBuffer,includeHelpStderr=false)=>{
+    const r=spawnSync(cliPath,args,{cwd:repositoryRoot,env,encoding:"utf8",timeout,maxBuffer,stdio:["ignore","pipe","pipe"]});
+    if(r.status!==0||r.error)fail("Managed CLI failed; no new credentials requested");
+    return (r.stdout||"")+(includeHelpStderr?"\n"+(r.stderr||""):"");
+  };
+  if(!/(?:^|\s)3\.1\.0(?:\s|$)/.test(run(["--version"],10000,65536,true)))fail("Expected previously accepted CLI 3.1.0");
+  const help=run(["db","query","--help"],10000,262144,true);
+  if(!["--read-only","--remote","--output-format"].every(f=>help.includes(f)))fail("Managed CLI lacks accepted read-only JSON mode");
+  const sql=managedStatementSql(),before=staticEvidence(repositoryRoot);
+  const capture=async()=>verifyStatementProjection(cliRows(run(["db","query",sql,"--read-only","--remote="+PROJECT,"--output-format","json"],60000,24*1024*1024)),repositoryRoot);
+  const first=await capture(),second=await capture();
+  if([first.evidence.static.digest,second.evidence.static.digest,staticEvidence(repositoryRoot).digest].some(d=>d!==before.digest))fail("Static SEO sources changed during capture");
+  return sealProjectionPair(first,second);
+}
+async function collectManagedWithClient(client,repositoryRoot,projectPublicRows=false) {
   const root=fs.realpathSync(repositoryRoot);
   const before=staticEvidence(root);
   let begun=false;
@@ -227,12 +338,28 @@ async function collectManagedWithClient(client,repositoryRoot) {
     await client.query("SET LOCAL idle_in_transaction_session_timeout = '15000ms'");
     const raw=await client.query(managedSourceSql());
     const evidence=verifyManagedEvidence(raw.rows,root);
+    let metadata = null;
+    let article = null;
+    if (projectPublicRows) {
+      const {rows}=await client.query('SELECT editorial.seo_governed_public_rows_v1() AS projection');
+      const publicRows=rows[0]?.projection;
+      if(rows.length!==1 || publicRows?.protocol!=="wk-seo-public-rows-v1" || publicRows.publicationActivationAuthority!==false ||
+          !["people","organizations","playlists","charts"].every(key=>Array.isArray(publicRows[key])&&publicRows[key].length<=500) ||
+          publicRows.people.length!==evidence.publicationEvidence.people.count || publicRows.playlists.length!==evidence.publicationEvidence.playlists.count) fail('Restricted public projection membership mismatch');
+      const {createSeoPublicationProjection}=await import('../../supabase/functions/_shared/seo-publication-projection.ts');
+      const reader=createProjectionReader(client);
+      metadata=JSON.parse(JSON.stringify(await createSeoPublicationProjection(ORIGIN,publicRows).buildSeoMetadataManifest(reader)));
+      if(!metadata || Object.keys(metadata).length<3000 || Object.keys(metadata).length>6000) fail('Incomplete governed public projection');
+      const {managedMagazineSql,verifyManagedMagazineEvidence}=await import('./assemble-governed-publication-projection.mjs');
+      const articleResult=await client.query(managedMagazineSql());
+      article=verifyManagedMagazineEvidence(articleResult.rows);
+    }
     const finish=await client.query("SELECT txid_current_snapshot()::text AS snapshot, to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS captured_at");
     if (finish.rows.length!==1 || finish.rows[0].snapshot!==evidence.transactionSnapshot) fail('Lost repeatable-read source snapshot');
     assertPublicationFresh(evidence.publicationEvidence.validUntil,Date.parse(finish.rows[0].captured_at));
     if (evidence.static.digest!==before.digest || staticEvidence(root).digest!==before.digest) fail('Static SEO sources changed during capture');
     await client.query('COMMIT'); begun=false;
-    return evidence;
+    return projectPublicRows ? {evidence,metadata,metadataSha256:sha(stableJson(metadata)),article,articleSha256:sha(stableJson(article.stories)),publicationActivationAuthority:false} : evidence;
   } catch (err) {
     if (begun) {try {await client.query('ROLLBACK');} catch { /* fail closed */ }}
     throw err;
@@ -242,6 +369,43 @@ async function main() {
   if (process.env.CI || process.env.GITHUB_ACTIONS)
     fail("Managed source execution/capture is forbidden in CI");
   const action = process.argv[2];
+  if (action === "--collect-managed-statement" && process.argv.length === 4) {
+    const output=process.argv[3];
+    if(!path.isAbsolute(output)||path.extname(output)!==".json"||fs.existsSync(output))fail("Fresh absolute private JSON path required");
+    const capture=await collectViaManagedCli(process.cwd(),process.env.WAKILISHA_SEO_MANAGED_CLI);
+    console.log("GOVERNED_PUBLIC_PROJECTION_SHA256="+writeExclusive(output,JSON.stringify(capture,null,2)+"\n"));
+    console.log("GOVERNED_PUBLIC_PROJECTION_ROUTES="+Object.keys(capture.metadata).length);
+    console.log("GOVERNED_PUBLIC_PROJECTION_REPLAY=PASS");
+    console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
+    return;
+  }
+  if (action === "--emit-statement-sql" && process.argv.length === 4) {
+    console.log("MANAGED_STATEMENT_SQL_SHA256="+writeExclusive(process.argv[3],managedStatementSql()));
+    return;
+  }
+  if (action === "--collect-public-projection" && process.argv.length === 4) {
+    const output=process.argv[3];
+    if(!path.isAbsolute(output)||path.extname(output)!==".json"||fs.existsSync(output))fail('Projection output requires a fresh absolute private JSON path');
+    const {config}=exactEnvironment(process.env);
+    const {default:pg}=await import('pg');
+    const client=new pg.Client(config);
+    try {
+      await client.connect();
+      const first=await collectManagedWithClient(client,process.cwd(),true);
+      const second=await collectManagedWithClient(client,process.cwd(),true);
+      const replay=validateReplay(first.evidence,second.evidence);
+      assertPublicationFresh(replay.validUntil);
+      if(first.metadataSha256!==second.metadataSha256 || stableJson(first.metadata)!==stableJson(second.metadata))fail('Public route projection changed during independent replay');
+      if(first.articleSha256!==second.articleSha256 || stableJson(first.article.stories)!==stableJson(second.article.stories))fail('Published Article projection changed during independent replay');
+      const envelope={format:1,kind:'wakilisha-governed-public-projection',first:first.evidence,second:second.evidence,metadata:second.metadata,metadataSha256:second.metadataSha256,article:second.article,articleSha256:second.articleSha256,validUntil:replay.validUntil,publicationActivationAuthority:false};
+      const digest=writeExclusive(output,JSON.stringify(envelope,null,2)+"\n");
+      console.log('GOVERNED_PUBLIC_PROJECTION_SHA256='+digest);
+      console.log('GOVERNED_PUBLIC_PROJECTION_ROUTES='+Object.keys(second.metadata).length);
+      console.log('GOVERNED_PUBLIC_PROJECTION_REPLAY=PASS');
+      console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
+    } finally {await client.end();}
+    return;
+  }
   if (action === "--collect-repeatable" && process.argv.length === 4) {
     if (process.env.VITE_PUBLIC_SUPABASE_URL==="http://localhost") fail("Production source capture forbidden in frontend build context");
     const {config}=exactEnvironment(process.env);
@@ -309,7 +473,7 @@ async function main() {
   }
   fail("Use --collect-repeatable /absolute/scan.json or --emit-sql /absolute/query.sql or --verify-replay FIRST.json SECOND.json or --verify-result /absolute/query.sql /absolute/result.json /absolute/scan.json");
 }
-export {FORMAT,managedSourceSql,verifyManagedEvidence,verifyManagedScan,validateReplay,collectManagedWithClient};
+export {FORMAT,STATEMENT_FORMAT,managedSourceSql,managedStatementSql,verifyManagedEvidence,verifyManagedScan,validateReplay,collectManagedWithClient,verifyStatementProjection,verifyProjectionBinding,sealProjectionPair,cliRows};
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(error=>{console.error(error instanceof Error?error.message:String(error)); process.exitCode=1;});
 }

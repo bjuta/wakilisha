@@ -31,9 +31,11 @@ describe(
     const seo = read(
       "scripts/seo/prerender-metadata.mjs",
     );
-    const sitemap = read(
+    const sitemap = (read(
+      "supabase/functions/_shared/seo-publication-projection.ts",
+    ) + "\n" + read(
       "supabase/functions/seo-sitemap-admin/index.ts",
-    );
+    ));
 
     it(
       "projects current primary Article Credits to canonical public Person paths",
