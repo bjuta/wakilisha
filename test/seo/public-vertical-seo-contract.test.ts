@@ -1675,7 +1675,7 @@ describe("governed source scanning is an out-of-band read-only transaction", () 
 
 describe("governed publication lifecycle identity and evidence", () => {
   it("binds stable Article ownership and fails closed for unresolved or invalid retirement authority", async () => {
-    const {owners,planLifecycle,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
+    const {owners,planLifecycle,planLegacyAdoption,stable,sha}=await import("../../scripts/seo/governed-publication-lifecycle.mjs");
 const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',v='00000000-0000-4000-8000-000000000003',v2='00000000-0000-4000-8000-000000000004';
 const oldEpoch=sha('old'),epoch=sha('next');
 const entry=(id,ver,title)=>({sourceTable:'wk_article_publication_snapshots',sourceId:ver,subjectId:id,revisionId:ver,title,robots:'index, follow'});
@@ -1705,6 +1705,21 @@ test('Chart programme and edition separated',()=>{const o=owners({'/charts/top10
 test('Legacy Chart dated programme owner not silently adopted',()=>assert.throws(()=>owners({'/charts/top100/2026-12-08':{title:'Edition',robots:'index, follow',sourceTable:'wk_chart_programs_v2',sourceId:'top100'}}),/explicit reconciliation/));
 test('Private route rejected',()=>assert.throws(()=>owners({'/admin/private':{title:'Private',robots:'index, follow'}}),/Unsafe/));
 test('Duplicate subject rejected',()=>assert.throws(()=>owners({'/magazine/story':entry(a,v,'One'),'/magazine/other':entry(a,v2,'Two')}),/Multiple canonical/));
+const pins={observationSha256:sha('origin'),manifestSha256:sha('manifest'),artifactIndexSha256:sha('index'),identityEvidenceSha256:sha('bindings'),originRetirementEvidenceSha256:sha('prior retirements')};
+const legacy={format:1,kind:'wakilisha-normalized-legacy-adoption-baseline',origin:'https://wakilisha.africa',...pins,paths:old.map(r=>r.path),routes:old.map(({path,source,subjectId})=>({path,source,subjectId})),retired:[]};
+const adoption=(baseline=legacy,current=corrected,events)=>{const legacySha256=sha(stable(baseline));const eventEnvelope=events===undefined?undefined:{format:1,sourceEpoch:epoch,legacyBaselineSha256:legacySha256,events};return {legacy:baseline,legacySha256,current,sourceEpoch:epoch,...(eventEnvelope?{eventEnvelope,eventEnvelopeSha256:sha(stable(eventEnvelope))}:{})};};
+test('Legacy adoption has no fabricated historical epoch or revision correction',()=>{const p=planLegacyAdoption(adoption());assert.equal(p.complete,true);assert.deepEqual(p.changes,[]);assert.equal(p.sourceEpoch,epoch);assert.equal(p.publicationActivationAuthority,false);assert(!Object.hasOwn(legacy,'sourceEpoch'));});
+test('Legacy adoption rejects invented prior epoch',()=>assert.throws(()=>planLegacyAdoption(adoption({...legacy,sourceEpoch:oldEpoch})),/not a governed epoch/));
+test('Legacy adoption rejects tampered baseline pin',()=>assert.throws(()=>planLegacyAdoption({...adoption(),legacySha256:sha('wrong')}),/checksum mismatch/));
+test('Legacy adoption rejects missing independent origin retirement evidence',()=>assert.throws(()=>planLegacyAdoption(adoption({...legacy,originRetirementEvidenceSha256:null})),/checksum/));
+test('Legacy adoption rejects incomplete or conflicting observed path bindings',()=>{assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/magazine/other']})),/binding/);assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/magazine/story','/magazine/other']})),/Incomplete/);});
+test('Legacy disappearance is HOLD without events',()=>{const p=planLegacyAdoption(adoption(legacy,moved));assert.equal(p.complete,false);assert.equal(p.unresolved[0].candidateTarget,'/magazine/new-story');assert.deepEqual(p.retired,[]);});
+test('Legacy independently bound redirect and withdrawal are exact',()=>{assert.equal(planLegacyAdoption(adoption(legacy,moved,[event('redirected','/magazine/new-story')])).retired[0].target,'/magazine/new-story');const other=owners({'/magazine/other':entry(b,v2,'Other')});assert.equal(planLegacyAdoption(adoption(legacy,other,[event('withdrawn')])).retired[0].reason,'withdrawn');});
+test('Legacy retirement cannot use invented prior epoch envelope',()=>{const o=adoption(legacy,moved,[event('redirected','/magazine/new-story')]);o.eventEnvelope.acceptedSourceEpoch=oldEpoch;o.eventEnvelopeSha256=sha(stable(o.eventEnvelope));assert.throws(()=>planLegacyAdoption(o),/epoch or shape/);});
+test('Legacy adoption rejects path reuse and wrong redirect target',()=>{assert.throws(()=>planLegacyAdoption(adoption(legacy,owners({'/magazine/story':entry(b,v2,'Other')}))),/different subject/);assert.throws(()=>planLegacyAdoption(adoption(legacy,moved,[event('redirected','/magazine/wrong')])),/exact current/);});
+test('Legacy adoption rejects unreconciled Article and dated Chart identity',()=>{assert.throws(()=>planLegacyAdoption(adoption({...legacy,routes:[{path:'/magazine/story',source:'magazine',subjectId:'legacy-id'}]})),/Article ownership/);assert.throws(()=>planLegacyAdoption(adoption({...legacy,paths:['/charts/top100/2026-12-08'],routes:[{path:'/charts/top100/2026-12-08',source:'charts',subjectId:'program:top100'}]})),/Chart ownership/);});
+test('Legacy existing retirement history cannot be silently resurrected',()=>{const previous={...event('withdrawn'),path:'/magazine/other'};assert.throws(()=>planLegacyAdoption(adoption({...legacy,retired:[previous]})),/became active/);});
+test('Legacy evidence cannot enter ordinary governed lifecycle',()=>assert.throws(()=>planLifecycle({...base,accepted:legacy}),/checksum/));
 console.log('LIFECYCLE_TESTS='+n);
   });
 });
