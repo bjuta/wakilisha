@@ -294,3 +294,5 @@ The first invocation used launchctl kickstart; the second was the autonomous cal
 - Memory commitment/swap pressure and absent fresh CPU/RAM/I/O time-series remain under [#1371](https://github.com/bjuta/wakilisha/issues/1371#issuecomment-7674059730). No resource remediation or compute change is implied by the lifecycle acceptance. Worker backpressure remains separate under #1370.
 
 No further deployment or database mutation is required merely to record this accepted lifecycle milestone. The broader discoverability scope remains open: see the [reopened issue](https://github.com/bjuta/wakilisha/issues/1377). Historical checkpoint and configuration pins above are evidence, not reusable authority for a future release.
+
+For the version-scoped managed reader, canonical migration CLI and disposable acceptance CLI, see the [Supabase CLI authority and convergence policy](supabase-cli-authority.md). The source-envelope v2 is not a CLI version upgrade.
