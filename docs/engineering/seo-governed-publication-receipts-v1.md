@@ -1,8 +1,8 @@
 # Governed SEO publication receipts: offline parity contract v1
 
 **Work item:** #1377  
-**Deployment authority:** none in this tranche  
-**Existing Production build:** unchanged; PR #1376 remains the accepted code-only release
+**Status:** original offline parity tranche; subsequent lifecycle and operational acceptance are recorded below.  
+**Current historical acceptance:** [13 December 2026 Production and scheduler acceptance](#production-and-scheduler-acceptance-13-december-2026). Earlier deployment statements are tranche-specific, not current release authority.
 
 ## Purpose
 
@@ -233,3 +233,64 @@ Use the exact clean merged main and the original approved private evidence direc
 ### Consolidated verification
 
 Extend the existing SEO contract for authoritative acquisition/hold and the existing disposable Linux Nginx acceptance for successive origin generations, rollback, replay, local/origin journal binding and partial/unstarted recovery. No new permanent critical-test file or test count is required. Synthetic local inputs never represent hosted source authority. Exact merged-main activation, real managed statement acquisition when needed, live direct/public/browser/retirement probes, bounded resource/workload acceptance and actual scheduler-host invocation remain operational acceptance, not evidence supplied by a branch or a PR.
+
+## Production and scheduler acceptance (13 December 2026)
+
+**Status:** #1377 closed as completed with recorded operational qualifications. PR #1467 is the consolidated lifecycle implementation. This section is a dated operational record, not a new authorization to deploy. Earlier sections describe historical implementation tranches and their then-current gates; they must not override this later accepted record or a newer independently verified release.
+
+### Accepted release
+
+| Evidence | Accepted value |
+| --- | --- |
+| Reviewed commit | `3234e0dc909d7bcf5ba7a47e3236710116b59e8d` |
+| Deployed main | `4432163c7b3f04d4813b51ceeb325147fd063fd2` |
+| Exact reviewed and merged tree | `e68dc45a1445462bd3255bea8ef0f96749e983e2` |
+| Protected review CI / exact-main CI | [49117332987](https://github.com/bjuta/wakilisha/actions/runs/49117332987) / [49118181763](https://github.com/bjuta/wakilisha/actions/runs/49118181763), PASS |
+| Accepted parent (Generation 1) | `d54c035d6be9b8d5205af156faafd38ad1181f564a329999e997c179303bee33` |
+| Accepted checkpoint (Generation 2) | `b935201be0bc1ca18c25ffbef2d5dac758f1edd83312f9372bd06735b19ad022` |
+| Generation 2 artifact SHA-256 | `cc377c02423601b6ab7c2618f4d03e2b09424059667d8a9d747281199f92ef17` |
+| Generation 2 receipt SHA-256 | `ddfb802dbf4f594f9f2e9c299ff6987d1884b93897b7e8181a1a8735db61e2dd` |
+| Source epoch | `0dcfe3b61255f1550979236efc23724b37313b7a96c4c8f4b163b2606870fce2` |
+| Postflight SHA-256 | `1ab5323ac5de4a7f979c58092dfeee5773c725fb4fcbd6badebc457b19b7c7bd` |
+| Local Finish acceptance SHA-256 | `e3855fd53edb1bad2a91f89b454b87cb0d30dc3f6eb207f0cbf6321a2ddc147a` |
+| Activation (UTC) | 2026-12-13T14:03:41.538430Z |
+| Public routes / retained retirements / changed routes | 3,355 / 78 / 0 |
+| Finish | `PRODUCTION_FINISH=PASS`; journalsRetained=true; publicationActivationAuthority=false |
+
+Protected core/browser and aggregate CI passed. The live repeat passed 804/804 protected tests, origin preflight, atomic activation, and independent direct-origin/public/browser postflight. The manifest remained identical and Generation 1 rollback was preserved. No SQL or Edge Function changes were required for #1467. The operator's Finish receipt was recorded after separately accepted workload evidence; the issue record does not substitute for checking actual checkpoint bytes in future operations.
+
+Evidence: [merge](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7673567914), [activation and workload](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7673741152), [Finish](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7673796951), [final closure](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7674287137).
+
+### Installed scheduler and acceptance
+
+The existing authorized Mac operator host runs a user LaunchAgent, `africa.wakilisha.seo-governed-refresh`, with calendar minute 37 each hour, RunAtLoad=false, KeepAlive=false. The refresh tick's persistent minimum interval is 86,400 seconds. Hourly triggers do not imply hourly builds or database scans. The LaunchAgent calls the existing pinned refresh script through a stripped environment and `caffeinate -i` during execution. No power settings, credentials, or existing chart scheduler were changed. Host preflight proved noninteractive GitHub, managed CLI 3.1.0 read-only Production access, strict batch SSH and noninteractive sudo.
+
+Private configuration, stdout/stderr, lock and throttle record are retained under the accepted private stage root's `refresh-scheduler/` directory. The installed plist is in the operator's `~/Library/LaunchAgents/`. Do not commit local evidence bytes, absolute operator paths, or credentials.
+
+| Evidence | Recorded value |
+| --- | --- |
+| Configuration SHA-256 | `2f58a706be5aec0edddfb0fb53c4db465b1ce604e556e1eef3aac62673e703ff` |
+| LaunchAgent SHA-256 | `12a0d38bc1ac0286ae53a0645bd0d2b1398ce891db7a975dd963d61bacf2ad9f` |
+| First invocation started (UTC) | 2026-12-13T14:12:42.263633Z |
+| First invocation | 64/64 test files; 804/804 tests; accepted origin and build/analytics audits PASS |
+| First outcome | `GOVERNED_PUBLICATION_UNCHANGED=PASS`, `PRODUCTION_FINISH=NO_DEPLOYMENT`, `GOVERNED_REFRESH=CALLER_COMPLETED` |
+| Calendar invocation | runs=2, last exit code=0, `GOVERNED_REFRESH=THROTTLED`; original completed throttle record unchanged |
+
+The first invocation used launchctl kickstart; the second was the autonomous calendar invocation in the operator sequence. The second invocation did not enter the canonical caller. No new generation was activated. Generation 2 remains the accepted parent for the next attempt. See [host preflight](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7673828735), [first execution acceptance](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7674060216), and [calendar acceptance](https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7674287137).
+
+### Operator handover and pin reconciliation
+
+- Observe the installed LaunchAgent with `launchctl print "gui/$(id -u)/africa.wakilisha.seo-governed-refresh"`. Read the retained scheduler stdout/stderr and `last-attempt.json` in the approved private state. Check exit status and evidence, not just whether the job is running. An idle job is normal.
+- `THROTTLED` is a successful no-op before local preflight or caller execution. `CALLER_COMPLETED` means the canonical caller returned success; inspect its outcome to distinguish no deployment from a newly activated candidate requiring independent observation, workload acceptance and explicit Finish.
+- A HOLD or interrupted attempt is a diagnosis/reconciliation gate. Preserve every journal, throttle record, private evidence file, and rollback artifact. Do not clear locks or reset the throttle to force another attempt. Never infer acceptance from a successful origin switch.
+- Any change to merged main, **including documentation-only merges**, makes the installed exact-main pin stale. Before the next eligible invocation, coordinate the exact-main release/reconciliation and independently verify the accepted origin/checkpoint, then explicitly replace the pinned private configuration and corresponding LaunchAgent argument through the approved operator workflow. Do not merely edit the main or checkpoint string to bypass the guard. The canonical wrapper fetches main and enforces exact-main authority; a stale configuration is not permission to deploy.
+- A new accepted generation also requires explicit configuration reconciliation. The scheduler never advances its accepted pin. If a changed-source invocation activates a candidate, do not allow another attempt to bypass the pending journal; follow the observe/Finish or recovery contract above.
+
+### Remaining operational qualifications
+
+- The Mac is not an always-on service. Sleep is enabled on battery and AC; logged-out, closed-lid or powered-off availability is not guaranteed. An hourly calendar trigger with a persistent 24-hour throttle is not a freshness SLA.
+- Publication, correction, withdrawal, route move, rollback and recovery contracts passed controlled acceptance. The live repeat had zero changed routes; no new live retirement or changed-source calendar activation is claimed. The explicit trigger shares the same guarded command, but no separate automatic publication-event hook is installed.
+- Resource acceptance is bounded, not infrastructure clearance. Generation 2's independent workload acceptance and the first scheduler invocation showed no evidence of prior-scale SEO Edge fan-out. The scheduler observation window 14:12:42–14:25:50 UTC contained 21 function-edge events and 642 gateway events (not exact process-attributed counts); the preceding hour had 258 function-edge events. At 14:25:50 UTC there were nine client backends, one active, zero lock waiters, and unchanged postmaster start (13 November). Two logged statement durations were approximately 19.37 and 15.96 seconds, and ten PostgREST timeout-manager messages were observed without causal attribution. No PostgreSQL ERROR/FATAL/PANIC text markers were observed. These log counts are not the same metric as the historical Deno Edge-origin gateway request count.
+- Memory commitment/swap pressure and absent fresh CPU/RAM/I/O time-series remain under [#1371](https://github.com/bjuta/wakilisha/issues/1371#issuecomment-7674059730). No resource remediation or compute change is implied by #1377 closure. Worker backpressure remains separate under #1370.
+
+No further deployment or database mutation is required merely to record this accepted milestone. Historical checkpoint and configuration pins above are evidence, not reusable authority for a future release.
