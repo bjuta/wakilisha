@@ -215,39 +215,6 @@ SQL
   exit 0
 fi
 
-# Local Auth jobs may need the platform-managed reader role before applying
-# the private snapshot migration. This branch is CI-only and unlinked.
-if [[ ${1:-} == --start-auth-stack ]]; then
-  set -euo pipefail
-  [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == pull_request ]]
-  test ! -e supabase/.temp/project-ref
-  test -z "${SUPABASE_ACCESS_TOKEN:-}${SUPABASE_PROJECT_REF:-}${SUPABASE_DB_PASSWORD:-}${DATABASE_URL:-}${SUPABASE_DB_URL:-}"
-  SNAPSHOT=supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql
-  if [ -f "$SNAPSHOT" ]; then
-    TMP=$(mktemp -d)
-    trap 'if [ -f "$TMP/$(basename "$SNAPSHOT")" ]; then mv "$TMP/$(basename "$SNAPSHOT")" "$SNAPSHOT"; fi; rmdir "$TMP"' EXIT
-    mv "$SNAPSHOT" "$TMP/"
-  fi
-  supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-  if [ -n "${TMP:-}" ]; then
-    DB=$(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
-    test -n "$DB"
-    test "$(printf '%s\n' "$DB" | wc -l | tr -d ' ')" = 1
-    docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres <<'SQL'
-DO $role$ BEGIN
-  IF to_regrole('supabase_read_only_user') IS NULL THEN
-    CREATE ROLE supabase_read_only_user NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION BYPASSRLS;
-  END IF;
-END $role$;
-SQL
-    mv "$TMP/$(basename "$SNAPSHOT")" "$SNAPSHOT"
-    supabase migration up --local
-    test "$(docker exec -i "$DB" psql -X -qAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "SELECT count(*)||'|'||max(version) FROM supabase_migrations.schema_migrations")" = '295|20261213052147'
-    echo SEO_CI_AUTH_STATEMENT_LEDGER=PASS
-  fi
-  exit 0
-fi
-
 # Only the existing disposable SQL CI job may invoke this milestone-specific replay.
 set -euo pipefail
 MIG=supabase/migrations/20261210141458_seo_governed_publication_evidence.sql

@@ -127,9 +127,7 @@ export const SEO_STATEMENT_CI_MARKERS=Object.freeze([
   "SEO_CI_STATEMENT_PROJECTION_REPLAY=PASS",
   "SEO_CI_STATEMENT_CONCURRENT_MEDIA_FENCE=PASS",
   "SEO_CI_STATEMENT_CLONE_CLEANUP=PASS",
-  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(16,19),
-  "SEO_CI_AUTH_STATEMENT_LEDGER=PASS",
-  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(19),
+  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(16),
 ]);
 export function validateSeoPublicRowsPair(changedActive, proofs) {
   const expected=Object.keys(SEO_PUBLIC_ROWS_PAIR);
@@ -242,7 +240,8 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
   if(isStatement&&(proof.migration_sha256!==SEO_STATEMENT_SHA||proof.base_main_sha!==SEO_PUBLIC_ROWS_BASE||
       proof.baseline_migration_count!==294||proof.schema_migration_count!==295||proof.schema_types_sha256!==SEO_PUBLIC_ROWS_TYPES||
       proof.verifier_file!==SEO_PUBLIC_ROWS_RUNNER||!HEX40.test(proof.verifier_git_blob_sha??"")||
-      !HEX40.test(proof.workflow_git_blob_sha??"")||!Number.isInteger(proof.schema_artifact_id)||proof.schema_artifact_id<1||
+      !HEX40.test(proof.workflow_git_blob_sha??"")||!HEX40.test(proof.local_roles_git_blob_sha??"")||
+      !HEX40.test(proof.statement_fixture_git_blob_sha??"")||!HEX40.test(proof.statement_driver_git_blob_sha??"")||!Number.isInteger(proof.schema_artifact_id)||proof.schema_artifact_id<1||
       !/^sha256:[a-f0-9]{64}$/.test(proof.schema_artifact_digest??"")||
       !HEX64.test(proof.generated_baseline_types_sha256??"")||proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256||
       proof.generated_schema_delta?.added!==0||proof.generated_schema_delta?.removed!==0||proof.generated_schema_delta?.changed!==0||
@@ -310,7 +309,8 @@ export function validateDisposableCiReplayRepositoryState({
     const statement=proof.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
     if (paired||statement) {
       for (const [file,blob] of [[SEO_PUBLIC_ROWS_RUNNER,statement?proof.verifier_git_blob_sha:SEO_PUBLIC_ROWS_RUNNER_BLOB],
-          [SEO_PUBLIC_ROWS_WORKFLOW,statement?proof.workflow_git_blob_sha:SEO_PUBLIC_ROWS_WORKFLOW_BLOB]]) {
+          [SEO_PUBLIC_ROWS_WORKFLOW,statement?proof.workflow_git_blob_sha:SEO_PUBLIC_ROWS_WORKFLOW_BLOB],
+          ...(statement?[["supabase/roles.sql",proof.local_roles_git_blob_sha],["scripts/acceptance/seo-managed-statement-fixture.sql",proof.statement_fixture_git_blob_sha],["scripts/acceptance/verify-seo-managed-statement-ci.mjs",proof.statement_driver_git_blob_sha]]:[])]) {
         const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
         const now=git(["hash-object",file],{allowFailure:true});
         if (then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || (!(paired&&statementLatest)&&now.stdout.trim()!==blob))

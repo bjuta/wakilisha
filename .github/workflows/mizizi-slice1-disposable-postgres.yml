@@ -18,6 +18,7 @@ on:
       - "scripts/control-plane/verify-mizizi-db05-posthold-grant-fence-v1.sql"
       - "scripts/control-plane/verify-mizizi-db02-observation-completion-v1.sql"
       - "supabase/migrations/**"
+      - "supabase/roles.sql"
       - "scripts/control-plane/verify-rnb18-stage1-replay-authority.sql"
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
       - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
@@ -213,7 +214,7 @@ jobs:
       - name: Start disposable local database, Auth and REST gateway
         shell: bash
         run: |
-          bash scripts/acceptance/run-seo-governed-evidence-ci.sh --start-auth-stack
+          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           echo "WK_CI_LOCAL_GOTRUE_REST_MIGRATION_REPLAY=PASS"
 
       - name: Verify exact HTTP 409 operator RPC and sealed ACLs
@@ -243,7 +244,7 @@ jobs:
           test -z "$(docker volume ls --filter 'label=com.supabase.cli.project=wakilisha' --format '{{.Name}}')"
           test ! -e supabase/.temp/project-ref
           echo "WK_CI_MIZIZI_AUTH_FIXTURES_DESTROYED=PASS"
-          bash scripts/acceptance/run-seo-governed-evidence-ci.sh --start-auth-stack
+          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
 
       - name: Verify real local Terms acceptance transport and account isolation
         shell: bash

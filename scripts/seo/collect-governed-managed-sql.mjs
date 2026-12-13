@@ -313,13 +313,13 @@ function cliRows(stdout) {
 async function collectViaManagedCli(repositoryRoot,cliPath) {
   if(!cliPath||!path.isAbsolute(cliPath)||!fs.statSync(cliPath).isFile())fail("Exact previously authenticated CLI path required");
   const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","HOME","LANG","LC_ALL","TZ","TMPDIR","SYSTEMROOT"].includes(k))),NO_COLOR:"1"};
-  const run=(args,timeout,maxBuffer)=>{
+  const run=(args,timeout,maxBuffer,includeHelpStderr=false)=>{
     const r=spawnSync(cliPath,args,{cwd:repositoryRoot,env,encoding:"utf8",timeout,maxBuffer,stdio:["ignore","pipe","pipe"]});
     if(r.status!==0||r.error)fail("Managed CLI failed; no new credentials requested");
-    return r.stdout||"";
+    return (r.stdout||"")+(includeHelpStderr?"\n"+(r.stderr||""):"");
   };
-  if(!/(?:^|\s)3\.1\.0(?:\s|$)/.test(run(["--version"],10000,65536)))fail("Expected previously accepted CLI 3.1.0");
-  const help=run(["db","query","--help"],10000,262144);
+  if(!/(?:^|\s)3\.1\.0(?:\s|$)/.test(run(["--version"],10000,65536,true)))fail("Expected previously accepted CLI 3.1.0");
+  const help=run(["db","query","--help"],10000,262144,true);
   if(!["--read-only","--remote","--output-format"].every(f=>help.includes(f)))fail("Managed CLI lacks accepted read-only JSON mode");
   const sql=managedStatementSql(),before=staticEvidence(repositoryRoot);
   const capture=async()=>verifyStatementProjection(cliRows(run(["db","query",sql,"--read-only","--remote="+PROJECT,"--output-format","json"],60000,24*1024*1024)),repositoryRoot);
