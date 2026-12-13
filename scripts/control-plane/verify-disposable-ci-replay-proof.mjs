@@ -115,10 +115,27 @@ export const SEO_PUBLIC_ROWS_CI_MARKERS = Object.freeze([
   "WK_CI_LOCAL_GOTRUE_REST_MIGRATION_REPLAY=PASS",
   "WK_CI_LOCAL_AUTH_USERS_MEMBERSHIPS_AND_VOLUMES_DESTROYED=PASS"
 ]);
+export const SEO_STATEMENT_CI_REPLAY_PROOF_MODE="seo_managed_statement_disposable_ci_clean_replay_v1";
+const SEO_STATEMENT_MIGRATION="supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql";
+const SEO_STATEMENT_SHA="dec76f15f04df3acebe4aeb01c090c7273707f0696f143ff3a3bbfeea99db851";
+const SEO_STATEMENT_HEAD="20261213052147";
+export const SEO_STATEMENT_CI_MARKERS=Object.freeze([
+  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(0,16),
+  "SEO_CI_EXACT_LEDGER=295",
+  "SEO_CI_STATEMENT_PUBLIC_EDITORIAL_TYPES_UNCHANGED=PASS",
+  "SEO_CI_STATEMENT_ACL_AND_FENCES=PASS",
+  "SEO_CI_STATEMENT_PROJECTION_REPLAY=PASS",
+  "SEO_CI_STATEMENT_CONCURRENT_MEDIA_FENCE=PASS",
+  "SEO_CI_STATEMENT_CLONE_CLEANUP=PASS",
+  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(16,19),
+  "SEO_CI_AUTH_STATEMENT_LEDGER=PASS",
+  ...SEO_PUBLIC_ROWS_CI_MARKERS.slice(19),
+]);
 export function validateSeoPublicRowsPair(changedActive, proofs) {
   const expected=Object.keys(SEO_PUBLIC_ROWS_PAIR);
   if (!changedActive.some(entry=>Object.hasOwn(SEO_PUBLIC_ROWS_PAIR,entry.path))) return [];
-  if (changedActive.length!==expected.length ||
+  const statement=changedActive.length===3&&changedActive[2]?.path===SEO_STATEMENT_MIGRATION&&proofs.get(SEO_STATEMENT_MIGRATION)?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
+  if ((!statement&&changedActive.length!==expected.length) ||
       !expected.every((file,i)=>changedActive[i]?.path===file &&
         proofs.get(file)?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE))
     return ["SEO public rows CI requires the exact two-migration paired replay"];
@@ -153,7 +170,8 @@ export function isDisposableCiReplayProof(proof){
     proof?.proof_mode===TERMS_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===REGISTRY_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -219,8 +237,18 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.schema_migration_head!==SEO_PUBLIC_ROWS_FINAL_HEAD ||
       proof?.migration_version!==path.basename(migrationFile).slice(0,14)))
     e.push("SEO public rows exact paired CI schema and replay evidence missing");
-  const expectedWorkflow = isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isStatement=proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
+  if(isStatement!==(migrationFile===SEO_STATEMENT_MIGRATION))e.push("SEO statement migration requires its own exact CI proof");
+  if(isStatement&&(proof.migration_sha256!==SEO_STATEMENT_SHA||proof.base_main_sha!==SEO_PUBLIC_ROWS_BASE||
+      proof.baseline_migration_count!==294||proof.schema_migration_count!==295||proof.schema_types_sha256!==SEO_PUBLIC_ROWS_TYPES||
+      proof.verifier_file!==SEO_PUBLIC_ROWS_RUNNER||!HEX40.test(proof.verifier_git_blob_sha??"")||
+      !HEX40.test(proof.workflow_git_blob_sha??"")||!Number.isInteger(proof.schema_artifact_id)||proof.schema_artifact_id<1||
+      !/^sha256:[a-f0-9]{64}$/.test(proof.schema_artifact_digest??"")||
+      !HEX64.test(proof.generated_baseline_types_sha256??"")||proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256||
+      proof.generated_schema_delta?.added!==0||proof.generated_schema_delta?.removed!==0||proof.generated_schema_delta?.changed!==0||
+      proof.migration_version!==SEO_STATEMENT_HEAD))e.push("SEO statement exact replay, schema parity and artifact proof missing");
+  const expectedWorkflow = isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -247,6 +275,7 @@ export function validateDisposableCiReplayRepositoryState({
   changedActive,proofs,mergeBase,baseline,migrations,latestMigration,actualTypesSha256,
 }){
   const errors=validateSeoPublicRowsPair(changedActive,proofs);
+  const statementLatest=changedActive.at(-1)?.path===SEO_STATEMENT_MIGRATION&&proofs.get(SEO_STATEMENT_MIGRATION)?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
   // The newest changed migration owns the full current-set clean replay.
   // Earlier CI and offline receipts remain immutable historical evidence,
   // and may legitimately cover smaller additive migration filename sets.
@@ -278,12 +307,13 @@ export function validateDisposableCiReplayRepositoryState({
       {allowFailure:true}).stdout.split(/\r?\n/).filter(x=>x.endsWith(".sql"))
       .map(x=>path.basename(x)).sort();
     const paired=proof.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE;
-    if (paired) {
-      for (const [file,blob] of [[SEO_PUBLIC_ROWS_RUNNER,SEO_PUBLIC_ROWS_RUNNER_BLOB],
-          [SEO_PUBLIC_ROWS_WORKFLOW,SEO_PUBLIC_ROWS_WORKFLOW_BLOB]]) {
+    const statement=proof.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
+    if (paired||statement) {
+      for (const [file,blob] of [[SEO_PUBLIC_ROWS_RUNNER,statement?proof.verifier_git_blob_sha:SEO_PUBLIC_ROWS_RUNNER_BLOB],
+          [SEO_PUBLIC_ROWS_WORKFLOW,statement?proof.workflow_git_blob_sha:SEO_PUBLIC_ROWS_WORKFLOW_BLOB]]) {
         const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
         const now=git(["hash-object",file],{allowFailure:true});
-        if (then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || now.stdout.trim()!==blob)
+        if (then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || (!(paired&&statementLatest)&&now.stdout.trim()!==blob))
           errors.push("SEO public rows CI verifier/workflow bytes changed since replay: "+file);
       }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Existing disposable SQL workflow, exact two-migration public projection lane.
+# Existing disposable SQL workflow, exact SEO public projection and statement lane.
 # This block is entered only through the existing CI runner's explicit mode.
 if [[ ${2:-} == --public-rows ]]; then
   set -euo pipefail
@@ -10,12 +10,14 @@ if [[ ${2:-} == --public-rows ]]; then
   test -z "${SUPABASE_ACCESS_TOKEN:-}${SUPABASE_PROJECT_REF:-}${SUPABASE_DB_PASSWORD:-}${DATABASE_URL:-}${SUPABASE_DB_URL:-}"
   NEW=supabase/migrations/20261212060230_seo_governed_public_rows_v1.sql
   TRANSPORT=supabase/migrations/20261212064201_seo_chart_read_transport_v1.sql
+  SNAPSHOT=supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql
   OLD=supabase/migrations/20261210141458_seo_governed_publication_evidence.sql
   REGISTRY=supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql
   VERIFY=scripts/control-plane/verify-seo-governed-publication-evidence.sql
-  test "$(git diff --name-status "$BASE" HEAD -- supabase/migrations)" = "$(printf 'A\t%s\nA\t%s' "$NEW" "$TRANSPORT")"
+  test "$(git diff --name-status "$BASE" HEAD -- supabase/migrations)" = "$(printf 'A\t%s\nA\t%s\nA\t%s' "$NEW" "$TRANSPORT" "$SNAPSHOT")"
   test "$(sha256sum "$NEW" | cut -d' ' -f1)" = 3ac5490df10508af00a4a834d04f1c8b0098c4c6f02bee9abfbc5997acad336e
   test "$(sha256sum "$TRANSPORT" | cut -d' ' -f1)" = f30eac40c2e4868dac109b85ce79759c25d242a685d8596338172a2a61a51179
+  test "$(sha256sum "$SNAPSHOT" | cut -d' ' -f1)" = dec76f15f04df3acebe4aeb01c090c7273707f0696f143ff3a3bbfeea99db851
   test "$(sha256sum "$OLD" | cut -d' ' -f1)" = f770187fc96885ecb5ed2186c47b4a5cafa025ff6d47d9f5c97ac4f0a68fcb3f
   test "$(sha256sum "$REGISTRY" | cut -d' ' -f1)" = f0f5702f1b351a4499ce45a30c7a93f36ec184dcb5daa319afb34da5800e6f13
   test "$(sha256sum "$VERIFY" | cut -d' ' -f1)" = 2165c4d7eb6182cda2e25dcc7e5bee18f33ed75620de7664ae382c2cfbb00e6e
@@ -32,7 +34,7 @@ if [[ ${2:-} == --public-rows ]]; then
       rmdir supabase/migrations
       mv "$WORK/migrations" supabase/migrations
     fi
-    for name in "$OLD" "$REGISTRY" "$NEW" "$TRANSPORT"; do
+    for name in "$OLD" "$REGISTRY" "$NEW" "$TRANSPORT" "$SNAPSHOT"; do
       if [ -f "$WORK/$(basename "$name")" ]; then mv "$WORK/$(basename "$name")" "$name"; fi
     done
   }
@@ -54,7 +56,7 @@ if [[ ${2:-} == --public-rows ]]; then
   sql -c 'CREATE EXTENSION IF NOT EXISTS pg_cron'
   test "$(sql -qAt -c "SELECT (to_regclass('cron.job') IS NOT NULL AND to_regprocedure('cron.schedule(text,text,text)') IS NOT NULL)::text")" = true
   restore_new
-  for name in "$OLD" "$REGISTRY" "$NEW" "$TRANSPORT"; do mv "$name" "$WORK/$(basename "$name")"; done
+  for name in "$OLD" "$REGISTRY" "$NEW" "$TRANSPORT" "$SNAPSHOT"; do mv "$name" "$WORK/$(basename "$name")"; done
   ledger() {
     find supabase/migrations -maxdepth 1 -name '*.sql' -type f -printf '%f\n' | cut -d_ -f1 | LC_ALL=C sort > "$WORK/expected-ledger.txt"
     sql -qAt -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' > "$WORK/actual-ledger.txt"
@@ -202,6 +204,47 @@ ROLLBACK;
 SQL
   test "$(sql -qAt -c 'SHOW cron.launch_active_jobs')" = off
   echo SEO_CI_CANDIDATE_PUBLIC_ROWS_AND_CHART_TRANSPORT=PASS
+  mv "$WORK/$(basename "$SNAPSHOT")" "$SNAPSHOT"
+  supabase migration up --local
+  ledger 295
+  supabase gen types typescript --local --schema public,editorial > "$CAPTURE/statement.types.ts"
+  cmp "$CAPTURE/candidate.types.ts" "$CAPTURE/statement.types.ts"
+  echo "SEO_CI_STATEMENT_TYPES_SHA256=$(sha256sum "$CAPTURE/statement.types.ts" | cut -d' ' -f1)"
+  echo SEO_CI_STATEMENT_PUBLIC_EDITORIAL_TYPES_UNCHANGED=PASS
+  WKSEO_CI_DB="$DB" node --experimental-strip-types --test scripts/acceptance/verify-seo-managed-statement-ci.mjs
+  exit 0
+fi
+
+# Local Auth jobs may need the platform-managed reader role before applying
+# the private snapshot migration. This branch is CI-only and unlinked.
+if [[ ${1:-} == --start-auth-stack ]]; then
+  set -euo pipefail
+  [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == pull_request ]]
+  test ! -e supabase/.temp/project-ref
+  test -z "${SUPABASE_ACCESS_TOKEN:-}${SUPABASE_PROJECT_REF:-}${SUPABASE_DB_PASSWORD:-}${DATABASE_URL:-}${SUPABASE_DB_URL:-}"
+  SNAPSHOT=supabase/migrations/20261213052147_seo_managed_statement_snapshot_v1.sql
+  if [ -f "$SNAPSHOT" ]; then
+    TMP=$(mktemp -d)
+    trap 'if [ -f "$TMP/$(basename "$SNAPSHOT")" ]; then mv "$TMP/$(basename "$SNAPSHOT")" "$SNAPSHOT"; fi; rmdir "$TMP"' EXIT
+    mv "$SNAPSHOT" "$TMP/"
+  fi
+  supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+  if [ -n "${TMP:-}" ]; then
+    DB=$(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+    test -n "$DB"
+    test "$(printf '%s\n' "$DB" | wc -l | tr -d ' ')" = 1
+    docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres <<'SQL'
+DO $role$ BEGIN
+  IF to_regrole('supabase_read_only_user') IS NULL THEN
+    CREATE ROLE supabase_read_only_user NOLOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION BYPASSRLS;
+  END IF;
+END $role$;
+SQL
+    mv "$TMP/$(basename "$SNAPSHOT")" "$SNAPSHOT"
+    supabase migration up --local
+    test "$(docker exec -i "$DB" psql -X -qAt -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -c "SELECT count(*)||'|'||max(version) FROM supabase_migrations.schema_migrations")" = '295|20261213052147'
+    echo SEO_CI_AUTH_STATEMENT_LEDGER=PASS
+  fi
   exit 0
 fi
 

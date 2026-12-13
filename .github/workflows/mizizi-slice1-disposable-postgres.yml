@@ -22,6 +22,8 @@ on:
       - "scripts/control-plane/verify-terms-versioned-acceptance-v1.sql"
       - "scripts/control-plane/verify-seo-governed-publication-evidence.sql"
       - "scripts/acceptance/run-seo-governed-evidence-ci.sh"
+      - "scripts/acceptance/verify-seo-managed-statement-ci.mjs"
+      - "scripts/acceptance/seo-managed-statement-fixture.sql"
       - "scripts/control-plane/verify-public-music-identity-track-review-decision-authority-v1.sql"
       - "scripts/acceptance/reviewed-distinct-recording-disposable.sql"
       - "scripts/acceptance/run-reviewed-distinct-recording-ci.sh"
@@ -74,6 +76,12 @@ jobs:
         with:
           version: 2.121.0
 
+      - name: Install Node for offline projection and SQL snapshot proof
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
       - name: Start disposable local database and replay migrations
         id: replay
         shell: bash
@@ -83,7 +91,7 @@ jobs:
           set -euo pipefail
           if git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261212060230_seo_governed_public_rows_v1.sql'; then
             bash scripts/acceptance/run-seo-governed-evidence-ci.sh "$BASE_SHA" --public-rows
-          elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261212064201_seo_chart_read_transport_v1.sql'; then
+          elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Ex 'supabase/migrations/(20261212064201_seo_chart_read_transport_v1|20261213052147_seo_managed_statement_snapshot_v1)\.sql'; then
             echo 'SEO transport migration must be paired with its exact public-rows migration' >&2
             exit 1
           elif git diff --name-only "$BASE_SHA" HEAD -- supabase/migrations | grep -Fx 'supabase/migrations/20261211142702_reviewed_distinct_recording_slug_planner.sql'; then
@@ -205,7 +213,7 @@ jobs:
       - name: Start disposable local database, Auth and REST gateway
         shell: bash
         run: |
-          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          bash scripts/acceptance/run-seo-governed-evidence-ci.sh --start-auth-stack
           echo "WK_CI_LOCAL_GOTRUE_REST_MIGRATION_REPLAY=PASS"
 
       - name: Verify exact HTTP 409 operator RPC and sealed ACLs
@@ -235,7 +243,7 @@ jobs:
           test -z "$(docker volume ls --filter 'label=com.supabase.cli.project=wakilisha' --format '{{.Name}}')"
           test ! -e supabase/.temp/project-ref
           echo "WK_CI_MIZIZI_AUTH_FIXTURES_DESTROYED=PASS"
-          supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          bash scripts/acceptance/run-seo-governed-evidence-ci.sh --start-auth-stack
 
       - name: Verify real local Terms acceptance transport and account isolation
         shell: bash
