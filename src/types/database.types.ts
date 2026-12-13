@@ -5795,11 +5795,11 @@ export type Database = {
         Args: { p_suggestion_id: string }
         Returns: undefined
       }
-      seo_governed_publication_evidence_v1: {
+      seo_governed_public_rows_v1: {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
-      seo_governed_public_rows_v1: {
+      seo_governed_publication_evidence_v1: {
         Args: Record<PropertyKey, never>
         Returns: Json
       }
@@ -21105,6 +21105,10 @@ export type Database = {
           p_source_credit_id: string
           p_suggestion_id: string
         }
+        Returns: Json
+      }
+      admin_reconcile_seo_route_continuity_v1: {
+        Args: { p_approval: string }
         Returns: Json
       }
       admin_record_music_provenance_contribution_review_decision_v1: {

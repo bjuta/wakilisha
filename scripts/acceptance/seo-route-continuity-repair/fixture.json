@@ -1,0 +1,412 @@
+{
+  "artists": [
+    [
+      "66899dc1-c968-4963-9002-9e11a6723dec",
+      "joefes",
+      "Joefes"
+    ],
+    [
+      "5c465840-5e43-48f1-b15a-b23847238f1f",
+      "theluchi",
+      "TheLuchi"
+    ],
+    [
+      "138fa127-9c8b-46c8-b469-06f5f4880e2f",
+      "unspoken-salaton",
+      "Unspoken Salaton"
+    ],
+    [
+      "fb5a17ed-d1d5-44d2-8585-4bed02859689",
+      "iphoolish",
+      "Iphoolish"
+    ],
+    [
+      "d79f8f9b-f8fc-4228-ac0a-3c2a144f06bc",
+      "we-are-nubia",
+      "We Are Nubia"
+    ],
+    [
+      "8db8504b-5dc7-4af6-bc52-ef55df2d3965",
+      "xenia-manasseh",
+      "Xenia Manasseh"
+    ]
+  ],
+  "credits": [
+    {
+      "id": "a4555e2d-ed3f-480c-afb1-cbf4acb1c65c",
+      "track_id": "300e9bbe-cd77-4706-addc-31ed83bdc940",
+      "artist_id": null,
+      "artist_slug": "scooby-lincos",
+      "artist_name_text": "Scooby Lincos",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": "Scooby Lincos",
+      "source": "numbered_track_artist_repair_20260714",
+      "confidence": 100,
+      "status": "active",
+      "metadata": {
+        "resolved_by": "text_only",
+        "repair_batch": "numbered_track_artist_repair_20260714",
+        "repair_evidence": "single_existing_artist",
+        "apple_music_album_id": "1700663215",
+        "apple_music_track_id": "1700663235"
+      }
+    },
+    {
+      "id": "73209da8-2400-4e67-9d47-28fa7d27b674",
+      "track_id": "6842cec3-9a13-4647-8545-58f5a6fe82e0",
+      "artist_id": null,
+      "artist_slug": "binti",
+      "artist_name_text": "Binti",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": "Binti",
+      "source": "numbered_track_artist_repair_20260714",
+      "confidence": 100,
+      "status": "active",
+      "metadata": {
+        "resolved_by": "text_only",
+        "repair_batch": "numbered_track_artist_repair_20260714",
+        "repair_evidence": "single_existing_artist",
+        "apple_music_album_id": "1089285433",
+        "apple_music_track_id": "1089286848"
+      }
+    },
+    {
+      "id": "32695cfe-3287-4fb1-9d96-666923d64413",
+      "track_id": "a0eafc8e-46d7-4f40-881e-e9b0991c7b8f",
+      "artist_id": null,
+      "artist_slug": "dr-chimano",
+      "artist_name_text": "Dr Chimano",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": "Dr Chimano",
+      "source": "numbered_track_artist_repair_20260714",
+      "confidence": 100,
+      "status": "active",
+      "metadata": {
+        "resolved_by": "text_only",
+        "repair_batch": "numbered_track_artist_repair_20260714",
+        "repair_evidence": "single_existing_artist",
+        "apple_music_album_id": "1615996389",
+        "apple_music_track_id": "1615996390"
+      }
+    },
+    {
+      "id": "df3e2bf3-252f-43be-9a1c-061f3e09f67f",
+      "track_id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+      "artist_id": "66899dc1-c968-4963-9002-9e11a6723dec",
+      "artist_slug": "joefes",
+      "artist_name_text": "Joefes",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 90,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357511"
+      }
+    },
+    {
+      "id": "cef1f6b5-2ede-5ec2-8c8f-9b57c6a8cbe1",
+      "track_id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+      "artist_id": "5c465840-5e43-48f1-b15a-b23847238f1f",
+      "artist_slug": "theluchi",
+      "artist_name_text": "TheLuchi",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357511",
+        "resolved_by": "name_match",
+        "provider_role": "primary_artist"
+      }
+    },
+    {
+      "id": "caac6145-0c17-5ae4-8a8b-3b23e7ecda3e",
+      "track_id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+      "artist_id": "138fa127-9c8b-46c8-b469-06f5f4880e2f",
+      "artist_slug": "unspoken-salaton",
+      "artist_name_text": "Unspoken Salaton",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357511",
+        "resolved_by": "name_match",
+        "provider_role": "primary_artist"
+      }
+    },
+    {
+      "id": "0dd87d89-f823-5656-890c-6ba641145ccb",
+      "track_id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+      "artist_id": "fb5a17ed-d1d5-44d2-8585-4bed02859689",
+      "artist_slug": "iphoolish",
+      "artist_name_text": "Iphoolish",
+      "role": "featured_artist",
+      "is_primary": false,
+      "is_featured": true,
+      "credit_order": 2,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357511",
+        "resolved_by": "name_match",
+        "provider_role": "featured_artist"
+      }
+    },
+    {
+      "id": "706b83d3-0ecb-44f4-8ee0-11307e9e8169",
+      "track_id": "cfdd9175-1869-4767-af83-c5c55454119d",
+      "artist_id": "66899dc1-c968-4963-9002-9e11a6723dec",
+      "artist_slug": "joefes",
+      "artist_name_text": "Joefes",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 90,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357510"
+      }
+    },
+    {
+      "id": "2af8540d-5eff-5ac3-8013-b068e47c8ac0",
+      "track_id": "cfdd9175-1869-4767-af83-c5c55454119d",
+      "artist_id": "5c465840-5e43-48f1-b15a-b23847238f1f",
+      "artist_slug": "theluchi",
+      "artist_name_text": "TheLuchi",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357510",
+        "resolved_by": "name_match",
+        "provider_role": "primary_artist"
+      }
+    },
+    {
+      "id": "58d26751-0778-588c-8c95-9c6c1b9d792d",
+      "track_id": "cfdd9175-1869-4767-af83-c5c55454119d",
+      "artist_id": "138fa127-9c8b-46c8-b469-06f5f4880e2f",
+      "artist_slug": "unspoken-salaton",
+      "artist_name_text": "Unspoken Salaton",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357510",
+        "resolved_by": "name_match",
+        "provider_role": "primary_artist"
+      }
+    },
+    {
+      "id": "e92ff184-ef07-5207-84b1-d8409236b437",
+      "track_id": "cfdd9175-1869-4767-af83-c5c55454119d",
+      "artist_id": "fb5a17ed-d1d5-44d2-8585-4bed02859689",
+      "artist_slug": "iphoolish",
+      "artist_name_text": "Iphoolish",
+      "role": "featured_artist",
+      "is_primary": false,
+      "is_featured": true,
+      "credit_order": 2,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 85,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6783357507",
+        "apple_music_track_id": "6783357510",
+        "resolved_by": "name_match",
+        "provider_role": "featured_artist"
+      }
+    },
+    {
+      "id": "cdb09272-2ff1-4095-bac4-7120ab1ac025",
+      "track_id": "bf07aeb7-8e7d-4092-b819-36cf7b43a1ff",
+      "artist_id": "d79f8f9b-f8fc-4228-ac0a-3c2a144f06bc",
+      "artist_slug": "we-are-nubia",
+      "artist_name_text": "We Are Nubia",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 90,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6766945294",
+        "apple_music_track_id": "6766945295"
+      }
+    },
+    {
+      "id": "2c386671-d6f2-4676-a92f-7da8269da6cd",
+      "track_id": "bf07aeb7-8e7d-4092-b819-36cf7b43a1ff",
+      "artist_id": "8db8504b-5dc7-4af6-bc52-ef55df2d3965",
+      "artist_slug": "xenia-manasseh",
+      "artist_name_text": "Xenia Manasseh",
+      "role": "primary_artist",
+      "is_primary": true,
+      "is_featured": false,
+      "credit_order": 1,
+      "display_credit": null,
+      "source": "apple_music_ingest",
+      "confidence": 90,
+      "status": "active",
+      "metadata": {
+        "apple_music_album_id": "6766945294",
+        "apple_music_track_id": "6766945295"
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "300e9bbe-cd77-4706-addc-31ed83bdc940",
+      "slug": "chocha",
+      "title": "Chocha",
+      "isrc": "QZPYN2373595",
+      "provider": "1700663235",
+      "updated_at": "2026-07-14 11:03:06.174124+00",
+      "credit_pin": "6baef09479cf0eb76a4046b039e0a287deefdc25a15c6ed2409f8290a7126de1",
+      "canonical_artist": "scooby-lincos",
+      "new_artist": "Scooby Lincos",
+      "provider_artist": "1420274109",
+      "source_url": "https://music.apple.com/us/artist/scoobylincos/1420274109",
+      "order": {
+        "scooby-lincos": 1
+      },
+      "old_path": "/tracks/scooby-lincos/chocha"
+    },
+    {
+      "id": "6842cec3-9a13-4647-8545-58f5a6fe82e0",
+      "slug": "njoo",
+      "title": "Njoo",
+      "isrc": "GBLFP1572882",
+      "provider": "1089286848",
+      "updated_at": "2026-07-14 11:03:06.174124+00",
+      "credit_pin": "c7b7f093c76e24fefea86b1d6f603cef4d236c845e8da4e509881b62d587ec70",
+      "canonical_artist": "binti",
+      "new_artist": "Binti",
+      "provider_artist": null,
+      "source_url": "https://music.apple.com/us/album/mahaba-swahili-love-story-vol-1/1089285433",
+      "order": {
+        "binti": 1
+      },
+      "old_path": "/tracks/binti/njoo"
+    },
+    {
+      "id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+      "slug": "boys-mamako-alikukanya-beat",
+      "title": "Boys Mamako Alikukanya (Beat) [feat. Iphoolish]",
+      "isrc": "USA2P2641180",
+      "provider": "6783357511",
+      "updated_at": "2026-10-04 16:42:41.21926+00",
+      "credit_pin": "650f3a3e6ac8a0c403d1b6b686c0922ae47f17d9e052a5e1e2507c4c4f89c53c",
+      "canonical_artist": "joefes",
+      "new_artist": null,
+      "source_url": "https://www.youtube.com/watch?v=VtoG7TwYCY4",
+      "order": {
+        "joefes": 1,
+        "theluchi": 2,
+        "unspoken-salaton": 3,
+        "iphoolish": 4
+      },
+      "old_path": "/tracks/joefes/boys-mamako-alikukanya-beat"
+    },
+    {
+      "id": "a0eafc8e-46d7-4f40-881e-e9b0991c7b8f",
+      "slug": "gynecologue",
+      "title": "Gynecologue",
+      "isrc": "FR0Z50084665",
+      "provider": "1615996390",
+      "updated_at": "2026-07-14 11:03:06.174124+00",
+      "credit_pin": "020fa0fa39357479d1e46557236b8a381cb47ece9e14a8f16d175c004cc1a4df",
+      "canonical_artist": "dr-chimano",
+      "new_artist": "Dr Chimano",
+      "provider_artist": "1270789124",
+      "source_url": "https://music.apple.com/us/artist/dr-chimano/1270789124",
+      "order": {
+        "dr-chimano": 1
+      },
+      "old_path": "/tracks/dr-chimano/gynecologue"
+    },
+    {
+      "id": "bf07aeb7-8e7d-4092-b819-36cf7b43a1ff",
+      "slug": "longo-longo",
+      "title": "Longo Longo",
+      "isrc": "QZHZ32655057",
+      "provider": "6766945295",
+      "updated_at": "2026-06-24 19:44:01.64694+00",
+      "credit_pin": "96ff18e6000f83bbab33c6dcdd6f86278b790b26d367360d072558ce339d4608",
+      "canonical_artist": "we-are-nubia",
+      "new_artist": null,
+      "source_url": "https://music.apple.com/us/album/longo-longo-single/6766945294",
+      "order": {
+        "we-are-nubia": 1,
+        "xenia-manasseh": 2
+      },
+      "old_path": "/tracks/we-are-nubia/longo-longo"
+    },
+    {
+      "id": "cfdd9175-1869-4767-af83-c5c55454119d",
+      "slug": "boys-mamako-alikukanya-vocals",
+      "title": "Boys Mamako Alikukanya (Vocals) [feat. Iphoolish]",
+      "isrc": "USA2P2641179",
+      "provider": "6783357510",
+      "updated_at": "2026-10-04 16:42:41.21926+00",
+      "credit_pin": "726ac2a7c53881c5d4913790a7a5191f75240210a759fdaf2db0c0a907240c41",
+      "canonical_artist": "joefes",
+      "new_artist": null,
+      "source_url": "https://audiomack.com/joefes/album/boys-mamako-alikukanya-4148441",
+      "order": {
+        "joefes": 1,
+        "theluchi": 2,
+        "unspoken-salaton": 3,
+        "iphoolish": 4
+      },
+      "old_path": "/tracks/joefes/boys-mamako-alikukanya-vocals"
+    }
+  ]
+}
