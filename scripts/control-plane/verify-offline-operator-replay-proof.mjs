@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 // Operator-pasted terminal evidence is NEVER represented as GitHub Actions CI.
 export const OFFLINE_OPERATOR_PROOF_MODE="offline_operator_clean_replay_v1";
@@ -28,6 +29,50 @@ const HEX40=/^[0-9a-f]{40}$/;
 const HEX64=/^[0-9a-f]{64}$/;
 const OWNER_RECEIPT=/^https:\/\/github\.com\/bjuta\/wakilisha\/pull\/[1-9][0-9]*#issuecomment-[1-9][0-9]+$/;
 
+// Exact operator acceptance profile for the #1377 continuity adapter.
+// The source was tested in an isolated worktree before its commit was materialized.
+// Synthetic database role/claim tests are not a hosted browser/JWT acceptance.
+export const ROUTE_REPAIR_OFFLINE_PROFILE="seo_route_continuity_repair_v1";
+const ROUTE_REPAIR_MIGRATION="supabase/migrations/20261213105546_registry_seo_route_continuity_repair_v1.sql";
+const ROUTE_REPAIR_SHA="eb8ea46959cfff54693c8c825024f6a8807edda36e0236bac981b617a54ac817";
+const ROUTE_REPAIR_BASE="3db6a8acc160ea814172ebbc8ee20c9687aeeae1";
+const ROUTE_REPAIR_URL="https://github.com/bjuta/wakilisha/pull/1465#issuecomment-7671108847";
+const ROUTE_REPAIR_RUNNER_SHA="93aec8d2db885fdbc050eeea2bf646b44e2f1ebdddea7e71cc3f2b17a465e5a3";
+const ROUTE_REPAIR_MARKERS=Object.freeze(["DISPOSABLE_LEDGER=290", "DISPOSABLE_LEDGER=295", "DISPOSABLE_LEDGER=296", "FIXTURE_AND_ACL=PASS", "UNAUTHORIZED=PASS", "EXPLICIT_APPROVAL=PASS", "STALE_PREIMAGE=PASS", "ATOMIC_ROLLBACK=PASS", "ATOMIC_COMMIT=PASS", "IDEMPOTENT_REPLAY=PASS", "NINE_GOVERNED_OPERATIONS=PASS", "ACTUAL_TYPESCRIPT_ROUTE_PROJECTION=PASS_6_OF_6", "SIX_CASE_RUNTIME_REHEARSAL=PASS", "EXACT_GENERATED_SCHEMA_DELTA=PASS", "DISPOSABLE_CLEANUP=PASS", "WK_ROUTE_REPAIR_DOCKER=PASS"]);
+const ROUTE_REPAIR_FILES=Object.freeze({"scripts/acceptance/seo-route-continuity-repair/fixture.sql": "6d84c99903f27353faffa42d210a4b3480a1a1bdea3121f6c6e98ea0693f3d38", "scripts/acceptance/seo-route-continuity-repair/test.sql": "b8f45aede023f24e778d3f1d2baaf7b7fa729d09d19b8fc00dc757bf56fc8df5", "scripts/acceptance/seo-route-continuity-repair/verify-routes.mjs": "d217c808eab3d839afa07d949a463c40c54f8bfcffa87b0d65af847eaa2a86d1", "scripts/acceptance/seo-route-continuity-repair/fixture.json": "ecfb792042cc1e085eda82b7df529eb0831ec0b5aa73b86678b4af7e41aa6d63", "scripts/acceptance/seo-route-continuity-repair/spec.json": "25a5a98c2bd1dd62c098603fb71ebd272997a3db26dc852b0bb5c62c7e8e4d6e", "scripts/acceptance/seo-route-continuity-repair/schema-audit.cjs": "40d5f626413cde27e4109abce6009b20aab5f26df508762ddb3f4225369bc3c4"});
+function validateRouteRepairOfflineProof({proof,migrationFile,migrationSha256,baseMainSha}){
+  const errors=[];
+  if(!isOfflineOperatorReplayProof(proof)||proof?.proof_profile!==ROUTE_REPAIR_OFFLINE_PROFILE||
+     migrationFile!==ROUTE_REPAIR_MIGRATION||proof?.migration_file!==migrationFile||
+     migrationSha256!==ROUTE_REPAIR_SHA||proof?.migration_sha256!==migrationSha256||
+     baseMainSha!==ROUTE_REPAIR_BASE||proof?.base_main_sha!==baseMainSha)
+    errors.push("route repair offline exact candidate mismatch");
+  if(!HEX40.test(proof?.replay_candidate_head_sha??"")||
+     proof?.candidate_commit_materialized_after_rehearsal!==true||
+     proof?.replay_environment!=="supabase-local-unlinked"||proof?.hosted_preview_used!==false||
+     proof?.production_mutation!==false||proof?.provider_egress!==false||
+     proof?.authenticated_transport!=="synthetic-local-sql-role-and-claims"||proof?.hosted_browser_execution!==false)
+    errors.push("route repair offline isolation and transport mismatch");
+  if(proof?.operator_receipt_url!==ROUTE_REPAIR_URL||proof?.evidence_kind!=="operator_pasted_terminal_output"||
+     !Number.isFinite(Date.parse(proof?.verified_at??""))||proof?.runner_file!=="wk-route-repair-structural-resume.py"||
+     proof?.runner_sha256!==ROUTE_REPAIR_RUNNER_SHA||proof?.local_stack_id!=="wkrr-sb70w63n"||
+     proof?.supabase_cli_version!=="2.121.0")errors.push("route repair operator evidence identity mismatch");
+  if(proof?.github_ci_claimed!==false||proof?.workflow_run_id!=null||proof?.workflow_conclusion!=null||proof?.workflow_event!=null)
+    errors.push("route repair offline proof must not claim GitHub CI");
+  if(!Array.isArray(proof?.operator_reported_markers)||proof.operator_reported_markers.length!==ROUTE_REPAIR_MARKERS.length||
+     !ROUTE_REPAIR_MARKERS.every((m,i)=>proof.operator_reported_markers[i]===m))errors.push("route repair offline markers missing or reordered");
+  if(proof?.baseline_replay!=="pass"||proof?.candidate_apply!=="pass"||proof?.verifier!=="pass"||proof?.cleanup!=="pass"||
+     proof?.baseline_migration_count!==295||proof?.schema_migration_count!==296||proof?.schema_migration_head!=="20261213105546"||
+     !HEX64.test(proof?.schema_types_sha256??"")||proof?.route_count!==6||proof?.verified_operation_count!==9||
+     !HEX64.test(proof?.runtime_receipt_sha256??"")||!HEX64.test(proof?.route_capture_sha256??"")||
+     !HEX64.test(proof?.runtime_result_sha256??"")||!HEX64.test(proof?.operator_log_sha256??""))
+    errors.push("route repair offline runtime or schema evidence missing");
+  const files=proof?.acceptance_files_sha256;
+  if(!files||Object.keys(files).length!==Object.keys(ROUTE_REPAIR_FILES).length||
+     !Object.entries(ROUTE_REPAIR_FILES).every(([f,h])=>files[f]===h))errors.push("route repair offline acceptance fixture identity mismatch");
+  return errors;
+}
+
 function git(args,{allowFailure=false}={}){
   const r=spawnSync("git",args,{encoding:"utf8"});
   if((r.error||r.status!==0)&&!allowFailure)
@@ -44,6 +89,8 @@ export function isOfflineOperatorReplayProof(proof){
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===ROUTE_REPAIR_MIGRATION||proof?.proof_profile===ROUTE_REPAIR_OFFLINE_PROFILE)
+    return validateRouteRepairOfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   const errors=[];
   if(!isOfflineOperatorReplayProof(proof))errors.push("offline proof mode invalid");
   if(proof?.migration_file!==migrationFile ||
@@ -160,6 +207,16 @@ export function validateOfflineOperatorReplayRepositoryState({
     if(changes.status!==0 || changes.stdout.split(/\r?\n/)
        .filter(Boolean).some(line=>!/^A\t(?:supabase\/migrations\/)\d{14}_[\w-]+\.sql$/.test(line)))
       errors.push("historical CI migration set changed non-additively");
+  }
+  if(latest.proof_profile===ROUTE_REPAIR_OFFLINE_PROFILE){
+    for(const [file,digest] of Object.entries(ROUTE_REPAIR_FILES)){
+      const then=git(["show",candidate+":"+file],{allowFailure:true});
+      const now=git(["hash-object",file],{allowFailure:true});
+      const at=git(["rev-parse",candidate+":"+file],{allowFailure:true});
+      if(then.status!==0||at.status!==0||now.status!==0||at.stdout.trim()!==now.stdout.trim()||
+         createHash("sha256").update(then.stdout).digest("hex")!==digest)
+        errors.push("route repair acceptance bytes changed: "+file);
+    }
   }
   const seal=baseline.schemaSeal??{};
   if(seal.mode!==OFFLINE_OPERATOR_SCHEMA_SEAL_MODE ||

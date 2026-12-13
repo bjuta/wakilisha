@@ -181,6 +181,17 @@ describe(
         ...args,migrationSha256:"0".repeat(64),
       })).toContain("offline migration digest mismatch");
     });
+    it("binds the exact #1377 operator proof without relaxing historical offline evidence", () => {
+      const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261213105546_registry_seo_route_continuity_repair_v1.sql.json","utf8"));
+      const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+      expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+      for(const tamper of [
+        {proof_profile:"other"},{migration_sha256:"0".repeat(64)}, {github_ci_claimed:true},
+        {authenticated_transport:"genuine-hosted-jwt"},{operator_reported_markers:proof.operator_reported_markers.slice(1)},
+        {schema_migration_count:295},{verified_operation_count:8},{route_count:5},{acceptance_files_sha256:{}},
+      ])expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,...tamper}})).not.toEqual([]);
+      expect(validateOfflineOperatorReplayProof({...args,migrationFile:"supabase/migrations/20261213105547_other.sql"})).not.toEqual([]);
+    });
     it("selects newest CI replay authority while preserving prior offline evidence", () => {
       const entries=[{path:"245.sql"},{path:"246.sql"}];
       const offline={proof_mode:"offline_operator_clean_replay_v1"};

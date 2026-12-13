@@ -1,0 +1,108 @@
+[
+  {
+    "id": "300e9bbe-cd77-4706-addc-31ed83bdc940",
+    "slug": "chocha",
+    "title": "Chocha",
+    "isrc": "QZPYN2373595",
+    "provider": "1700663235",
+    "updated_at": "2026-07-14 11:03:06.174124+00",
+    "credit_pin": "6baef09479cf0eb76a4046b039e0a287deefdc25a15c6ed2409f8290a7126de1",
+    "canonical_artist": "scooby-lincos",
+    "new_artist": "Scooby Lincos",
+    "provider_artist": "1420274109",
+    "source_url": "https://music.apple.com/us/artist/scoobylincos/1420274109",
+    "order": {
+      "scooby-lincos": 1
+    },
+    "old_path": "/tracks/scooby-lincos/chocha"
+  },
+  {
+    "id": "6842cec3-9a13-4647-8545-58f5a6fe82e0",
+    "slug": "njoo",
+    "title": "Njoo",
+    "isrc": "GBLFP1572882",
+    "provider": "1089286848",
+    "updated_at": "2026-07-14 11:03:06.174124+00",
+    "credit_pin": "c7b7f093c76e24fefea86b1d6f603cef4d236c845e8da4e509881b62d587ec70",
+    "canonical_artist": "binti",
+    "new_artist": "Binti",
+    "provider_artist": null,
+    "source_url": "https://music.apple.com/us/album/mahaba-swahili-love-story-vol-1/1089285433",
+    "order": {
+      "binti": 1
+    },
+    "old_path": "/tracks/binti/njoo"
+  },
+  {
+    "id": "6b8c6cc3-e96d-434b-a1a1-945d7a5fd067",
+    "slug": "boys-mamako-alikukanya-beat",
+    "title": "Boys Mamako Alikukanya (Beat) [feat. Iphoolish]",
+    "isrc": "USA2P2641180",
+    "provider": "6783357511",
+    "updated_at": "2026-10-04 16:42:41.21926+00",
+    "credit_pin": "650f3a3e6ac8a0c403d1b6b686c0922ae47f17d9e052a5e1e2507c4c4f89c53c",
+    "canonical_artist": "joefes",
+    "new_artist": null,
+    "source_url": "https://www.youtube.com/watch?v=VtoG7TwYCY4",
+    "order": {
+      "joefes": 1,
+      "theluchi": 2,
+      "unspoken-salaton": 3,
+      "iphoolish": 4
+    },
+    "old_path": "/tracks/joefes/boys-mamako-alikukanya-beat"
+  },
+  {
+    "id": "a0eafc8e-46d7-4f40-881e-e9b0991c7b8f",
+    "slug": "gynecologue",
+    "title": "Gynecologue",
+    "isrc": "FR0Z50084665",
+    "provider": "1615996390",
+    "updated_at": "2026-07-14 11:03:06.174124+00",
+    "credit_pin": "020fa0fa39357479d1e46557236b8a381cb47ece9e14a8f16d175c004cc1a4df",
+    "canonical_artist": "dr-chimano",
+    "new_artist": "Dr Chimano",
+    "provider_artist": "1270789124",
+    "source_url": "https://music.apple.com/us/artist/dr-chimano/1270789124",
+    "order": {
+      "dr-chimano": 1
+    },
+    "old_path": "/tracks/dr-chimano/gynecologue"
+  },
+  {
+    "id": "bf07aeb7-8e7d-4092-b819-36cf7b43a1ff",
+    "slug": "longo-longo",
+    "title": "Longo Longo",
+    "isrc": "QZHZ32655057",
+    "provider": "6766945295",
+    "updated_at": "2026-06-24 19:44:01.64694+00",
+    "credit_pin": "96ff18e6000f83bbab33c6dcdd6f86278b790b26d367360d072558ce339d4608",
+    "canonical_artist": "we-are-nubia",
+    "new_artist": null,
+    "source_url": "https://music.apple.com/us/album/longo-longo-single/6766945294",
+    "order": {
+      "we-are-nubia": 1,
+      "xenia-manasseh": 2
+    },
+    "old_path": "/tracks/we-are-nubia/longo-longo"
+  },
+  {
+    "id": "cfdd9175-1869-4767-af83-c5c55454119d",
+    "slug": "boys-mamako-alikukanya-vocals",
+    "title": "Boys Mamako Alikukanya (Vocals) [feat. Iphoolish]",
+    "isrc": "USA2P2641179",
+    "provider": "6783357510",
+    "updated_at": "2026-10-04 16:42:41.21926+00",
+    "credit_pin": "726ac2a7c53881c5d4913790a7a5191f75240210a759fdaf2db0c0a907240c41",
+    "canonical_artist": "joefes",
+    "new_artist": null,
+    "source_url": "https://audiomack.com/joefes/album/boys-mamako-alikukanya-4148441",
+    "order": {
+      "joefes": 1,
+      "theluchi": 2,
+      "unspoken-salaton": 3,
+      "iphoolish": 4
+    },
+    "old_path": "/tracks/joefes/boys-mamako-alikukanya-vocals"
+  }
+]
