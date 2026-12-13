@@ -1,0 +1,132 @@
+{
+  "format": 1,
+  "reviewedMain": "4432163c7b3f04d4813b51ceeb325147fd063fd2",
+  "lanes": {
+    "canonical": {
+      "version": "2.107.0",
+      "purpose": "canonical migration/schema/history and existing runtime watch"
+    },
+    "miziziLegacy": {
+      "version": "2.108.0",
+      "purpose": "existing Mizizi Release and Track control planes"
+    },
+    "disposable": {
+      "version": "2.121.0",
+      "purpose": "disposable local acceptance and replay"
+    },
+    "managedSeo": {
+      "version": "3.1.0",
+      "purpose": "governed read-only managed SEO transport"
+    }
+  },
+  "checks": [
+    {
+      "lane": "canonical",
+      "path": ".github/workflows/critical-control-plane.yml",
+      "pattern": "version: {version}",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": ".github/workflows/repository-migration-production-promotion.yml",
+      "pattern": "version: {version}",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": ".github/workflows/public-runtime-watch.yml",
+      "pattern": "supabase@{version} projects api-keys",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": "scripts/control-plane/generate-live-schema.sh",
+      "pattern": "SUPABASE_CLI_VERSION:-{version}",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": "scripts/control-plane/verify-live-schema.sh",
+      "pattern": "SUPABASE_CLI_VERSION:-{version}",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": "scripts/control-plane/verify-live-migration-history.mjs",
+      "pattern": "supabase@{version}",
+      "count": 1
+    },
+    {
+      "lane": "canonical",
+      "path": "scripts/control-plane/record-migration-replay-proof.mjs",
+      "pattern": "\"{version}\";",
+      "count": 1
+    },
+    {
+      "lane": "miziziLegacy",
+      "path": "scripts/control-plane/mizizi-release-production-control-plane.mjs",
+      "pattern": "supabase@{version}",
+      "count": 2
+    },
+    {
+      "lane": "miziziLegacy",
+      "path": "scripts/control-plane/mizizi-track-production-control-plane.mjs",
+      "pattern": "supabase@{version}",
+      "count": 2
+    },
+    {
+      "lane": "disposable",
+      "path": ".github/workflows/mizizi-slice1-disposable-postgres.yml",
+      "pattern": "version: {version}",
+      "count": 2
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/run-terms-schema-and-real-auth-local.sh",
+      "pattern": "supabase@{version}",
+      "count": 1
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/run-terms-schema-and-real-auth-local.sh",
+      "pattern": "\"$(CLI --version)\" = \"{version}\"",
+      "count": 1
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/terms-real-auth-local.mjs",
+      "pattern": "supabase@{version}",
+      "count": 1
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/run-reviewed-distinct-recording-ci.sh",
+      "pattern": "\"$(supabase --version)\" = {version}",
+      "count": 1
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/run-seo-governed-evidence-ci.sh",
+      "pattern": "\"$(supabase --version)\" = {version}",
+      "count": 2
+    },
+    {
+      "lane": "disposable",
+      "path": "scripts/acceptance/terms-real-browser-retirement-local.mjs",
+      "pattern": "supabase@{version}",
+      "count": 1
+    },
+    {
+      "lane": "managedSeo",
+      "path": "scripts/seo/collect-governed-managed-sql.mjs",
+      "pattern": "Expected previously accepted CLI {version}",
+      "count": 1
+    },
+    {
+      "lane": "managedSeo",
+      "path": "scripts/seo/collect-governed-managed-sql.mjs",
+      "pattern": "{regexVersion}(?:\\s|$)/.test(run([\"--version\"]",
+      "count": 1
+    }
+  ]
+}
