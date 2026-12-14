@@ -2,6 +2,7 @@ import type {
   ChartFamily,
   ChartEdition,
   ChartEditionEntry,
+  ChartSourceDepth,
 } from "./types";
 import { TOP100_METHODOLOGY } from "./publicMethodology";
 
@@ -52,6 +53,7 @@ export interface ChartEditionViewModel {
   periodEnd: string;
   totalEntries: number;
   totalArtists: number;
+  sourceCoverage?: ChartSourceDepth[];
   recordingGoverned?: boolean;
   comparisonAvailable?: boolean;
   newEntries: number;
@@ -389,6 +391,7 @@ export function toChartEditionViewModel(
     periodEnd: edition.periodEnd,
     totalEntries: entries.length,
     totalArtists: artists.size,
+    sourceCoverage: edition.sourceCoverage,
     newEntries,
     reEntries,
     recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",

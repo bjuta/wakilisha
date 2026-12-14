@@ -227,6 +227,10 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any,ve
       throw new Reject(400,"charts2_freeze_preflight_bad_request");
     const read=await server.rpc("charts2_recording_freeze_preflight_v2");
     const gate=read.data;
+    if(read.error?.message==="charts2_freeze_receipt_unqualified")
+      throw new Reject(409,"charts2_freeze_receipt_unqualified");
+    if(read.error?.message==="charts2_freeze_recording_authority_invalid")
+      throw new Reject(409,"charts2_freeze_recording_authority_invalid");
     if(read.error||gate?.contract!=="charts2-recording-freeze-preflight/v2"||gate.writer_enabled!==false||gate.can_publish!==false)
       throw new Reject(503,"charts2_recording_freeze_preflight_unavailable");
     const m=gate.manifest;
