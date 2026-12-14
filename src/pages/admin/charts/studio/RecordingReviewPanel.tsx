@@ -14,7 +14,7 @@ import { type EvidenceRow, type Recording, type ReviewedAppearance, type DraftFi
 
 function formatAppearancePoints(row:ReviewedAppearance,coverage:Coverage[]) {
   const units=reviewPriorityUnits([row],coverage);
-  return units===null?"Historical evidence":(units/200).toFixed(2)+" possible points";
+  return !currentReviewAppearances([row],coverage).length?"Historical evidence":units===null?"Points unavailable":(units/200).toFixed(2)+" possible points";
 }
 
 interface RecordingReviewPanelProps {
@@ -82,7 +82,7 @@ export function RecordingReviewPanel({
                       <span className="min-w-0 flex-1">
                     <span className="block font-semibold">Possible match: {SOURCE_LABEL[a.source_key]} #{a.rank}</span>
                       <span className="block text-[12px] text-wk-text-soft">{a.title} · {a.artist??"Artist not supplied"}</span>
-                      <span className="block text-[11px] text-wk-text-muted">{formatAppearancePoints(a,coverage)} possible points</span>
+                      <span className="block text-[11px] text-wk-text-muted">{formatAppearancePoints(a,coverage)} · {DATE(a.observed_at)}</span>
                     </span>
                     </WkCheckbox>
                     {editing&&<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||split||revoke||!preview?.unresolved.some(row=>appearanceKey(row)===appearanceKey(a))}
@@ -117,7 +117,7 @@ export function RecordingReviewPanel({
                   })}
                 </div>}
                 {removedRows.length>0&&<div className="space-y-2 rounded-lg border border-wk-border p-3">
-                  <p className="text-[12px] text-wk-text-muted">Removing {removedRows.length} reviewed appearance(s) corrects the active identity. Earlier decisions remain recorded.</p>
+                  <p className="text-[12px] text-wk-text-muted">You are removing {removedRows.length} reviewed appearance(s). Keep earlier evidence unless you need to correct the recording.</p>
                   {removedRows.map(row=><WkButton key={appearanceKey(row)} type="button" variant="ghost" className="wk-button-sm"
                     disabled={!!busy} onClick={()=>toggleRow(row,true)}>Restore {SOURCE_LABEL[row.source_key]} #{row.rank}</WkButton>)}
                   <WkCheckbox checked={split} disabled={!!busy} onChange={value=>{setSplit(value);setReviewConsent(false);}}>
