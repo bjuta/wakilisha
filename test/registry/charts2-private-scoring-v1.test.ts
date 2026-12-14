@@ -463,7 +463,12 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(STUDIO_PAGE).toContain("Manage Artist Aliases");
     expect(STUDIO_PAGE).toContain('await invokeStudio("studio_save_determination"');
     expect(STUDIO_PAGE).not.toContain('invokeStudio("studio_review_link"');
-    expect(STUDIO_PAGE).toContain("Choose only one source position per recording");
+    expect(STUDIO_PANEL).toContain("Keep earlier receipts. Choose one position per receipt and check the recording.");
+    expect(STUDIO_PANEL).not.toContain("Choose only one source position per recording");
+    expect(STUDIO_PANEL).toContain("draftRows.some(row=>row.receipt_id===a.receipt_id)");
+    expect(STUDIO_PANEL).toContain("draftRows.some(a=>a.receipt_id===row.receipt_id)");
+    expect(STUDIO_PANEL).toContain("reviewPriorityUnits(currentReviewAppearances(draftRows,coverage),coverage)");
+    expect(STUDIO_ROUTE).toContain("savedProviderOwner(row)??null");
     expect(STUDIO_PAGE).toContain("recording_id:editing?.recording_id??null");
     expect(STUDIO_PAGE).toContain("expected_event_id:editing?.id??null");
     expect(STUDIO_PAGE).toContain("pendingSave.current.requestId");
