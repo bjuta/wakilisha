@@ -97,6 +97,21 @@ export function readGovernedPublicHead(doc: Document, pathname: string): Governe
   return readHead(doc, path, Boolean(path && governedArticlePath(path)), true);
 }
 
+// A runtime music schema may describe the successfully loaded public entity,
+// but must never grant indexability or override a verified static graph.
+function runtimeMusicTypes(path: string): readonly string[] {
+  if (/^\/artists\/[^/]+$/.test(path)) return ["Person", "MusicGroup"];
+  if (/^\/tracks\/[^/]+\/[^/]+$/.test(path)) return ["MusicRecording"];
+  if (/^\/releases\/[^/]+\/[^/]+$/.test(path)) return ["MusicAlbum"];
+  if (/^\/playlists\/[^/]+$/.test(path)) return ["MusicPlaylist"];
+  return [];
+}
+
+export function allowRuntimeMusicSchema(doc: Document, pathname: string, search: string, types: readonly string[]): boolean {
+  const path = governedPublicPath(pathname);
+  return Boolean(path && !articlePreview(search) && types.length === 1 && runtimeMusicTypes(path).includes(types[0]) && !readGovernedPublicHead(doc, path));
+}
+
 export function clearGovernedMetadata(doc: Document, preserveRoute?: string): void {
   for (const [attribute, keys] of [["name", META_NAMES], ["property", META_PROPERTIES]] as const) {
     for (const key of keys) doc.head.querySelectorAll(selector(attribute, key)).forEach(el => el.remove());
@@ -110,7 +125,7 @@ export function clearGovernedMetadata(doc: Document, preserveRoute?: string): vo
 }
 
 export function installGovernedArticleHead(doc: Document, head: GovernedArticleHead): void {
-  clearGovernedMetadata(doc, head.path);
+  clearGovernedMetadata(doc, governedArticlePath(head.path) ? head.path : undefined);
   installGovernedBrandIcons(doc);
   doc.title = head.title;
   for (const row of head.metas) {
@@ -130,8 +145,11 @@ export function installGovernedArticleHead(doc: Document, head: GovernedArticleH
   doc.head.appendChild(script);
 }
 
-export function installUnverifiedPublicHead(doc: Document, preview: boolean, article: boolean): void {
-  clearGovernedMetadata(doc);
+export function installUnverifiedPublicHead(doc: Document, preview: boolean, article: boolean, path?: string): void {
+  // Page effects can run before or after PageTitle. Preserve only a same-route
+  // music graph while the accepted static head is absent; preview clears it.
+  const publicPath = path && governedPublicPath(path);
+  clearGovernedMetadata(doc, !preview && !article && publicPath && runtimeMusicTypes(publicPath).length ? publicPath : undefined);
   installGovernedBrandIcons(doc);
   doc.title = preview ? "Preview | WAKILISHA" : article ? "Magazine | WAKILISHA" : "WAKILISHA";
   for (const [name, content] of [["robots", "noindex, nofollow"], ["description", preview ? "Preview." : "WAKILISHA."]]) {

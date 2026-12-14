@@ -1884,7 +1884,7 @@ describe("password-free single-statement SEO acquisition", () => {
 
 // #1377: governed Article head is preserved through the existing metadata owners.
 import { JSDOM } from "jsdom";
-import { governedArticlePath, governedPublicPath, articlePreview, readGovernedArticleHead, readGovernedPublicHead, installGovernedArticleHead, installUnverifiedArticleHead, installUnverifiedPublicHead, clearGovernedMetadata } from "../../src/components/seo/governedArticleHead";
+import { governedArticlePath, governedPublicPath, articlePreview, readGovernedArticleHead, readGovernedPublicHead, installGovernedArticleHead, installUnverifiedArticleHead, installUnverifiedPublicHead, clearGovernedMetadata, allowRuntimeMusicSchema } from "../../src/components/seo/governedArticleHead";
 
 describe("governed search presentation authority", () => {
   const articlePath = "/magazine/album-review-alusa-continua";
@@ -2057,6 +2057,32 @@ describe("governed public head ownership", () => {
     expect(doc.querySelectorAll('#wk-jsonld-primary')).toHaveLength(1);
     expect(readGovernedPublicHead(doc, "/artists/another")).toBeNull();
     expect(readGovernedPublicHead(docFor("/"), path)).toBeNull();
+    // Existing real-browser music contracts depend on runtime data without an
+    // accepted static artifact. Their graph must not promote indexability.
+    expect(allowRuntimeMusicSchema(doc, path, "", ["MusicAlbum"])).toBe(false);
+    const runtime = new JSDOM("<html><head></head></html>").window.document;
+    for (const [route,type] of [["/artists/one","Person"],["/artists/one","MusicGroup"],["/tracks/one/two","MusicRecording"],[path,"MusicAlbum"],["/playlists/one","MusicPlaylist"]]) {
+      expect(allowRuntimeMusicSchema(runtime, route, "", [type])).toBe(true);
+      expect(allowRuntimeMusicSchema(runtime, route, "?preview=private", [type])).toBe(false);
+      expect(allowRuntimeMusicSchema(runtime, route, "", ["Article"])).toBe(false);
+    }
+    expect(allowRuntimeMusicSchema(runtime, "/artists", "", ["Person"])).toBe(false);
+    expect(allowRuntimeMusicSchema(runtime, "/magazine/story", "", ["MusicRecording"])).toBe(false);
+    const script=runtime.createElement("script"); script.type="application/ld+json";
+    script.setAttribute("data-schema-org","true");script.setAttribute("data-schema-org-route",path);
+    script.textContent=JSON.stringify({"@type":"MusicAlbum",name:"Runtime entity"});runtime.head.appendChild(script);
+    const stale=script.cloneNode(true) as HTMLScriptElement;stale.setAttribute("data-schema-org-route","/releases/old/path");runtime.head.appendChild(stale);
+    installUnverifiedPublicHead(runtime,false,false,path);
+    expect(runtime.querySelectorAll('script[data-schema-org="true"]')).toHaveLength(1);
+    expect(runtime.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    expect(runtime.querySelector('link[rel="canonical"]')).toBeNull();
+    expect(runtime.querySelector('#wk-jsonld-primary')).toBeNull();
+    installGovernedArticleHead(runtime,accepted!);
+    expect(runtime.querySelectorAll('script[data-schema-org="true"]')).toHaveLength(0);
+    expect(readGovernedPublicHead(runtime,path)).toEqual(accepted);
+    installUnverifiedPublicHead(runtime,false,false,path);runtime.head.appendChild(script);
+    installUnverifiedPublicHead(runtime,true,false,path);
+    expect(runtime.querySelectorAll('script[data-schema-org="true"]')).toHaveLength(0);
   });
   it("rejects wrong graph identity and duplicate markers; clears stale data for missing or preview heads", () => {
     const doc = docFor();

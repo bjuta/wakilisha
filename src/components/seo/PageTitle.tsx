@@ -576,7 +576,7 @@ export function PageTitle() {
       installGovernedArticleHead(document, initialPublicHead);
       return;
     }
-    installUnverifiedPublicHead(document, preview, Boolean(governedArticlePath(path)));
+    installUnverifiedPublicHead(document, preview, Boolean(governedArticlePath(path)), path);
     if (preview) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8000);

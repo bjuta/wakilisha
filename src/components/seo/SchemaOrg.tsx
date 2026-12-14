@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { governedArticlePath, governedPublicPath, articlePreview } from "./governedArticleHead";
+import { governedArticlePath, governedPublicPath, articlePreview, allowRuntimeMusicSchema } from "./governedArticleHead";
 
 export interface MusicGroupSchema {
   "@type": "MusicGroup";
@@ -283,9 +283,15 @@ export function SchemaOrg({ data }: SchemaOrgProps) {
     const route = window.location.pathname.replace(/\/+$/, "") || "/";
     const publicPath = governedPublicPath(route);
     const items = Array.isArray(data) ? data : [data];
-    // Existing published Article Review is a separate, route-bound graph.
-    // All primary entity graphs belong to the governed static head.
-    if (publicPath && (articlePreview(window.location.search) || !governedArticlePath(route) || items.some(item => item["@type"] === "Article"))) return;
+    // An accepted static graph owns the head. Before materialization, the
+    // already loaded public music entity may retain its route-scoped graph.
+    // This does not write canonical, robots or any other head metadata.
+    if (publicPath) {
+      if (articlePreview(window.location.search)) return;
+      if (governedArticlePath(route)) {
+        if (items.some(item => item["@type"] === "Article")) return;
+      } else if (!allowRuntimeMusicSchema(document, route, window.location.search, items.map(item => item["@type"]))) return;
+    }
     const jsonLd = buildJsonLd(data);
     const script = document.createElement("script");
     script.type = "application/ld+json";

@@ -73,6 +73,89 @@ function validateRouteRepairOfflineProof({proof,migrationFile,migrationSha256,ba
   return errors;
 }
 
+// Exact #1377 author snapshot replay: retained operator-local SQL evidence,
+// not a hosted Preview or a GitHub Actions author-specific test.
+const AUTHOR_OFFLINE_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "seo_snapshot_article_author_paths_v1",
+  "migration_file": "supabase/migrations/20261213200415_seo_snapshot_article_author_paths_v1.sql",
+  "migration_sha256": "837c83ef8874398081a4d2ba284a0190aac779dc3d7e19d8a977d6e7a4e27696",
+  "base_main_sha": "4432163c7b3f04d4813b51ceeb325147fd063fd2",
+  "replay_candidate_head_sha": "3285aa85c9fc58dc1200b17fb14074589c98babf",
+  "candidate_commit_materialized_after_rehearsal": true,
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "production_mutation": false,
+  "production_source_acquisitions": 0,
+  "scheduler_changes": 0,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1469#issuecomment-7688717744",
+  "original_operator_receipt_url": "https://github.com/bjuta/wakilisha/issues/1377#issuecomment-7679583735",
+  "verified_at": "2026-12-13T20:15:19Z",
+  "runner_file": "replay.py",
+  "runner_sha256": "6f7189ba95df658aa04fb5d17e1142b070e56cb90d30054d8e91a0fc5949667f",
+  "runner_archive_sha256": "95f0b475bdfb02cdf371920f4af5e06e019abaa805d1002dea9cd8492fb10d84",
+  "local_stack_id": "wkseo_author_2eca041a07dd",
+  "supabase_cli_version": "2.121.0",
+  "authenticated_transport": "synthetic-local-sql-role-and-claims",
+  "hosted_browser_execution": false,
+  "github_ci_claimed": false,
+  "operator_reported_markers": [
+    "EXACT_CANDIDATE_AND_LOCAL_CLI=PASS",
+    "ISOLATED_EMPTY_DB_START=PASS",
+    "LOCAL_CRON_FENCE=PASS",
+    "HISTORICAL_LOCAL_REPLAY=PASS",
+    "EXACT_LOCAL_LEDGER=290/290",
+    "ACCEPTED_BASELINE_REPLAY=PASS",
+    "EXACT_LOCAL_LEDGER=296/296",
+    "AUTHOR_MIGRATION_REPLAY=PASS",
+    "EXACT_LOCAL_LEDGER=297/297",
+    "SAME_GENERATOR_PUBLIC_EDITORIAL_SCHEMA_UNCHANGED=PASS",
+    "GENERATION_2_RESOLVER_DEFINITION_UNCHANGED=PASS",
+    "EXACT_AUTHOR_RESOLVER_ACL=PASS",
+    "LOCAL_SEO_STATEMENT_ACL_AND_FENCES=PASS",
+    "LOCAL_SEO_STATEMENT_PROJECTION_REPLAY=PASS",
+    "LOCAL_SEO_STATEMENT_CONCURRENT_MEDIA_FENCE=PASS",
+    "LOCAL_SEO_AUTHOR_PERSON_ORGANIZATION_AND_UNLINKED=PASS",
+    "LOCAL_SEO_AUTHOR_SNAPSHOT_AND_TARGET_TAMPER=PASS",
+    "LOCAL_SEO_V1_BUNDLE_PARITY=PASS",
+    "LOCAL_SEO_STATEMENT_CLONE_CLEANUP=PASS",
+    "LOCAL_STATEMENT_AND_AUTHOR_VERIFIER=PASS",
+    "EXACT_LOCAL_LEDGER=297/297",
+    "LOCAL_CLEANUP=PASS",
+    "WK_DISPOSABLE_AUTHOR_SQL_REPLAY=PASS",
+    "PRODUCTION_MUTATIONS=0",
+    "PRODUCTION_SOURCE_ACQUISITIONS=0",
+    "SCHEDULER_CHANGES=0",
+    "PROTECTED_CI_ACCEPTANCE=NOT_CLAIMED"
+  ],
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "baseline_migration_count": 296,
+  "schema_migration_count": 297,
+  "schema_migration_head": "20261213200415",
+  "schema_types_sha256": "bb16661a6cb437936653e079db7f1a2a1a04de8c8669574188c95a8175d75dc1",
+  "generated_public_editorial_schema_unchanged": true,
+  "generation_2_resolver_unchanged": true,
+  "verifier_file": "scripts/acceptance/verify-seo-managed-statement-ci.mjs",
+  "committed_verifier_git_blob_sha": "6fe2ae56c017e675a704471f7ca319454ae15f79",
+  "local_verifier_adaptation": true
+};
+function validateAuthorOfflineProof({proof,migrationFile,migrationSha256,baseMainSha}) {
+  const expected=AUTHOR_OFFLINE_EXPECTED;
+  const errors=[];
+  if(migrationFile!==expected.migration_file || migrationSha256!==expected.migration_sha256 || baseMainSha!==expected.base_main_sha)
+    errors.push("author offline exact migration/base mismatch");
+  for(const [key,value] of Object.entries(expected)) {
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value)) errors.push("author offline retained evidence mismatch: "+key);
+  }
+  if(proof?.workflow_run_id!=null || proof?.workflow_conclusion!=null || proof?.workflow_event!=null || proof?.preview_project_ref!=null || proof?.preview_branch_id!=null)
+    errors.push("author offline receipt must not claim hosted Preview or GitHub CI");
+  return errors;
+}
+
 function git(args,{allowFailure=false}={}){
   const r=spawnSync("git",args,{encoding:"utf8"});
   if((r.error||r.status!==0)&&!allowFailure)
@@ -89,6 +172,8 @@ export function isOfflineOperatorReplayProof(proof){
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===AUTHOR_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===AUTHOR_OFFLINE_EXPECTED.proof_profile)
+    return validateAuthorOfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===ROUTE_REPAIR_MIGRATION||proof?.proof_profile===ROUTE_REPAIR_OFFLINE_PROFILE)
     return validateRouteRepairOfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   const errors=[];
@@ -207,6 +292,18 @@ export function validateOfflineOperatorReplayRepositoryState({
     if(changes.status!==0 || changes.stdout.split(/\r?\n/)
        .filter(Boolean).some(line=>!/^A\t(?:supabase\/migrations\/)\d{14}_[\w-]+\.sql$/.test(line)))
       errors.push("historical CI migration set changed non-additively");
+  }
+  if(latest.proof_profile===AUTHOR_OFFLINE_EXPECTED.proof_profile){
+    const expected=AUTHOR_OFFLINE_EXPECTED;
+    const added=git(["diff","--name-status",mergeBase,candidate,"--","supabase/migrations"],{allowFailure:true});
+    if(added.status!==0||added.stdout.trim()!=="A\t"+expected.migration_file)
+      errors.push("author offline baseline migrations changed");
+    const migrationDrift=git(["diff","--name-only",candidate,"HEAD","--","supabase/migrations"],{allowFailure:true});
+    if(migrationDrift.status!==0||migrationDrift.stdout.trim())errors.push("author offline replay ledger bytes changed after acceptance");
+    const verifierAt=git(["rev-parse",candidate+":"+expected.verifier_file],{allowFailure:true});
+    const verifierNow=git(["hash-object",expected.verifier_file],{allowFailure:true});
+    if(verifierAt.status!==0||verifierNow.status!==0||verifierAt.stdout.trim()!==expected.committed_verifier_git_blob_sha||verifierNow.stdout.trim()!==expected.committed_verifier_git_blob_sha)
+      errors.push("author offline committed statement verifier changed after acceptance");
   }
   if(latest.proof_profile===ROUTE_REPAIR_OFFLINE_PROFILE){
     for(const [file,digest] of Object.entries(ROUTE_REPAIR_FILES)){
