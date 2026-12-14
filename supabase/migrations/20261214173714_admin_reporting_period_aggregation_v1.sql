@@ -32,7 +32,13 @@ begin
  and (not p_clean or not (coalesce(e.context->'analytics_is_internal'='true'::jsonb,false)
    or lower(coalesce(case when jsonb_typeof(e.context->'analytics_traffic_type')='string' then btrim(e.context->'analytics_traffic_type' #>> '{}') end,''))='internal'))
 ), traffic_keys as materialized (
+ -- Known external HTTPS authorities with a literal path delimiter cannot
+ -- match the private-host classifier. All other forms use the existing parser.
  select distinct original_url,hostname,raw_url,canonical_url from period_rows where p_clean
+ and not (hostname in ('','wakilisha.africa','www.wakilisha.africa')
+ and (starts_with(btrim(original_url),'https://wakilisha.africa/') or starts_with(btrim(original_url),'https://www.wakilisha.africa/'))
+ and (raw_url='' or (starts_with(raw_url,'https://wakilisha.africa/') or starts_with(raw_url,'https://www.wakilisha.africa/')))
+ and (canonical_url='' or (starts_with(canonical_url,'https://wakilisha.africa/') or starts_with(canonical_url,'https://www.wakilisha.africa/'))))
 ), internal_keys as materialized (
  select k.* from traffic_keys k
  where exists(select 1 from unnest(array[k.hostname,substring(btrim(k.original_url) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)'),
@@ -68,16 +74,38 @@ begin
  coalesce(nullif(coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,landing_url}')='string' then btrim(context #> '{attribution,current,landing_url}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,landing_url}')='string' then btrim(context #> '{attribution,first_touch,landing_url}' #>> '{}') else '' end,''),''),''),nullif(case when jsonb_typeof(context->'raw_page_url')='string' then btrim(context->'raw_page_url' #>> '{}') else '' end,''),page_url) as landing_url,coalesce(r.domain,'') as raw_referrer_domain from events e left join referrer_domains r on r.referrer=e.referrer
 ), attribution_totals as (
  select count(*) filter(where source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'') as attributed_events,count(*) filter(where event_name='page_view' and (source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'')) as attributed_views,count(distinct session_id) filter(where source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'') as attributed_sessions from attribution_rows
-), attribution_session_groups as (
- select source,medium,campaign,content,referrer_domain,session_id,count(*) as events,
- count(*) filter(where event_name='page_view') as "pageViews",
- count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
- count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents"
- from attribution_rows group by 1,2,3,4,5,6
 ), bucket_groups as (
- select bucket.kind,bucket.label,sum(a.events)::bigint as events,sum(a."pageViews")::bigint as "pageViews",
- sum(a.signups)::bigint as signups,sum(a."shareEvents")::bigint as "shareEvents",count(distinct a.session_id) as sessions
-  from attribution_session_groups a cross join lateral(values ('sources',coalesce(nullif(a.source,''),'unknown')),('mediums',coalesce(nullif(a.medium,''),'unknown')),('campaigns',coalesce(nullif(a.campaign,''),'unknown')),('contents',coalesce(nullif(a.content,''),'unknown')),('referrers',coalesce(nullif(a.referrer_domain,''),'direct'))) bucket(kind,label) group by 1,2
+ -- Group each dimension directly; no fivefold lateral row expansion or
+ -- six-column session tuple sort. Distinct sessions remain exact per bucket.
+ select 'sources'::text as kind,coalesce(nullif(source,''),'unknown') as label,
+ count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct session_id) as sessions
+ from attribution_rows group by 2
+ union all
+ select 'mediums'::text as kind,coalesce(nullif(medium,''),'unknown') as label,
+ count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct session_id) as sessions
+ from attribution_rows group by 2
+ union all
+ select 'campaigns'::text as kind,coalesce(nullif(campaign,''),'unknown') as label,
+ count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct session_id) as sessions
+ from attribution_rows group by 2
+ union all
+ select 'contents'::text as kind,coalesce(nullif(content,''),'unknown') as label,
+ count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct session_id) as sessions
+ from attribution_rows group by 2
+ union all
+ select 'referrers'::text as kind,coalesce(nullif(referrer_domain,''),'direct') as label,
+ count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct session_id) as sessions
+ from attribution_rows group by 2
 ), bucket_ranked as (select g.*,coalesce(round(g.events*100.0/nullif(c.total_events,0)),0) as percentage,row_number() over(partition by kind order by g.events desc,label) as rn from bucket_groups g cross join totals c),
  bucket_json as (select kind,jsonb_agg(to_jsonb(r)-'kind'-'rn' order by events desc,label) as rows from bucket_ranked r where rn<=20 group by kind),
  landing as (select landing_url as page_url,coalesce(nullif((array_agg(source order by created_at,id))[1],''),'unknown') as source,coalesce(nullif((array_agg(campaign order by created_at,id))[1],''),'unknown') as campaign,count(*) as "pageViews",count(distinct session_id) as sessions from attribution_rows where event_name='page_view' group by 1 order by "pageViews" desc,1 limit 20),
