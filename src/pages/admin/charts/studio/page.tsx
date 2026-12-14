@@ -703,7 +703,7 @@ export default function ChartsStudioPage() {
         </span>
       </div>
       {!loading&&partialMdundo&&<WkSurface role="status" className="p-3 text-[12px] text-wk-text-muted">
-        Mdundo: {partialMdundo.observed_depth}/{partialMdundo.expected_depth} verified positions. The final {partialMdundo.expected_depth-partialMdundo.observed_depth} positions are unavailable. No rankings or scores are invented. Source coverage qualification is not freeze or publication approval.
+        Mdundo: {partialMdundo.observed_depth}/{partialMdundo.expected_depth} verified positions. The final {partialMdundo.expected_depth-partialMdundo.observed_depth} positions are unavailable. We do not invent rankings or scores. Source coverage qualification is not freeze or publication approval.
       </WkSurface>}
       {!loading&&preview&&depthQualification.state==="hold"&&<WkSurface role="status" className="p-3 text-[12px] text-wk-warning">
         Source coverage is incomplete or unqualified for a new private freeze. Check the Sources tab.
