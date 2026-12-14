@@ -246,11 +246,104 @@ export function isOfflineOperatorReplayProof(proof){
   return proof?.proof_mode===OFFLINE_OPERATOR_PROOF_MODE;
 }
 
+// #1471: exact two-migration offline proof, independently checked against
+// the frozen candidate. No claim of hosted generator formatting or CI.
+const REPORTING1471_OFFLINE_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "admin_reporting_reliability_1471_v1",
+  "base_main_sha": "35e869241b56c44913b8372c890dc4e859f7c198",
+  "replay_candidate_head_sha": "0dc5a74efec1540bccddda709d36028ae63ed2d3",
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "hosted_browser_execution": false,
+  "production_mutation": false,
+  "github_ci_claimed": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1476#issuecomment-7713640182",
+  "original_operator_receipt_url": "https://github.com/bjuta/wakilisha/issues/1471#issuecomment-7713630181",
+  "runtime_receipt_url": "https://github.com/bjuta/wakilisha/issues/1471#issuecomment-7713514636",
+  "verified_at": "2026-12-14T20:56:44Z",
+  "runner_file": "WAKILISHA-1471-final-schema-only.sh",
+  "runner_sha256": "7e15f7647a28e3790e7ad641265ab9a4b910d16eb4b08a5bbaa03536611a9fdf",
+  "local_stack_id": "wk1471seal_ded466e5f206",
+  "runtime_stack_id": "wk1471final_490a5743cd7f",
+  "supabase_cli_version": "2.121.0",
+  "schema_generator_version": "2.107.0",
+  "node_major": 22,
+  "authenticated_transport": "genuine-local-jwt-edge-and-chromium",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "wrapper_exit_status": 1,
+  "wrapper_stop_phase": "RUNTIME_STACK_CLEANUP",
+  "checkout_housekeeping": "pending_at_receipt",
+  "baseline_migration_count": 299,
+  "schema_migration_count": 301,
+  "schema_migration_head": "20261214183830",
+  "schema_types_sha256": "eae15ced83e68a69158a02999cd37db1b2182c70813fdc86435cecaa96485170",
+  "generated_baseline_types_sha256": "247a1a9aa54cd8c038126d9ff69d8c66ca525924f30250e8e80e15bae3701f7f",
+  "generated_candidate_types_sha256": "04184dfb86f1b59efcbb8554e7f04f65f8e2c3de654a289debb96622c96b9854",
+  "hosted_schema_generator_format_parity": "UNVERIFIED_LOCAL_DELTA_ONLY",
+  "paired_migration_sha256": {
+    "supabase/migrations/20261214173714_admin_reporting_period_aggregation_v1.sql": "99a913e148a7fd7678d1d566c2c478cfa4b15053bcf187dbe6fcf73c3dbaf7b3",
+    "supabase/migrations/20261214183830_admin_reporting_refresh_authority_v1.sql": "527c21e5e2fb61f05834bda6b2da5e4210a8e3b6af5d9f1a6bc61d82070405db"
+  },
+  "google_provider_receipt": "not_tested",
+  "ga4_provider_receipt": "not_tested",
+  "scheduler_activation": "held",
+  "operator_reported_markers": [
+    "EXACT_TESTED_SOURCE_COMMITTED=PASS",
+    "RETAINED_RUNTIME_EVIDENCE=PASS",
+    "EXACT_301_MIGRATION_BYTES=PASS",
+    "FRESH_SCHEMA_CRON_DISABLED=PASS",
+    "EXACT_FRESH_MIGRATION_LEDGER=299/299",
+    "EXACT_FRESH_MIGRATION_LEDGER=301/301",
+    "FRESH_REPORTING_FUNCTIONS_AND_ACL_MATCH_RUNTIME=PASS",
+    "WK_1471_FINAL_GENERATED_SCHEMA_DELTA=PASS",
+    "EXACT_COMMITTED_SCHEMA_DELTA=PASS",
+    "FRESH_SCHEMA_STACK_CLEANUP=PASS",
+    "RETAINED_RUNTIME_STACK_CLEANUP=PASS",
+    "PRODUCTION_MUTATIONS=0"
+  ]
+};
+const REPORTING1471_MIGRATIONS=Object.keys(REPORTING1471_OFFLINE_EXPECTED.paired_migration_sha256);
+const REPORTING1471_EVIDENCE_FILES=new Set(["scripts/control-plane/verify-offline-operator-replay-proof.mjs","test/control-plane/migration-replay-contract.test.ts","docs/engineering/live-schema-baseline.json","docs/engineering/replay-proofs/20261214173714_admin_reporting_period_aggregation_v1.sql.json","docs/engineering/replay-proofs/20261214183830_admin_reporting_refresh_authority_v1.sql.json"]);
+function validateReporting1471OfflineProof({proof,migrationFile,migrationSha256,baseMainSha}){
+  const expected=REPORTING1471_OFFLINE_EXPECTED;
+  const errors=[];
+  if(!REPORTING1471_MIGRATIONS.includes(migrationFile)||proof?.migration_file!==migrationFile||
+    migrationSha256!==expected.paired_migration_sha256[migrationFile]||
+    proof?.migration_sha256!==migrationSha256||baseMainSha!==expected.base_main_sha)
+    errors.push("reporting offline exact migration/base mismatch");
+  for(const [key,value] of Object.entries(expected)){
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value))
+      errors.push("reporting offline retained evidence mismatch: "+key);
+  }
+  if(proof?.workflow_run_id!=null||proof?.workflow_conclusion!=null||proof?.workflow_event!=null||
+     proof?.preview_project_ref!=null||proof?.preview_branch_id!=null)
+    errors.push("reporting offline receipt must not claim hosted Preview or GitHub CI");
+  return errors;
+}
+export function validateReporting1471OfflinePair(changedActive,proofs){
+  const expected=REPORTING1471_OFFLINE_EXPECTED;
+  const errors=[];
+  if(JSON.stringify(changedActive.map(e=>[e.status,e.path]))!==JSON.stringify(REPORTING1471_MIGRATIONS.map(p=>["A",p])))
+    errors.push("reporting offline replay requires exactly the two added migrations in order");
+  for(const file of REPORTING1471_MIGRATIONS){
+    errors.push(...validateReporting1471OfflineProof({proof:proofs.get(file),migrationFile:file,
+      migrationSha256:expected.paired_migration_sha256[file],baseMainSha:expected.base_main_sha}));
+  }
+  return errors;
+}
+
 // Validates the declared operator receipt against the migration; not an
 // independent attestation that the operator actually executed the tests.
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(REPORTING1471_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===REPORTING1471_OFFLINE_EXPECTED.proof_profile)
+    return validateReporting1471OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===CHARTS1472_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===CHARTS1472_OFFLINE_EXPECTED.proof_profile)
     return validateCharts1472OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===AUTHOR_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===AUTHOR_OFFLINE_EXPECTED.proof_profile)
@@ -318,7 +411,32 @@ export function validateOfflineOperatorReplayRepositoryState({
     entry.status!=="D" && isOfflineOperatorReplayProof(proofs.get(entry.path)));
   const latestEntry=changedActive.at(-1);
   const latest=proofs.get(latestEntry?.path);
-  if(offline.length!==1 || !isOfflineOperatorReplayProof(latest)){
+  const reporting=latest?.proof_profile===REPORTING1471_OFFLINE_EXPECTED.proof_profile;
+  if(reporting){
+    errors.push(...validateReporting1471OfflinePair(changedActive,proofs));
+    if(offline.length!==2)errors.push("reporting requires both offline receipts");
+    if(errors.length)return errors;
+    const frozen=REPORTING1471_OFFLINE_EXPECTED.replay_candidate_head_sha;
+    const added=git(["diff","--name-status",mergeBase,frozen,"--","supabase/migrations"],{allowFailure:true});
+    if(added.status!==0||added.stdout.trim()!==REPORTING1471_MIGRATIONS.map(p=>"A\t"+p).join("\n"))
+      errors.push("reporting offline baseline migrations changed");
+    // This receipt seals the entire tested product tree. Only the known
+    // receipt, baseline and verifier/test files may be added/edited afterward.
+    const drift=git(["diff","--name-only",frozen,"--"],{allowFailure:true});
+    if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(p=>!REPORTING1471_EVIDENCE_FILES.has(p)))
+      errors.push("reporting source or migration bytes changed after acceptance");
+    const committedDrift=git(["diff","--name-only",frozen,"HEAD","--"],{allowFailure:true});
+    if(committedDrift.status!==0||committedDrift.stdout.split(/\r?\n/).filter(Boolean).some(p=>!REPORTING1471_EVIDENCE_FILES.has(p)))
+      errors.push("reporting committed candidate changed after acceptance");
+    for(const file of REPORTING1471_MIGRATIONS){
+      const at=git(["rev-parse",frozen+":"+file],{allowFailure:true});
+      const now=git(["hash-object",file],{allowFailure:true});
+      const bytes=git(["show",frozen+":"+file],{allowFailure:true});
+      if(at.status!==0||now.status!==0||at.stdout.trim()!==now.stdout.trim()||bytes.status!==0||
+        createHash("sha256").update(bytes.stdout).digest("hex")!==REPORTING1471_OFFLINE_EXPECTED.paired_migration_sha256[file])
+        errors.push("reporting offline migration bytes changed: "+file);
+    }
+  }else if(offline.length!==1 || !isOfflineOperatorReplayProof(latest)){
     errors.push("offline proof must bind one latest changed active migration");
     return errors;
   }
