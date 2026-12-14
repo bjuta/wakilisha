@@ -1,3 +1,4 @@
+import { charts2SourceDepthQualification, charts2SourceSetCoverage } from "../../supabase/functions/_shared/charts2-source-depth-policy.mjs";
 import { buildEligibilityChanges, recordingDraftKey, planExistingRecordingAttachment, type ReviewedAppearance, type Preview } from "../../src/pages/admin/charts/studio/studioModel";
 import {describe,expect,it} from "vitest";
 import {inspectCharts2FrozenEditionProjectionV1,inspectCharts2RecordingEditionProjectionV2} from "../../supabase/functions/_shared/charts2-publication-bridge-v1.mjs";
@@ -909,6 +910,16 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(v2.entries[0]).toMatchObject({track_title:"Reviewed song 0",artist_name:"Reviewed artist",canonical_track_id:null,track_slug:null,score_points:"20.00"});
     expect(v2.can_stage).toBe(false); expect(v2.can_publish).toBe(false);
     expect(v2.coverage.reduce((n,c)=>n+c.observed_depth,0)).toBe(600);
+    const partial=structuredClone(v2Fixture);
+    const manifest=partial.freeze.closure_manifest;
+    const md=manifest.receipts.find(row=>row.source_key==="mdundo_ke")!;
+    md.observed_depth=98;md.observed_status="partial_depth";
+    manifest.disclosure.sources.find(row=>row.source_key==="mdundo_ke")!.unresolved=98;
+    manifest.disclosure.unresolved_appearances=498;
+    partial.freeze.unresolved_observations=498;
+    const projected=inspectCharts2RecordingEditionProjectionV2(partial);
+    expect(projected.entries).toEqual(v2.entries);
+    expect(projected.coverage.reduce((n,c)=>n+c.observed_depth,0)).toBe(598);
     expect(JSON.stringify(v2)).not.toMatch(/review_note|evidence_url|provider_track_id|original_sha256|determination_event_id|frozen_by|assertions/);
     const rejectV2=(mutate:(x:any)=>void,reason:string)=>{
       const f=structuredClone(v2Fixture);mutate(f);
@@ -933,4 +944,33 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
     expect(contract).not.toContain("supabase.functions.invoke");
   });
 
+});
+
+
+describe("bounded Mdundo edition depth qualification",()=>{
+  it("admits only 98, 99 or 100 Mdundo positions at the existing score scale",()=>{
+    for(const depth of [98,99,100]){
+      const receipts=fullReceipts().map(row=>row.source_key==="mdundo_ke"?{...row,observations:row.observations.slice(0,depth),observed_depth:depth,observed_status:depth===100?"succeeded":"partial_depth"}:row);
+      expect(charts2SourceSetCoverage(receipts)).toEqual({state:depth===100?"complete":"qualified_partial",expectedTotal:600,observedTotal:500+depth});
+      const actual=score(receipts,[link("mdundo_ke",98,123)]);
+      expect(actual.candidates).toEqual(score(fullReceipts(),[link("mdundo_ke",98,123)]).candidates);
+      expect(actual.candidates[0].score_units).toBe(150);
+    }
+  });
+  it("rejects other-source shortfalls, excessive missingness and status mismatch",()=>{
+    const rows=fullReceipts();const md=rows[1];
+    for(const row of [{...md,observed_depth:97,observed_status:"partial_depth"},
+      {...md,observed_depth:98,observed_status:"succeeded"},
+      {...md,observed_depth:100,observed_status:"partial_depth"},
+      {...rows[0],observed_depth:99,observed_status:"partial_depth"},
+      {...rows[4],observed_depth:199,observed_status:"partial_depth"}]){
+      expect(charts2SourceDepthQualification(row)).toBe("hold");
+    }
+    expect(charts2SourceSetCoverage(rows.slice(1)).state).toBe("hold");
+    expect(charts2SourceSetCoverage([...rows.slice(0,4),rows[0]]).state).toBe("hold");
+  });
+  it("continues to reject internal rank gaps in the scorer",()=>{
+    const rows=fullReceipts().map(row=>row.source_key==="mdundo_ke"?{...row,observations:row.observations.filter(o=>o.rank!==50&&o.rank!==100),observed_depth:98,observed_status:"partial_depth"}:row);
+    expect(()=>score(rows)).toThrow("charts2_scoring_rank_gap");
+  });
 });

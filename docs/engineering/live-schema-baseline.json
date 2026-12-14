@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-13T20:15:19Z",
+  "generatedAt": "2026-12-14T10:56:56.058578+00:00",
   "typesSha256": "bb16661a6cb437936653e079db7f1a2a1a04de8c8669574188c95a8175d75dc1",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 297,
-  "latestMigration": "20261213200415_seo_snapshot_article_author_paths_v1.sql",
+  "migrationCount": 298,
+  "latestMigration": "20261214091404_charts2_qualified_source_depth_v1.sql",
   "schemaSeal": {
     "mode": "offline_operator",
     "sourceProjectRef": "unlinked-local-operator",
-    "baseMainSha": "4432163c7b3f04d4813b51ceeb325147fd063fd2",
-    "replayCandidateHeadSha": "3285aa85c9fc58dc1200b17fb14074589c98babf",
-    "operatorReceiptUrl": "https://github.com/bjuta/wakilisha/pull/1469#issuecomment-7688717744",
-    "migrationHead": "20261213200415"
+    "baseMainSha": "ce57f302817f5c06fb713c7872b31ee4ab96b52a",
+    "replayCandidateHeadSha": "2c8da22529b149bd76f9e3f74d45f21db82abe9a",
+    "operatorReceiptUrl": "https://github.com/bjuta/wakilisha/pull/1473#issuecomment-7696456212",
+    "migrationHead": "20261214091404"
   }
 }

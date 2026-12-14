@@ -713,29 +713,37 @@ $charts2_origin_neutral_acceptance$;
 -- Cumulative Gate 3: the browser cannot execute private writers. The service
 -- gateway is the only workflow transport. This is the same existing verifier.
 SAVEPOINT wk_projection_fixture;
+-- Default preserves the existing full-depth proof; optional local acceptance
+-- repeats the same guarded stage/publish/read/withdraw path at depths 98/99.
+\if :{?wkcharts_mdundo_depth}
+SELECT set_config('charts2.ci_mdundo_depth', :'wkcharts_mdundo_depth', true);
+\endif
 -- Rollback-only synthetic rows. Run only inside caller's outer transaction.
 -- Both synthetic editions are published through the actual guarded workflow.
 -- Neither is evidence of a real public release outside this rollback-only proof.
 CREATE FUNCTION pg_temp.wk_projection_fixture_freeze(p_actor uuid,p_obs timestamptz,p_variant integer,p_prior uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $fixture$
 DECLARE r jsonb; receipts jsonb; sources jsonb; ranks jsonb; manifest jsonb; fid uuid; native_day date;
+ mdundo_depth int:=CASE WHEN p_variant=1 THEN coalesce(nullif(current_setting('charts2.ci_mdundo_depth',true),''),'100')::int ELSE 100 END;
 BEGIN
+ IF mdundo_depth NOT BETWEEN 98 AND 100 THEN RAISE EXCEPTION 'projection_fixture_invalid_mdundo_depth'; END IF;
  native_day:=(p_obs AT TIME ZONE 'UTC')::date-((extract(isodow from p_obs AT TIME ZONE 'UTC')::int+3)%7);
  IF native_day=(p_obs AT TIME ZONE 'UTC')::date THEN native_day:=native_day-7; END IF;
  SELECT jsonb_agg(jsonb_build_object('source_key',src,'receipt_id',gen_random_uuid(),'observed_at',p_obs,
     'provider_week_ending_date',CASE WHEN src='youtube_ke' THEN to_jsonb(native_day) ELSE 'null'::jsonb END,
     'provider_updated_at',null,'native_period_authority',CASE WHEN src='youtube_ke' THEN 'provider_native' ELSE 'unknown' END) ORDER BY src)
  INTO r FROM unnest(ARRAY['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke']) x(src);
- SELECT jsonb_agg(jsonb_build_object('id',v->>'receipt_id','expected_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END,'observed_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END) ORDER BY v->>'source_key'),
- jsonb_agg(jsonb_build_object('source_key',v->>'source_key','resolved',CASE WHEN v->>'source_key'='apple_ke' THEN 100 ELSE 0 END,'excluded',0,'unresolved',CASE WHEN v->>'source_key'='apple_ke' THEN 0 WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END) ORDER BY v->>'source_key') INTO receipts,sources FROM jsonb_array_elements(r) x(v);
+ SELECT jsonb_agg(jsonb_build_object('id',v->>'receipt_id','expected_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 ELSE 100 END,'observed_depth',CASE WHEN v->>'source_key'='shazam_ke' THEN 200 WHEN v->>'source_key'='mdundo_ke' THEN mdundo_depth ELSE 100 END,
+ 'observed_status',CASE WHEN v->>'source_key'='mdundo_ke' AND mdundo_depth<100 THEN 'partial_depth' ELSE 'succeeded' END) ORDER BY v->>'source_key'),
+ jsonb_agg(jsonb_build_object('source_key',v->>'source_key','resolved',CASE WHEN v->>'source_key'='apple_ke' THEN 100 ELSE 0 END,'excluded',0,'unresolved',CASE WHEN v->>'source_key'='apple_ke' THEN 0 WHEN v->>'source_key'='shazam_ke' THEN 200 WHEN v->>'source_key'='mdundo_ke' THEN mdundo_depth ELSE 100 END) ORDER BY v->>'source_key') INTO receipts,sources FROM jsonb_array_elements(r) x(v);
  WITH identity_at_rank AS (SELECT n,CASE WHEN p_variant=1 AND n=1 THEN 2 WHEN p_variant=1 AND n=2 THEN 1 WHEN p_variant=1 AND n=99 THEN 101 WHEN p_variant=1 AND n=100 THEN 102 ELSE n END rid FROM generate_series(1,100) x(n))
  SELECT jsonb_agg(jsonb_build_object('position',n,'recording_id',md5('wk-local-projection-synthetic-'||rid)::uuid,'track_id',null,'score_units',(101-n)*40,'source_count',1,
  'recording',jsonb_build_object('recording_id',md5('wk-local-projection-synthetic-'||rid)::uuid,'assertions',jsonb_build_array(jsonb_build_object('field','title','value','Synthetic recording '||rid),jsonb_build_object('field','artist_display','value','Synthetic, reviewed artist credit')))) ORDER BY n) INTO ranks FROM identity_at_rank;
  manifest:=jsonb_build_object('closure_policy_version','charts2-governed-editorial-closure-v1','can_publish',false,'source_receipts',r,'ranking',ranks,'receipts',receipts,
  'methodology',jsonb_build_object('rule_set',jsonb_build_object('weights',jsonb_build_object('youtube_ke',30,'mdundo_ke',25,'apple_ke',20,'audiomack_ke',15,'shazam_ke',10))),
- 'disclosure',jsonb_build_object('conflicts',0,'unresolved_appearances',500,'sources',sources));
+ 'disclosure',jsonb_build_object('conflicts',0,'unresolved_appearances',400+mdundo_depth,'sources',sources));
  INSERT INTO platform_private.charts2_private_freezes_v1(methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest,previous_freeze_id)
- VALUES('consumption_led_cultural_presence_v1','charts2-private-ordinal-determination-v2',encode(extensions.digest(manifest::text,'sha256'),'hex'),encode(extensions.digest(ranks::text,'sha256'),'hex'),r,ranks,500,p_actor,manifest,p_prior) RETURNING id INTO fid;
+ VALUES('consumption_led_cultural_presence_v1','charts2-private-ordinal-determination-v2',encode(extensions.digest(manifest::text,'sha256'),'hex'),encode(extensions.digest(ranks::text,'sha256'),'hex'),r,ranks,400+mdundo_depth,p_actor,manifest,p_prior) RETURNING id INTO fid;
  RETURN fid;
 END $fixture$;
 
@@ -743,6 +751,7 @@ DO $proof$
 DECLARE owner_id uuid:=gen_random_uuid(); owner_session uuid:=gen_random_uuid(); other_id uuid:=gen_random_uuid(); other_session uuid:=gen_random_uuid(); reader_id uuid:=gen_random_uuid();
  f platform_private.charts2_private_freezes_v1%rowtype; prior_f platform_private.charts2_private_freezes_v1%rowtype;
  current_id uuid; prior_id uuid; duplicate_id uuid; duplicate_f platform_private.charts2_private_freezes_v1%rowtype; eid text; prior_eid text; result jsonb; p jsonb; report jsonb; tbl text; edition_day date; old_obs timestamptz; obs timestamptz:=transaction_timestamp()-interval '1 minute';
+ mdundo_depth int:=coalesce(nullif(current_setting('charts2.ci_mdundo_depth',true),''),'100')::int;
 BEGIN
  IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE program_id='top100' AND status IN ('published','withdrawn')) THEN RAISE EXCEPTION 'projection_fixture_expected_empty_top100'; END IF;
  IF has_function_privilege('anon','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR has_function_privilege('authenticated','public.charts2_public_recording_projection_v2(text)','EXECUTE') OR NOT has_function_privilege('service_role','public.charts2_public_recording_projection_v2(text)','EXECUTE') THEN RAISE EXCEPTION 'projection_acl_invalid'; END IF;
@@ -767,6 +776,10 @@ BEGIN
  result:=public.charts2_recording_workflow_v2(owner_id,owner_session,'publish',current_id,f.input_sha256,f.ranking_sha256,NULL,edition_day,'I approve publishing this exact Kenya Top 100 edition.');
  IF result->>'status' IS DISTINCT FROM 'published' THEN RAISE EXCEPTION 'projection_publish_invalid'; END IF;
  p:=public.charts2_public_recording_projection_v2(eid);
+ IF (SELECT sum((v->>'observedDepth')::int) FROM jsonb_array_elements(p#>'{edition,sourceCoverage}') x(v)) IS DISTINCT FROM (500+mdundo_depth)::bigint
+ OR (SELECT v->'observedDepth' FROM jsonb_array_elements(p#>'{edition,sourceCoverage}') x(v) WHERE v->>'sourceKey'='mdundo_ke') IS DISTINCT FROM to_jsonb(mdundo_depth)
+ OR (SELECT v->'expectedDepth' FROM jsonb_array_elements(p#>'{edition,sourceCoverage}') x(v) WHERE v->>'sourceKey'='mdundo_ke') IS DISTINCT FROM '100'::jsonb
+ THEN RAISE EXCEPTION 'projection_qualified_coverage_invalid'; END IF;
  IF p#>'{edition,comparisonAvailable}' IS DISTINCT FROM 'false'::jsonb OR jsonb_array_length(p->'entries') IS DISTINCT FROM 100 OR jsonb_array_length(p#>'{edition,sourceCoverage}') IS DISTINCT FROM 5
  OR p#>>'{entries,0,trackTitle}' IS DISTINCT FROM 'Synthetic recording 2' OR p#>>'{entries,0,artistNames,0}' IS DISTINCT FROM 'Synthetic, reviewed artist credit'
  OR p#>'{entries,0,score}' IS DISTINCT FROM '20'::jsonb OR p#>'{entries,0,previousRank}' IS DISTINCT FROM 'null'::jsonb
@@ -776,6 +789,10 @@ BEGIN
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(p->'entries') x(e) WHERE e->>'trackSlug'<>'' OR e->'canonicalTrackId' IS DISTINCT FROM 'null'::jsonb OR jsonb_array_length(e->'artistSlugs')<>0 OR e->'comparisonAvailable' IS DISTINCT FROM 'false'::jsonb)
  THEN RAISE EXCEPTION 'projection_first_public_read_invalid'; END IF;
  EXECUTE 'RESET ROLE';
+ IF (SELECT coverage_status FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid AND source_name='mdundo_ke') IS DISTINCT FROM (CASE WHEN mdundo_depth<100 THEN 'partial_depth' ELSE 'succeeded' END)
+ OR (SELECT source_count FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid AND source_name='mdundo_ke') IS DISTINCT FROM mdundo_depth
+ THEN RAISE EXCEPTION 'projection_qualified_coverage_persistence_invalid'; END IF;
+ RAISE NOTICE 'WK_1472_GUARDED_PUBLIC_PROJECTION_DEPTH=% PASS',mdundo_depth;
  -- Real Data API roles must see only safe public rows. No private freeze/receipt/digest in the published raw row.
  PERFORM set_config('request.jwt.claims','{"role":"anon"}',true);
  PERFORM set_config('request.jwt.claim.sub','',true);
@@ -906,6 +923,7 @@ declare
   expected jsonb; r_id uuid; ev_id uuid; i integer; title text; actor uuid:=gen_random_uuid();
   sid uuid:=gen_random_uuid(); fid uuid; candidate jsonb; material jsonb;
   obs timestamptz:=transaction_timestamp()-interval '8 days'; native_day date;
+  matrix_case record; matrix_receipts jsonb; matrix_s jsonb; matrix_m jsonb; matrix_mdundo jsonb; matrix_rank jsonb;
 begin
   s:=public.charts2_studio_private_snapshot_v1();
   native_day:=(obs AT TIME ZONE 'UTC')::date-((extract(isodow from obs AT TIME ZONE 'UTC')::int+3)%7);
@@ -939,6 +957,65 @@ begin
      or candidate->>'input_sha256' is distinct from encode(extensions.digest(material::text,'sha256'),'hex')
      or candidate->>'ranking_sha256' is distinct from encode(extensions.digest((material->'ranking')::text,'sha256'),'hex')
   then raise exception 'charts2_ci_recording_rank_failed';end if;
+
+  -- Actual SQL scorer, not a duplicate implementation of the policy.
+  -- Source bytes are synthetic; receipt IDs, hashes and CAS order stay fixed.
+  FOR matrix_case IN SELECT * FROM (VALUES
+    ('mdundo98','mdundo_ke',98,'partial_depth','normal',NULL::text),
+    ('mdundo99','mdundo_ke',99,'partial_depth','normal',NULL::text),
+    ('mdundo100','mdundo_ke',100,'succeeded','normal',NULL::text),
+    ('mdundo97','mdundo_ke',97,'partial_depth','normal','charts2_freeze_receipt_unqualified'),
+    ('mdundo98_success','mdundo_ke',98,'succeeded','normal','charts2_freeze_receipt_unqualified'),
+    ('mdundo100_partial','mdundo_ke',100,'partial_depth','normal','charts2_freeze_receipt_unqualified'),
+    ('fake_full','mdundo_ke',100,'succeeded','short_array','charts2_freeze_receipt_unqualified'),
+    ('internal_gap','mdundo_ke',98,'partial_depth','gap','charts2_freeze_duplicate_or_invalid_rank'),
+    ('duplicate_rank','mdundo_ke',98,'partial_depth','duplicate','charts2_freeze_duplicate_or_invalid_rank'),
+    ('apple99','apple_ke',99,'partial_depth','normal','charts2_freeze_receipt_unqualified'),
+    ('audiomack99','audiomack_ke',99,'partial_depth','normal','charts2_freeze_receipt_unqualified'),
+    ('youtube99','youtube_ke',99,'partial_depth','normal','charts2_freeze_receipt_unqualified'),
+    ('shazam199','shazam_ke',199,'partial_depth','normal','charts2_freeze_receipt_unqualified')
+  ) x(label,source_key,observed_depth,receipt_status,variant,expected_error)
+  LOOP
+    SELECT jsonb_agg(CASE WHEN v->>'source_key'=matrix_case.source_key THEN
+      v||jsonb_build_object('observed_depth',matrix_case.observed_depth,'observed_status',matrix_case.receipt_status,
+       'observations',(SELECT jsonb_agg(CASE
+          WHEN matrix_case.variant='gap' AND n=98 THEN jsonb_set(o,'{rank}','99'::jsonb)
+          WHEN matrix_case.variant='duplicate' AND n=98 THEN jsonb_set(o,'{rank}','97'::jsonb)
+          ELSE o END ORDER BY n)
+         FROM jsonb_array_elements(v->'observations') WITH ORDINALITY a(o,n)
+         WHERE n<=CASE WHEN matrix_case.variant='short_array' THEN 98 ELSE matrix_case.observed_depth END))
+      ELSE v END ORDER BY rn) INTO matrix_receipts
+    FROM jsonb_array_elements(receipts) WITH ORDINALITY q(v,rn);
+    matrix_s:=jsonb_set(s,'{receipts}',matrix_receipts);
+    IF matrix_case.expected_error IS NULL THEN
+      SELECT v INTO STRICT matrix_mdundo FROM jsonb_array_elements(matrix_receipts) q(v) WHERE v->>'source_key'='mdundo_ke';
+      -- Rank 98 is an independently reviewed occurrence of the same synthetic
+      -- recording as Apple rank 98. Its score must use declared depth 100.
+      matrix_s:=jsonb_set(matrix_s,'{determination_snapshot,resolutions}',
+        resolutions||jsonb_build_array((resolutions->97)||jsonb_build_object(
+         'source_key','mdundo_ke','receipt_id',matrix_mdundo->>'id','original_sha256',matrix_mdundo->>'original_sha256',
+         'provider_track_id',matrix_mdundo#>>'{observations,97,provider_track_id}')));
+      matrix_m:=platform_private.charts2_compute_recording_freeze_v2(matrix_s)->'manifest';
+      SELECT v INTO STRICT matrix_rank FROM jsonb_array_elements(matrix_m->'ranking') q(v)
+       WHERE v->>'recording_id'=resolutions->97->>'recording_id';
+      IF jsonb_array_length(matrix_m->'ranking') IS DISTINCT FROM 100
+       OR matrix_m#>'{disclosure,resolved_appearances}' IS DISTINCT FROM '101'::jsonb
+       OR matrix_m#>'{disclosure,unresolved_appearances}' IS DISTINCT FROM to_jsonb(399+matrix_case.observed_depth)
+       OR matrix_rank->'score_units' IS DISTINCT FROM '270'::jsonb
+       OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(matrix_rank->'source_contributions') q(v)
+          WHERE v->>'source_key'='mdundo_ke' AND v->'rank'='98'::jsonb AND v->'depth'='100'::jsonb AND v->'credit_units'='150'::jsonb)
+      THEN RAISE EXCEPTION 'charts2_ci_qualified_depth_matrix_invalid: %',matrix_case.label; END IF;
+    ELSE
+      BEGIN
+        PERFORM platform_private.charts2_compute_recording_freeze_v2(matrix_s);
+        RAISE EXCEPTION 'charts2_ci_qualified_depth_expected_denial: %',matrix_case.label;
+      EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM IS DISTINCT FROM matrix_case.expected_error THEN RAISE; END IF;
+      END;
+    END IF;
+    RAISE NOTICE 'WK_1472_SQL_DEPTH_CASE=% PASS',matrix_case.label;
+  END LOOP;
+  RAISE NOTICE 'WK_1472_SQL_DEPTH_MATRIX=PASS';
   insert into auth.users(id) values(actor);
   insert into public.user_role_assignments(user_id,role_key,status) values(actor,'chart_editor_global','active'),(actor,'registry_editor','active'),(actor,'super_admin','active');
   -- Emulated disposable auth session, not a genuine JWT or actual founder approval.

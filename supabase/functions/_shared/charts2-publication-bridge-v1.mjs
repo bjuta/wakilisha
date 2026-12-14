@@ -3,6 +3,7 @@
 // preflight, methodology, programme and Registry tracks from trusted DB reads;
 // passing client-controlled objects here would NOT establish authority.
 // No database calls, mutation, actor impersonation or publication is possible.
+import {charts2SourceDepthQualification} from './charts2-source-depth-policy.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA = /^[0-9a-f]{64}$/;
 const SOURCES = Object.freeze({
@@ -205,7 +206,6 @@ export function inspectCharts2RecordingEditionProjectionV2({freeze,verifiedDiges
   const d=m.disclosure;
   if(!obj(d)||!int(d.confirmed_candidates)||d.confirmed_candidates<100||d.conflicts!==0||
      !int(d.resolved_appearances)||!int(d.excluded_appearances)||!int(d.unresolved_appearances)||
-     d.resolved_appearances+d.excluded_appearances+d.unresolved_appearances!==600||
      d.unresolved_appearances!==freeze.unresolved_observations||d.mathematical_completeness_claimed!==false||
      d.bounds_are_not_identity_or_eligibility_evidence!==true||!Array.isArray(d.sources)||d.sources.length!==5)
     fail('recording_disclosure_invalid');
@@ -218,13 +218,13 @@ export function inspectCharts2RecordingEditionProjectionV2({freeze,verifiedDiges
     if(matches.length!==1||original.length!==1||summary.length!==1||!uuid(r.receipt_id)||!SHA.test(r.original_sha256??'')||
        !validDate(r.observed_at)||o.id!==r.receipt_id||o.original_sha256!==r.original_sha256||o.observed_at!==r.observed_at||
        o.native_period_authority!==r.native_period_authority||o.provider_week_ending_date!==r.provider_week_ending_date||o.provider_updated_at!==r.provider_updated_at||
-       o.expected_depth!==s.depth||o.observed_depth!==s.depth||o.observed_status!=='succeeded'||
-       c.conflict!==0||![c.resolved,c.excluded,c.unresolved].every(int)||c.resolved+c.excluded+c.unresolved!==s.depth)
+       charts2SourceDepthQualification(o)==='hold'||
+       c.conflict!==0||![c.resolved,c.excluded,c.unresolved].every(int)||c.resolved+c.excluded+c.unresolved!==o.observed_depth)
       fail('recording_source_invalid');
     if(key==='youtube_ke'&&(!['provider_declared_end_date','operator_confirmed_official_export'].includes(r.native_period_authority)||!/^\d{4}-\d{2}-\d{2}$/.test(r.provider_week_ending_date??'')))
       fail('recording_youtube_period_invalid');
-    receipts.set(key,r);
-    coverage.push(Object.freeze({source_key:key,weight_points:s.weight,expected_depth:s.depth,observed_depth:s.depth,
+    receipts.set(key,{...r,observed_depth:o.observed_depth});
+    coverage.push(Object.freeze({source_key:key,weight_points:s.weight,expected_depth:s.depth,observed_depth:o.observed_depth,
       observed_at:r.observed_at,provider_week_ending_date:r.provider_week_ending_date,provider_updated_at:r.provider_updated_at,
       native_period_authority:r.native_period_authority,resolved:c.resolved,excluded:c.excluded,unresolved:c.unresolved}));
   }
@@ -266,7 +266,7 @@ export function inspectCharts2RecordingEditionProjectionV2({freeze,verifiedDiges
     const sourceKeys=new Set();let sum=0;
     for(const c of r.source_contributions){
       const s=SOURCES[c?.source_key],receipt=receipts.get(c?.source_key),coordinate=c?.source_key+':'+c?.rank;
-      if(!s||!receipt||sourceKeys.has(c.source_key)||coordinates.has(coordinate)||!int(c.rank)||c.rank<1||c.rank>s.depth||
+      if(!s||!receipt||sourceKeys.has(c.source_key)||coordinates.has(coordinate)||!int(c.rank)||c.rank<1||c.rank>receipt.observed_depth||
          c.depth!==s.depth||c.weight_points!==s.weight||c.receipt_id!==receipt.receipt_id||c.original_sha256!==receipt.original_sha256||
          c.determination_event_id!==rec.id||c.determination_revision!==rec.revision||!['receipt_review','provider_reuse'].includes(c.binding_kind)||
          c.credit_units!==s.weight*(200/s.depth)*(s.depth-c.rank+1)||c.credit_points!==points(c.credit_units))

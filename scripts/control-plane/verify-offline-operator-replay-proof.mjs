@@ -156,6 +156,85 @@ function validateAuthorOfflineProof({proof,migrationFile,migrationSha256,baseMai
   return errors;
 }
 
+// Exact #1472 offline operator receipt: separate clean runtime and schema replays.
+// This profile does not attest hosted ingress or a live reviewed publication.
+const CHARTS1472_OFFLINE_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "charts2_qualified_source_depth_v1",
+  "migration_file": "supabase/migrations/20261214091404_charts2_qualified_source_depth_v1.sql",
+  "migration_sha256": "431af08e1d6a661d19d9fed46967e4862d1f96d6b82ea5dd8a27109a7912e4d5",
+  "base_main_sha": "ce57f302817f5c06fb713c7872b31ee4ab96b52a",
+  "replay_candidate_head_sha": "2c8da22529b149bd76f9e3f74d45f21db82abe9a",
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "hosted_browser_execution": false,
+  "production_mutation": false,
+  "github_ci_claimed": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1473#issuecomment-7696456212",
+  "original_operator_receipt_url": "https://github.com/bjuta/wakilisha/issues/1472#issuecomment-7696305868",
+  "local_runtime_receipt_url": "https://github.com/bjuta/wakilisha/issues/1472#issuecomment-7695447564",
+  "docker_approval_url": "https://github.com/bjuta/wakilisha/issues/1472#issuecomment-7696415170",
+  "verified_at": "2026-12-14T10:56:56.058578+00:00",
+  "runner_file": "WAKILISHA-1472-schema-generator-resume.py",
+  "runner_sha256": "a8d585dcd6104a77dcdf9528d8256a6edde595da5f64221975b0dcb5c4f00426",
+  "original_replay_runner_sha256": "63303000c02a921826cf70d97b68aec9fa2762ebf3fe6c574322c1b270aa4488",
+  "local_stack_id": "wk1472schema",
+  "runtime_stack_id": "wk1472sql",
+  "supabase_cli_version": "2.121.0",
+  "authenticated_transport": "genuine-local-jwt-edge-storage-and-chromium",
+  "public_projection_fixture": "synthetic-governed-projection",
+  "local_acceptance_seal_sha256": "5ca26226da43c9d915f7be7cff3e06fec8d3c09bc8bcbebeb36a69e21ab42fdd",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "baseline_migration_count": 297,
+  "schema_migration_count": 298,
+  "schema_migration_head": "20261214091404",
+  "schema_types_sha256": "bb16661a6cb437936653e079db7f1a2a1a04de8c8669574188c95a8175d75dc1",
+  "generated_baseline_types_sha256": "109ad4c0fc56d89655894e3ff2a5de5656118622bf09eefbcc29071986e8b081",
+  "generated_candidate_types_sha256": "109ad4c0fc56d89655894e3ff2a5de5656118622bf09eefbcc29071986e8b081",
+  "generated_public_editorial_schema_unchanged": true,
+  "verifier_file": "scripts/control-plane/verify-charts2-evidence-privacy-v1.sql",
+  "acceptance_file_git_blobs": {
+    "scripts/control-plane/verify-charts2-evidence-privacy-v1.sql": "f75d9978ce23fa4eb64abbf901dfd6b1db5ffef3",
+    "scripts/control-plane/verify-chart-disclosure-containment-v1.sql": "9368d54afb007f921b075cbe916626a477bb2464",
+    "scripts/control-plane/verify-seo-chart-populated-read.sql": "021408d1ef66124c432ac4c30b39dd741f210a12",
+    "scripts/acceptance/seo-chart-populated-fixture.sql": "d1ec8c046e7f9d9fc898e1c0dda9e6cd0a154493",
+    "scripts/acceptance/seo-managed-statement-fixture.sql": "2f73cef2871ab9fc1dad15162d7181b32616c5f6"
+  },
+  "operator_reported_markers": [
+    "WK_1472_ALL_CHARTS_SQL_VERIFIERS=PASS",
+    "WK_1472_ALL_SEO_DEPTHS=PASS",
+    "WK_1472_AUTHENTICATED_EDGE_598=PASS",
+    "WK_1472_UNREVIEWED_FREEZE_DENIAL=PASS",
+    "WK_1472_SYNTHETIC_BROWSER_TERMS_RECEIPT=PASS",
+    "WK_1472_REAL_STUDIO_BROWSER_98=PASS",
+    "WK_1472_PUBLIC_EDGE_598=PASS",
+    "WK_1472_REAL_PUBLIC_BROWSER_DESKTOP=PASS",
+    "WK_1472_REAL_PUBLIC_BROWSER_MOBILE=PASS",
+    "WK_1472_LOCAL_ACCEPTANCE_COMPLETE=PASS",
+    "WK_1472_REPOSITORY_AUDITS=PASS",
+    "WK_1472_SAME_GENERATOR_PUBLIC_EDITORIAL_SCHEMA_UNCHANGED=PASS",
+    "WK_1472_SCHEMA_PROJECT_DISPOSED=PASS",
+    "WK_1472_SCHEMA_ONLY_RECOVERY=PASS",
+    "PRODUCTION_MUTATIONS=0"
+  ]
+};
+function validateCharts1472OfflineProof({proof,migrationFile,migrationSha256,baseMainSha}) {
+  const expected=CHARTS1472_OFFLINE_EXPECTED;
+  const errors=[];
+  if(migrationFile!==expected.migration_file || migrationSha256!==expected.migration_sha256 || baseMainSha!==expected.base_main_sha)
+    errors.push("Charts #1472 exact migration/base mismatch");
+  for(const [key,value] of Object.entries(expected)) {
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value)) errors.push("Charts #1472 retained evidence mismatch: "+key);
+  }
+  if(Object.keys(proof??{}).some(key=>!Object.hasOwn(expected,key)))
+    errors.push("Charts #1472 unexpected evidence field");
+  return errors;
+}
+
 function git(args,{allowFailure=false}={}){
   const r=spawnSync("git",args,{encoding:"utf8"});
   if((r.error||r.status!==0)&&!allowFailure)
@@ -172,6 +251,8 @@ export function isOfflineOperatorReplayProof(proof){
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===CHARTS1472_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===CHARTS1472_OFFLINE_EXPECTED.proof_profile)
+    return validateCharts1472OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===AUTHOR_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===AUTHOR_OFFLINE_EXPECTED.proof_profile)
     return validateAuthorOfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===ROUTE_REPAIR_MIGRATION||proof?.proof_profile===ROUTE_REPAIR_OFFLINE_PROFILE)
@@ -313,6 +394,21 @@ export function validateOfflineOperatorReplayRepositoryState({
       if(then.status!==0||at.status!==0||now.status!==0||at.stdout.trim()!==now.stdout.trim()||
          createHash("sha256").update(then.stdout).digest("hex")!==digest)
         errors.push("route repair acceptance bytes changed: "+file);
+    }
+  }
+  if(latest.proof_profile===CHARTS1472_OFFLINE_EXPECTED.proof_profile){
+    const expected=CHARTS1472_OFFLINE_EXPECTED;
+    const added=git(["diff","--name-status",mergeBase,candidate,"--","supabase/migrations"],{allowFailure:true});
+    if(added.status!==0||added.stdout.trim()!=="A\t"+expected.migration_file)
+      errors.push("Charts #1472 baseline migrations changed");
+    const migrationDrift=git(["diff","--name-only",candidate,"HEAD","--","supabase/migrations"],{allowFailure:true});
+    if(migrationDrift.status!==0||migrationDrift.stdout.trim())
+      errors.push("Charts #1472 migration bytes changed after acceptance");
+    for(const [file,blob] of Object.entries(expected.acceptance_file_git_blobs)){
+      const tested=git(["rev-parse",candidate+":"+file],{allowFailure:true});
+      const current=git(["hash-object",file],{allowFailure:true});
+      if(tested.status!==0||current.status!==0||tested.stdout.trim()!==blob||current.stdout.trim()!==blob)
+        errors.push("Charts #1472 acceptance bytes changed: "+file);
     }
   }
   const seal=baseline.schemaSeal??{};

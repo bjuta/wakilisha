@@ -1,6 +1,7 @@
 // ── Public Content Read Gateway v18 — public API, no JWT required ──
 // v18: Published Article trust enrichment through the server-owned read contract
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { charts2SourceSetCoverage } from "../_shared/charts2-source-depth-policy.mjs";
 import { releaseTypeLabelFromActiveTrackCount } from "../_shared/release-taxonomy.ts";
 import { slugify, cleanPublicMusicSlug, comparePublicTrackArtists, isBoundPublicMainArtist } from "../_shared/public-music-route.ts";
 
@@ -2844,7 +2845,17 @@ Deno.serve(async (req) => {
         if (!projection || !projection.edition || !Array.isArray(projection.entries) || projection.entries.length !== 100 || projection.edition.comparisonAvailable !== true && projection.edition.comparisonAvailable !== false || projection.edition.date !== edition.edition_date) throw new Error("Invalid public recording edition projection");
         // Deliberate public schema. Never spread private projection payloads.
         const published = projection.edition;
-        return { edition: { ...buildEditionSummary(edition), comparisonAvailable: published.comparisonAvailable, newCount: published.newCount ?? null, droppedCount: published.droppedCount ?? null },
+        // Public counts only; the SQL projection verifies receipt/status authority.
+        const sourceCoverage = Array.isArray(published.sourceCoverage) ? published.sourceCoverage.map((row: any) => ({
+          sourceKey: row.sourceKey, expectedDepth: row.expectedDepth, observedDepth: row.observedDepth,
+        })) : [];
+        const coverage = charts2SourceSetCoverage(sourceCoverage.map((row: any) => ({
+          source_key: row.sourceKey, expected_depth: row.expectedDepth, observed_depth: row.observedDepth,
+          observed_status: row.expectedDepth===row.observedDepth?"succeeded":"partial_depth",
+        })));
+        if (coverage.state==="hold") throw new Error("Invalid public recording source coverage");
+        return { edition: { ...buildEditionSummary(edition), comparisonAvailable: published.comparisonAvailable, newCount: published.newCount ?? null, droppedCount: published.droppedCount ?? null,
+            ...(coverage.state==="qualified_partial"?{sourceCoverage}:{}) },
           entries: projection.entries.map((row: any) => ({
             id: `${publicEditionSlug(edition)}-${String(row.rank).padStart(3,"0")}`, rank: row.rank, previousRank: row.previousRank,
             movement: row.movement, comparisonAvailable: row.comparisonAvailable, recordingGoverned: true,

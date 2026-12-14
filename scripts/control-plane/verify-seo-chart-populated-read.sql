@@ -1,6 +1,10 @@
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\if :{?wkseo_mdundo_depth}
+SELECT set_config('wkseo.fixture_mdundo_depth', :'wkseo_mdundo_depth', true);
+\endif
 DO $verify$
 DECLARE eid text; svc jsonb; actual jsonb; expected jsonb; row jsonb;
+  mdundo_depth int := coalesce(nullif(current_setting('wkseo.fixture_mdundo_depth',true),''),'100')::int;
 BEGIN
   IF current_database() NOT LIKE 'wkseo_chart_fixture_%' THEN RAISE EXCEPTION 'Populated fixture verifier is clone-only'; END IF;
   SELECT id INTO STRICT eid FROM public.wk_chart_editions_v2 WHERE status='published' AND program_id='top100';
@@ -12,6 +16,11 @@ BEGIN
   EXECUTE 'SET LOCAL ROLE service_role';
   svc:=public.charts2_public_recording_projection_v2(eid);
   IF jsonb_array_length(svc->'entries') IS DISTINCT FROM 100 THEN RAISE EXCEPTION 'Service path broke'; END IF;
+  IF jsonb_array_length(svc#>'{edition,sourceCoverage}') IS DISTINCT FROM 5
+    OR (SELECT sum((v->>'observedDepth')::int) FROM jsonb_array_elements(svc#>'{edition,sourceCoverage}') x(v)) IS DISTINCT FROM (500+mdundo_depth)::bigint
+    OR (SELECT v->'observedDepth' FROM jsonb_array_elements(svc#>'{edition,sourceCoverage}') x(v) WHERE v->>'sourceKey'='mdundo_ke') IS DISTINCT FROM to_jsonb(mdundo_depth)
+    OR (SELECT v->'expectedDepth' FROM jsonb_array_elements(svc#>'{edition,sourceCoverage}') x(v) WHERE v->>'sourceKey'='mdundo_ke') IS DISTINCT FROM '100'::jsonb
+  THEN RAISE EXCEPTION 'Qualified Chart coverage disclosure diverged'; END IF;
   IF public.charts2_public_recording_projection_v2('charts2-recording-wkseo-fixture-draft') IS NOT NULL
      OR public.charts2_public_recording_projection_v2('charts2-recording-wkseo-fixture-withdrawn') IS NOT NULL
   THEN RAISE EXCEPTION 'Nonpublished edition escaped'; END IF;
