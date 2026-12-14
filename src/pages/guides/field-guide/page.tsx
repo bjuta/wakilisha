@@ -1,3 +1,4 @@
+import { setPageTitle } from "@/components/seo/PageTitle";
 import { useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { inMinorKeysData } from "../detail/data";
@@ -83,7 +84,7 @@ export default function VeniceFieldGuidePage() {
   const { slug } = useParams<{ slug: string }>();
 
   useEffect(() => {
-    document.title = "Through an African Lens: Venice Biennale 2026 Field Guide | WAKILISHA";
+    setPageTitle("Through an African Lens: Venice Biennale 2026 Field Guide | WAKILISHA");
   }, []);
 
   const handlePrint = () => {

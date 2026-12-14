@@ -1,8 +1,10 @@
+import {auditRoutingArtifacts} from './governed-origin-routing.mjs';
 // One exact indexable route inventory for the governed renderer, sitemap,
 // seal/restore and independent receipt verifier. It is not source authority.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {extractSemantic} from './governed-semantic-seal.mjs';
 
 export const INVENTORY_FILE = 'governed-seo-inventory.json';
 export const NONINDEX_UTILITY_PATHS = Object.freeze([
@@ -18,7 +20,7 @@ function fail(message) { throw new Error('[governed-artifact-inventory] ' + mess
 
 export function safePublicRoute(route) {
   return typeof route === 'string' && /^\/[a-zA-Z0-9/._-]{0,319}$/.test(route) &&
-    !route.includes('//') && (route === '/' || !route.endsWith('/')) &&
+    !route.includes('//') && !route.endsWith('/index.html') && (route === '/' || !route.endsWith('/')) &&
     !route.split('/').some(part => part === '.' || part === '..') &&
     !/^\/(?:admin|auth|settings|preview|profile|following|messages|start|player|notifications|briefing|credits|assets)(?:\/|$)/.test(route) &&
     !NONINDEX_UTILITY_PATHS.includes(route) && !route.endsWith('/lyrics/contribute');
@@ -75,6 +77,8 @@ function checkHead(root, file, route, indexable) {
   const robots = [...head.matchAll(/<meta\s+name="robots"\s+content="([^"]+)"[^>]*>/gi)];
   if (canonicals.length !== 1 || canonicals[0][1] !== ORIGIN+route) fail('Canonical mismatch: ' + route);
   if (robots.length !== 1 || (indexable ? robots[0][1] !== 'index, follow' : !/^noindex(?:,\s*(?:follow|nofollow))?$/.test(robots[0][1]))) fail('Robots mismatch: ' + route);
+  const semantic=extractSemantic(html,route);
+  if(!indexable&&semantic)fail('Nonindexable route contains public semantic content: '+route);
   return html;
 }
 
@@ -85,6 +89,7 @@ function exactSet(actual, expected, label) {
 
 export function auditInventory(rootDir, inventory, {requireSitemap=true} = {}) {
   const root = fs.realpathSync(rootDir);
+  auditRoutingArtifacts(root);
   const actual = readInventory(root);
   if (!actual || actual.sourceEpoch !== inventory.sourceEpoch || actual.manifestSha256 !== inventory.manifestSha256 || JSON.stringify(actual.routes) !== JSON.stringify(inventory.routes)) fail('Unbound governed inventory');
   const expected = new Map(actual.routes.map(route => [routeFile(route),route]));

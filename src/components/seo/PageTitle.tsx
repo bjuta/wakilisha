@@ -1,9 +1,15 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { articlePreview, governedArticlePath, governedPublicPath, readGovernedPublicHead, installGovernedArticleHead, installUnverifiedPublicHead, fetchGovernedPublicHead, clearGovernedMetadata } from "./governedArticleHead";
+
+// Capture only the initial document, before any route effects mutate the head.
+let initialPublicHead = typeof window !== "undefined" && !articlePreview(window.location.search)
+  ? readGovernedPublicHead(document, window.location.pathname) : null;
 
 const SITE_NAME = "WAKILISHA";
 const SITE_URL = "https://wakilisha.africa";
-const DEFAULT_IMAGE = `${SITE_URL}/assets/logos/wakilisha-logo-dark.svg`;
+const DEFAULT_IMAGE = `${SITE_URL}/assets/logos/wakilisha-social-card.png`;
+const BRAND_LOGO = `${SITE_URL}/assets/logos/wakilisha-organization-logo.png`;
 const DEFAULT_DESCRIPTION =
   "WAKILISHA maps African music culture through charts, artists, releases, guides, and stories from the continent and diaspora.";
 
@@ -252,7 +258,7 @@ function pageSchema(model: SeoModel, url: string): Record<string, unknown> {
   };
 
   if (model.kind === "article") return { ...base, "@type": "Article", headline: entityName };
-  if (model.kind === "artist") return { ...base, "@type": "ProfilePage", about: { "@type": "MusicGroup", name: entityName } };
+  if (model.kind === "artist") return { ...base, "@type": "ProfilePage", about: { "@type": "Thing", name: entityName } };
   if (model.kind === "track") return { ...base, about: { "@type": "MusicRecording", name: entityName } };
   if (model.kind === "release") return { ...base, about: { "@type": "MusicAlbum", name: entityName } };
   if (model.kind === "playlist") return { ...base, about: { "@type": "MusicPlaylist", name: entityName } };
@@ -274,7 +280,7 @@ function buildJsonLd(model: SeoModel): Record<string, unknown>[] {
           "@id": `${SITE_URL}/#organization`,
           name: SITE_NAME,
           url: SITE_URL,
-          logo: DEFAULT_IMAGE,
+          logo: BRAND_LOGO,
         },
         {
           "@type": "WebSite",
@@ -521,7 +527,7 @@ export function titleFromPath(pathname: string): string {
 }
 
 export function setPageTitle(title?: string | null): void {
-  document.title = formatPageTitle(title);
+  if (!governedPublicPath(window.location.pathname)) document.title = formatPageTitle(title);
 }
 
 export function applySeoMetadata(pathname: string): SeoModel {
@@ -556,9 +562,31 @@ export function applySeoMetadata(pathname: string): SeoModel {
 export function PageTitle() {
   const location = useLocation();
 
+  const preview = Boolean(governedPublicPath(location.pathname)) && articlePreview(location.search);
   useEffect(() => {
-    applySeoMetadata(location.pathname);
-  }, [location.pathname]);
+    const path = governedPublicPath(location.pathname);
+    if (!path || preview || initialPublicHead?.path !== path) initialPublicHead = null;
+    if (!path) {
+      // Do not carry a prior route's extra social fields, graph or semantic marker.
+      clearGovernedMetadata(document, location.pathname.replace(/\/+$/, "") || "/");
+      applySeoMetadata(location.pathname);
+      return;
+    }
+    if (initialPublicHead) {
+      installGovernedArticleHead(document, initialPublicHead);
+      return;
+    }
+    installUnverifiedPublicHead(document, preview, Boolean(governedArticlePath(path)), path);
+    if (preview) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    void fetchGovernedPublicHead(path, controller.signal).then(head => {
+      if (head && !controller.signal.aborted && governedPublicPath(window.location.pathname) === path && !articlePreview(window.location.search)) {
+        installGovernedArticleHead(document, head);
+      }
+    }).catch(() => undefined).finally(() => window.clearTimeout(timer));
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [location.pathname, preview]);
 
   return null;
 }

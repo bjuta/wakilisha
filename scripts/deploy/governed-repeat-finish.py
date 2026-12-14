@@ -54,6 +54,10 @@ def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,eviden
     prior=old/'candidate-receipt.json';require(read_pinned(t,prior,pc['receiptSha256'])==base64.b64decode(parent['records']['candidateReceipt'],validate=True),'Accepted parent receipt differs')
     require(t.tree_seal(t.inventory(old/'dist'))==pc['artifactSha256'],'Accepted local parent artifact drift')
     c.verify_repeat_kind(t,result,receipt,json.loads(read_pinned(t,prior)),e['main'],pc['main'],candidate/'dist',old/'dist')
+    review=c.verify_presentation_review(Path.cwd(),prior,candidate)
+    if e.get('directAndPublicPublicationProbes')=='passed' and review['planSha256']:
+        require(e.get('presentationReviewSha256')==review['planSha256'] and e.get('changedRoutesObserved')==review['count'],'Presentation postflight pin/count differs')
+        require(presentation_batches(c,t,candidate,receipt,json.loads(read_pinned(t,prior)),rows,e,review['planSha256'])==e.get('presentationBatchesSha256'),'Presentation batch evidence differs')
     t.bind_local_stage(pending_bytes=data['pending_bytes'],receipt_bytes=data['receipt_bytes'],result_bytes=data['result_bytes'],capture_bytes=data['capture_bytes'],activation_bytes=data['activation_bytes'],evidence_bytes=evidence_bytes,candidate_path=candidate)
     return candidate,prior,names,data,rows,old_rows
 
@@ -170,6 +174,45 @@ def locate_activation(c,t,stage,parent_pin,main):
     return candidate,a,activation
 
 
+def presentation_batches(c,t,candidate,receipt,prior,rows,e,plan_pin,check_route=None,observe=None):
+    """Exact static byte checks, at most 100 routes per durable batch.
+
+    Normal postflight remains bounded at 100 routes. Only the independently
+    reviewed, archived presentation plan can reach this path. No source/API
+    reads, retries, or unbounded pool submission. An incomplete batch can be
+    repeated without discarding earlier evidence for the same active release.
+    """
+    import time
+    prior_by_path={x['path']:x for x in prior['routes']}
+    routes=sorted(x['path'] for x in receipt['routes'] if prior_by_path.get(x['path'])!=x)
+    require(100<len(routes)<=6000 and HEX.fullmatch(plan_pin),'Invalid presentation batch scope')
+    require((check_route is None)==(observe is None),'Partial presentation probe callbacks')
+    root=candidate/'presentation-postflight'
+    if check_route is not None:root.mkdir(mode=0o700,exist_ok=True)
+    c.private_stage_directory(root)
+    context={k:e[k] for k in ('main','parentCheckpointSha256','candidateArtifactSha256','candidateReceiptSha256','candidateResultSha256','origin')}
+    context['presentationReviewSha256']=plan_pin
+    digests=[];began=time.monotonic()
+    batches=[routes[i:i+100] for i in range(0,len(routes),100)]
+    for i,batch in enumerate(batches):
+        file=root/('batch-%04d.json'%i)
+        wanted={'format':1,'kind':'wakilisha-static-presentation-batch','context':context,'batch':i,'routes':[{'path':r,'sha256':rows[c.routefile(r)]['sha256']} for r in batch],'targets':['direct','public'],'publicationActivationAuthority':False}
+        if not file.exists():
+            require(check_route is not None,'Missing presentation batch '+str(i))
+            observe()
+            for item in wanted['routes']:
+                for target in wanted['targets']:
+                    require(time.monotonic()-began<7200,'Presentation probe session exceeded two-hour budget; retain batches')
+                    time.sleep(.25) # At most four sequential static requests per second.
+                    check_route(item['path'],target,item['sha256'])
+            observe()
+            t.accepted_record(file,t.canonical_bytes(wanted))
+            print('PRESENTATION_BATCH=%d/%d PASS'%(i+1,len(batches)),flush=True)
+        raw=read_pinned(t,file);require(raw==t.canonical_bytes(wanted),'Presentation batch evidence drift '+str(i));digests.append(sha(raw))
+    require({p.name for p in root.glob('batch-*.json')}=={'batch-%04d.json'%i for i in range(len(batches))},'Unexpected presentation batch inventory')
+    return sha(t.canonical_bytes(digests))
+
+
 def local_postflight(c,main,preview,host,user,key,old_root,backup):
     """Observe actual bytes and source evidence; no acceptance decision here."""
     require(not os.getenv('CI') and not os.getenv('GITHUB_ACTIONS'),'Production postflight forbidden in CI')
@@ -214,13 +257,25 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         # All changed canonical routes must be observed, not just the sample.
         # Bound requests explicitly; large transitions need a reviewed plan.
         prior_by_path={x['path']:x for x in prior_receipt['routes']};changed=[x['path'] for x in rr['routes'] if prior_by_path.get(x['path'])!=x]
-        require(len(changed)<=100 and len(rr['retired'])<=200,'Publication postflight exceeds bounded route/retirement budget')
+        review=c.verify_presentation_review(repo,prior,candidate)
+        require(review['count']==len(changed) and len(rr['retired'])<=200,'Publication postflight budget or count differs')
         c.probe_release(rows,probes,host,ca,spki)
         import concurrent.futures
         query='?wk_repeat_finish='+str(int(dt.datetime.now(dt.timezone.utc).timestamp()*1000))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            fs=[pool.submit(c.checked_body,route,rows[c.routefile(route)]['sha256'],h,ca,query) for route in changed for h in (host,None)]
-            for f in fs:f.result()
+        if review['planSha256']:
+            e['origin']=origin
+            def observe():
+                _,actual=transport(c,t,repo,ssh,{**base,'mode':'observe','artifact_pin':a['artifactSha256'],'rows':rows,'old_rows':old_rows})
+                require(actual==origin,'Origin changed during presentation batch')
+            def check_route(route,target,digest):
+                c.checked_body(route,digest,host if target=='direct' else None,ca,query)
+            e['presentationReviewSha256']=review['planSha256']
+            e['presentationBatchesSha256']=presentation_batches(c,t,candidate,rr,prior_receipt,rows,e,review['planSha256'],check_route=check_route,observe=observe)
+        else:
+            require(len(changed)<=100,'Publication postflight exceeds ordinary route budget')
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                fs=[pool.submit(c.checked_body,route,rows[c.routefile(route)]['sha256'],h,ca,query) for route in changed for h in (host,None)]
+                for f in fs:f.result()
         _,after=transport(c,t,repo,ssh,{**base,'mode':'observe','artifact_pin':a['artifactSha256'],'rows':rows,'old_rows':old_rows});require(origin==after,'Origin changed during publication probes')
         e.update(origin=origin,observedAt=dt.datetime.now(dt.timezone.utc).isoformat(),directAndPublicPublicationProbes='passed',changedRoutesObserved=len(changed))
         evidence=t.canonical_bytes(e);pin=sha(evidence)

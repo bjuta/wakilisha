@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { governedArticlePath, governedPublicPath, articlePreview, allowRuntimeMusicSchema } from "./governedArticleHead";
 
 export interface MusicGroupSchema {
   "@type": "MusicGroup";
@@ -279,16 +280,28 @@ function buildJsonLd(data: SchemaData | SchemaData[]): Record<string, unknown> {
 
 export function SchemaOrg({ data }: SchemaOrgProps) {
   useEffect(() => {
+    const route = window.location.pathname.replace(/\/+$/, "") || "/";
+    const publicPath = governedPublicPath(route);
+    const items = Array.isArray(data) ? data : [data];
+    // An accepted static graph owns the head. Before materialization, the
+    // already loaded public music entity may retain its route-scoped graph.
+    // This does not write canonical, robots or any other head metadata.
+    if (publicPath) {
+      if (articlePreview(window.location.search)) return;
+      if (governedArticlePath(route)) {
+        if (items.some(item => item["@type"] === "Article")) return;
+      } else if (!allowRuntimeMusicSchema(document, route, window.location.search, items.map(item => item["@type"]))) return;
+    }
     const jsonLd = buildJsonLd(data);
     const script = document.createElement("script");
     script.type = "application/ld+json";
     script.textContent = JSON.stringify(jsonLd);
     script.setAttribute("data-schema-org", "true");
+    script.setAttribute("data-schema-org-route", route);
     document.head.appendChild(script);
 
     return () => {
-      const existing = document.querySelector('script[data-schema-org="true"]');
-      if (existing) existing.remove();
+      script.remove();
     };
   }, [data]);
 

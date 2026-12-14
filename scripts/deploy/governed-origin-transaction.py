@@ -70,12 +70,54 @@ def reviewed_exact(dump,snippet,expected):
     check(not pattern.sub('',lines).strip() and found==expected,'Existing redirect snippet differs from reviewed map')
     return found
 
-def build_site(switch,before,old_root,new_root,retirements,existing_exact):
+# Versioned routing policy is part of the sealed artifact inventory. A missing
+# marker means legacy routing, never silently infer a new policy for old releases.
+ROUTING_MARKER = 'wk-origin-routing-v2.json'
+ROUTING_SHELLS = ('_wk-runtime.htm','_wk-not-found.htm')
+
+def routing_policy(root,rows):
+    names=(ROUTING_MARKER,*ROUTING_SHELLS)
+    present=[name in rows for name in names]
+    if not any(present):return None
+    check(all(present),'Incomplete sealed routing artifacts')
+    raw=regular(Path(root)/ROUTING_MARKER).read_bytes()
+    check(len(raw)<65536 and digest(raw)==rows[ROUTING_MARKER]['sha256'],'Routing marker drift')
+    value=json.loads(raw)
+    check(set(value)=={'format','routerSha256','runtimePatterns','entityAdmission','runtimeSha256','notFoundSha256'} and value['format']==2 and value['entityAdmission']=='deferred' and HEX.fullmatch(value['routerSha256']),'Unsupported routing policy')
+    patterns=value['runtimePatterns']
+    check(isinstance(patterns,list) and 0<len(patterns)<=250 and all(isinstance(v,str) and re.fullmatch(r'/(?:[A-Za-z0-9_-]+|:[A-Za-z][A-Za-z0-9]*)(?:/(?:[A-Za-z0-9_-]+|:[A-Za-z][A-Za-z0-9]*))*',v) for v in patterns) and patterns==sorted(set(patterns)),'Unsafe routing patterns')
+    for name,key in zip(ROUTING_SHELLS,('runtimeSha256','notFoundSha256')):
+        check(value[key]==rows[name]['sha256']==digest(regular(Path(root)/name).read_bytes()),'Routing document drift')
+    return value
+
+def render_routing_v2(legacy,policy):
+    def once(raw,old,new):
+        check(raw.count(old)==1,'Missing or ambiguous origin routing anchor')
+        return raw.replace(old,new,1)
+    out=once(legacy,b'return 301 https://$host$request_uri;',b'return 308 https://wakilisha.africa$request_uri;')
+    anchor=b'    index index.html;\n'
+    out=once(out,anchor,anchor+b'    if ($host = www.wakilisha.africa) { return 308 https://wakilisha.africa$request_uri; }\n')
+    old=b'    location / {\n        try_files $uri $uri/index.html /index.html;\n    }'
+    lines=['    # WAKILISHA routing policy v2 (sealed artifact).',
+           '    location = / { try_files /index.html =404; }',
+           '    location = /index.html { return 308 https://wakilisha.africa/$is_args$args; }',
+           '    location = /_wk-runtime.htm { internal; default_type text/html; }',
+           '    location = /_wk-not-found.htm { internal; default_type text/html; }',
+           '    location = /wk-origin-routing-v2.json { return 404; }',
+           '    error_page 404 /_wk-not-found.htm;']
+    for route in policy['runtimePatterns']:
+        pattern='/'.join('[^/]+' if part.startswith(':') else re.escape(part) for part in route.split('/'))
+        lines.append('    location ~* ^'+pattern+'/?$ { try_files $uri $uri/index.html /_wk-runtime.htm; }')
+    lines.append('    location / { try_files $uri $uri/index.html =404; }')
+    return once(out,old,'\n'.join(lines).encode())
+
+def build_site(switch,before,old_root,new_root,retirements,existing_exact,policy=None):
     # The full dump pin establishes the server context; never rewrite other directives.
     anchor=re.compile(rb'(?m)^([ \t]*)root[ \t]+'+re.escape(str(old_root).encode())+rb'[ \t]*;[ \t]*$')
     check(len(list(anchor.finditer(before)))==1,'Missing or ambiguous legacy root directive')
     replacement=switch.render_include(new_root,retirements,existing_exact).splitlines()[1:]
-    return anchor.sub(lambda m:b'\n'.join(m.group(1)+line for line in replacement),before,count=1)
+    legacy=anchor.sub(lambda m:b'\n'.join(m.group(1)+line for line in replacement),before,count=1)
+    return render_routing_v2(legacy,policy) if policy is not None else legacy
 
 def durable_new(path,data):
     with Path(path).open('xb') as f:
@@ -107,7 +149,7 @@ def activate_first(switch,*,state,site,site_section,old_root,candidate_root,rele
         check(body==before or body==before+b'\n','Site bytes differ from pinned Nginx dump')
         check(inventory(old_root)==old_rows,'Historical artifact preimage drift')
         candidate_rows=inventory(candidate_root);check(tree_seal(candidate_rows)==candidate_seal,'Candidate artifact seal mismatch')
-        rendered=build_site(switch,before,old_root,release,retirement_text,reviewed_exact(before_dump,redirect_snippet,existing_exact))
+        rendered=build_site(switch,before,old_root,release,retirement_text,reviewed_exact(before_dump,redirect_snippet,existing_exact),routing_policy(candidate_root,candidate_rows))
         return _activate_locked(switch,state=state,site=site,old_root=old_root,candidate_root=candidate_root,release=release,old_rows=old_rows,candidate_rows=candidate_rows,candidate_seal=candidate_seal,nginx_pin=nginx_pin,before_dump=before_dump,before=before,rendered=rendered,dump=dump,validate=validate,reload=reload,probe=probe,rollback_probe=rollback_probe,fresh=fresh)
     finally: os.close(fd)
 
@@ -171,6 +213,8 @@ def _verify_checkpoint_locked(*,state,site,receipt_bytes,result_bytes,evidence_b
     e=json.loads(evidence_bytes);r=json.loads(receipt_bytes);s=json.loads(result_bytes)
     check(e['main']==main and e['publicationActivationAuthority'] is False and r['publicationActivationAuthority'] is False and s['publicationActivationAuthority'] is False,'Invalid acceptance authority or main')
     check(e['candidateReceiptSha256']==digest(receipt_bytes)==s['receiptPin'] and e['candidateResultSha256']==digest(result_bytes),'Stage receipt or result seal mismatch')
+    if s.get('presentationReviewSha256') is not None:
+        check(repeat and HEX.fullmatch(s['presentationReviewSha256']) and e.get('presentationReviewSha256')==s['presentationReviewSha256'] and HEX.fullmatch(e.get('presentationBatchesSha256','')) and 100<e.get('changedRoutesObserved',0)<=len(r['routes']),'Presentation review acceptance mismatch')
     check(s['result']=='staged' and e['sourceEpoch']==r['sourceEpoch']==s['sourceEpoch'] and e['manifestSha256']==r['manifestSha256'],'Unbound stage evidence')
     check(e['stageCapturedAt']==r['capturedAt'] and e['sourceEvidenceValidUntil']==r['sourceEvidenceValidUntil'],'Freshness receipt mismatch')
     first,second,active,deadline,observed=map(instant,(e['stageCapturedAt'],e['independentActivationCapturedAt'],e['recordedActivationAt'],e['sourceEvidenceValidUntil'],e['observedAt']))
@@ -327,8 +371,10 @@ def prepare_second_origin(switch,*,state,site,site_section,redirect_snippet,exis
     exact=reviewed_exact(current_dump,redirect_snippet,existing_exact)
     prior=base64.b64decode(a['records']['retirements'],validate=True).decode('utf-8');previous=switch.retirement_lines(prior);following=switch.retirement_lines(retirement_text)
     check(all(following.get(path)==body for path,body in previous.items()),'Historical retirement removed or changed')
-    check(build_site(switch,originals,legacy_root,old_root,prior,exact)==before,'Accepted configuration not reproducible from original plan')
-    rendered=build_site(switch,originals,legacy_root,release,retirement_text,exact)
+    old_policy=routing_policy(old_root,old_rows);new_policy=routing_policy(candidate_root,candidate_rows)
+    check(old_policy is None or new_policy is not None,'Routing policy downgrade refused')
+    check(build_site(switch,originals,legacy_root,old_root,prior,exact,old_policy)==before,'Accepted configuration not reproducible from original plan')
+    rendered=build_site(switch,originals,legacy_root,release,retirement_text,exact,new_policy)
     return dict(site=site,old_root=old_root,candidate_root=candidate_root,release=release,old_rows=old_rows,candidate_rows=candidate_rows,candidate_seal=candidate_seal,nginx_pin=digest(current_dump),before_dump=current_dump,before=before,rendered=rendered)
 
 

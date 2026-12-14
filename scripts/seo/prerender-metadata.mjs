@@ -1,4 +1,7 @@
+import { ROUTING_FILES, writeRoutingArtifacts } from "./governed-origin-routing.mjs";
 import fs from "node:fs";
+import {semanticBlock} from './governed-semantic-publication.mjs';
+import {semanticMeta,injectSemantic} from './governed-semantic-seal.mjs';
 import { INVENTORY_FILE, NONINDEX_UTILITY_PATHS, makeInventory, auditInventory } from "./governed-artifact-inventory.mjs";
 import { PUBLICATION_EVIDENCE_PROTOCOL, assertPublicationFresh } from "./governed-publication-evidence.mjs";
 import path from "node:path";
@@ -7,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 const SITE_NAME = "WAKILISHA";
 const SITE_URL = "https://wakilisha.africa";
-const DEFAULT_IMAGE = `${SITE_URL}/assets/logos/wakilisha-logo-dark.svg`;
+const DEFAULT_IMAGE = `${SITE_URL}/assets/logos/wakilisha-social-card.png`;
+const BRAND_LOGO = `${SITE_URL}/assets/logos/wakilisha-organization-logo.png`;
 const DEFAULT_DESCRIPTION =
   "WAKILISHA maps African music culture through charts, artists, releases, Playlists, guides, and stories from the continent and diaspora.";
 
@@ -17,6 +21,13 @@ const ROUTE_MANIFEST_PATH = path.resolve("public/seo-prerender-routes.txt");
 const DB_METADATA_OUTPUT_PATH = path.join(DIST_DIR, "seo-metadata-manifest.json");
 
 let DB_METADATA_BY_PATH = new Map();
+let semanticStories = new Map(), semanticRoutes = new Set(), semanticCache = new Map();
+function routeSemantic(pagePath,model){
+  const route=cleanPath(pagePath);
+  if(!semanticRoutes.has(route)||route==='/sitemap.html')return '';
+  if(!semanticCache.has(route))semanticCache.set(route,semanticBlock({route,model:model||mergeDbMetadata(modelFromPath(route),route),story:semanticStories.get(route),metadata:DB_METADATA_BY_PATH,stories:semanticStories,routes:semanticRoutes}));
+  return semanticCache.get(route);
+}
 let ARTICLE_IMAGE_BY_PATH = new Map();
 let ARTICLE_METADATA_BY_PATH = new Map();
 let ARTIST_METADATA_BY_PATH = new Map();
@@ -552,6 +563,7 @@ function articleManifestsFromRows(stories) {
       title: firstNonEmpty(story.title),
       description: firstNonEmpty(story.dek, story.description, story.excerpt),
       author: firstNonEmpty(story.author, story.authorName, story.byline),
+      authorAuthority: Object.hasOwn(story,"articleId") && Object.hasOwn(story,"versionId"),
       authorPersonPath: firstNonEmpty(story.authorPersonPath, story.author_person_path),
       authorOrganizationPath: firstNonEmpty(story.authorOrganizationPath, story.author_organization_path),
       date: firstNonEmpty(story.date, story.publishedAt, story.datePublished),
@@ -571,6 +583,7 @@ function assertFreshGovernedViteShell(root = DIST_DIR) {
     "wakilisha-accepted-prerender-index.json",
     "sitemap.html",
     INVENTORY_FILE,
+    ...ROUTING_FILES,
   ]);
   while (stack.length) {
     const directory = stack.pop();
@@ -589,6 +602,9 @@ function assertFreshGovernedViteShell(root = DIST_DIR) {
 
 function activateGovernedOfflineProjection(projection) {
   DB_METADATA_BY_PATH = mapFromDbMetadata(projection.metadata);
+  semanticStories=new Map(projection.articles.map(story=>['/magazine/'+story.slug,story]));
+  semanticRoutes=new Set(projection.format===2?Object.keys(projection.metadata):[]);
+  semanticCache=new Map();
   const articleManifests = articleManifestsFromRows(projection.articles);
   ARTICLE_IMAGE_BY_PATH = articleManifests.imageByPath;
   ARTICLE_METADATA_BY_PATH = articleManifests.metadataByPath;
@@ -824,6 +840,15 @@ function socialImageForModel(model) {
     model.poster_url,
     DEFAULT_IMAGE,
   ));
+}
+
+// A site-level social card is not an entity's artwork or Article image.
+function entityImageUrl(...values) {
+  const brand = new Set([DEFAULT_IMAGE, BRAND_LOGO, `${SITE_URL}/assets/logos/wakilisha-logo-dark.svg`, `${SITE_URL}/assets/logos/wakilisha-logo-light.svg`, `${SITE_URL}/assets/logos/wakilisha-favicon.png`, `${SITE_URL}/assets/logos/wakilisha-touch-icon.png`, `${SITE_URL}/favicon.ico`]);
+  return values.map(absoluteImageUrl).find(value => value && !brand.has(value)) || "";
+}
+function entityImageForModel(model, ...preferred) {
+  return entityImageUrl(...preferred, socialImageForModel(model));
 }
 
 const LCP_MEDIA_ORIGIN =
@@ -1092,15 +1117,12 @@ function slugifySchema(value) {
 
 function schemaArtistEntity(name, slug) {
   const cleanName = firstNonEmpty(name);
-  const cleanSlug = firstNonEmpty(slug, cleanName ? slugifySchema(cleanName) : "");
-
-  if (!cleanName) return undefined;
-
-  return compactSchema({
-    "@type": "MusicGroup",
-    name: cleanName,
-    url: cleanSlug ? canonicalUrl(`/artists/${cleanSlug}`) : undefined,
-  });
+  const cleanSlug = firstNonEmpty(slug);
+  const route=cleanSlug ? `/artists/${cleanSlug}` : '';
+  const known=ARTIST_METADATA_BY_PATH.get(route);
+  const type=known?.artistType==='solo'?'Person':['band','group','collective'].includes(known?.artistType)?'MusicGroup':null;
+  if(!cleanName||!type||!DB_METADATA_BY_PATH.has(route))return undefined;
+  return {"@type":type,name:cleanName,url:canonicalUrl(route),"@id":canonicalUrl(route)+"#artist"};
 }
 
 function schemaArtistEntitiesFromCredits(credits, fallbackName, fallbackSlug) {
@@ -1369,10 +1391,10 @@ function pageSchema(model, url) {
 
   if (model.kind === "article") {
     const articleMeta = ARTICLE_METADATA_BY_PATH.get(cleanPath(model.canonicalPath)) || {};
-    const image = socialImageForModel(model);
-    const authorName = firstNonEmpty(model.author, model.authorName, model.byline, articleMeta.author, "WAKILISHA Editorial");
-    const authorPersonPath = firstNonEmpty(model.authorPersonPath, model.author_person_path, articleMeta.authorPersonPath);
-    const authorOrganizationPath = firstNonEmpty(
+    const image = entityImageForModel(model);
+    const authorName = articleMeta.authorAuthority ? articleMeta.author : firstNonEmpty(model.author, model.authorName, model.byline, articleMeta.author, "WAKILISHA Editorial");
+    const authorPersonPath = articleMeta.authorAuthority ? articleMeta.authorPersonPath : firstNonEmpty(model.authorPersonPath, model.author_person_path, articleMeta.authorPersonPath);
+    const authorOrganizationPath = articleMeta.authorAuthority ? articleMeta.authorOrganizationPath : firstNonEmpty(
       model.authorOrganizationPath,
       model.author_organization_path,
       articleMeta.authorOrganizationPath,
@@ -1394,9 +1416,6 @@ function pageSchema(model, url) {
         "@type": "Organization",
         name: authorName,
         url: canonicalUrl(authorOrganizationPath),
-      } : authorName ? {
-        "@type": "Person",
-        name: authorName,
       } : undefined,
       datePublished: publishedAt || undefined,
       dateModified: modifiedAt || undefined,
@@ -1408,7 +1427,7 @@ function pageSchema(model, url) {
   }
   if (model.kind === "artist") {
     const artistMeta = ARTIST_METADATA_BY_PATH.get(cleanPath(model.canonicalPath)) || {};
-    const image = firstNonEmpty(model.image, artistMeta.image, socialImageForModel(model));
+    const image = entityImageForModel(model, model.image, artistMeta.image);
     const description = firstNonEmpty(model.description, artistMeta.description);
     const genres = Array.isArray(artistMeta.genres) ? artistMeta.genres.filter(Boolean) : [];
     const sameAs = Array.isArray(artistMeta.sameAs) ? artistMeta.sameAs.filter(Boolean) : [];
@@ -1446,7 +1465,7 @@ function pageSchema(model, url) {
     const trackMeta = TRACK_METADATA_BY_PATH.get(cleanPath(model.canonicalPath)) || {};
     const parts = cleanPath(model.canonicalPath).split("/").filter(Boolean);
     const artistSlugFromPath = parts[1];
-    const image = firstNonEmpty(model.image, trackMeta.image, socialImageForModel(model));
+    const image = entityImageForModel(model, model.image, trackMeta.image);
     const byArtist = schemaArtistEntitiesFromCredits(trackMeta.artists, trackMeta.primaryArtistName, trackMeta.primaryArtistSlug || artistSlugFromPath);
     const releaseArtistSlug = firstNonEmpty(trackMeta.primaryArtistSlug, artistSlugFromPath);
     const recording = compactSchema({
@@ -1488,7 +1507,7 @@ function pageSchema(model, url) {
   }
   if (model.kind === "release") {
     const releaseMeta = RELEASE_METADATA_BY_PATH.get(cleanPath(model.canonicalPath)) || {};
-    const image = firstNonEmpty(model.image, releaseMeta.image, socialImageForModel(model));
+    const image = entityImageForModel(model, model.image, releaseMeta.image);
     const byArtist = schemaArtistEntity(releaseMeta.artist, releaseMeta.artistSlug);
     const tracks = Array.isArray(releaseMeta.tracks) ? releaseMeta.tracks : [];
     const album = compactSchema({
@@ -1506,8 +1525,8 @@ function pageSchema(model, url) {
         "@type": "MusicRecording",
         name: firstNonEmpty(track.title),
         position: Number.isFinite(Number(track.trackNumber)) ? Number(track.trackNumber) : undefined,
-        byArtist: track.artist ? { "@type": "MusicGroup", name: track.artist } : byArtist,
-        image: firstNonEmpty(track.artworkUrl, image) || undefined,
+        byArtist: track.artist ? schemaArtistEntity(track.artist,track.artistSlug) : byArtist,
+        image: entityImageUrl(track.artworkUrl, image) || undefined,
         duration: isoDurationFromSecondsOrMs(firstNonEmpty(track.duration, track.durationMs)),
       })).filter((track) => track.name),
     });
@@ -1522,7 +1541,7 @@ function pageSchema(model, url) {
   }
   if (model.kind === "playlist") {
     const image =
-      socialImageForModel(
+      entityImageForModel(
         model,
       );
 
@@ -1581,7 +1600,7 @@ function pageSchema(model, url) {
 
   if (model.kind === "person") {
     const image =
-      socialImageForModel(
+      entityImageForModel(
         model,
       );
 
@@ -1621,7 +1640,7 @@ function pageSchema(model, url) {
 
   if (model.kind === "organization") {
     const image =
-      socialImageForModel(
+      entityImageForModel(
         model,
       );
 
@@ -1713,7 +1732,7 @@ function buildJsonLd(model) {
         "@id": `${SITE_URL}/#organization`,
         name: SITE_NAME,
         url: SITE_URL,
-        logo: DEFAULT_IMAGE,
+        logo: BRAND_LOGO,
       },
       {
         "@type": "WebSite",
@@ -1918,7 +1937,7 @@ function modelFromPath(pagePath) {
 function stripExistingSeo(html) {
   return html
     .replace(/\n?\s*<title>[\s\S]*?<\/title>/i, "")
-    .replace(/\n?\s*<meta\s+name="(?:description|robots|twitter:card|twitter:title|twitter:description|twitter:image|twitter:image:alt|twitter:site)"[^>]*>/gi, "")
+    .replace(/\n?\s*<meta\s+name="(?:description|robots|twitter:card|twitter:title|twitter:description|twitter:image|twitter:image:alt|twitter:site|wk-semantic-sha256)"[^>]*>/gi, "")
     .replace(/\n?\s*<meta\s+property="(?:og:site_name|og:title|og:description|og:type|og:url|og:image|og:image:secure_url|og:image:width|og:image:height|og:image:alt)"[^>]*>/gi, "")
     .replace(/\n?\s*<link\s+rel="canonical"[^>]*>/gi, "")
     .replace(/\n?\s*<link\b[^>]*data-wakilisha-lcp-preload="(?:article|artist|release)"[^>]*>/gi, "")
@@ -1938,7 +1957,8 @@ function seoBlockForPath(pagePath) {
     model,
   );
 
-  return `    <title>${escapeHtml(title)}</title>
+  const semantic=semanticMeta(routeSemantic(pagePath,model));
+  return `    <title>${escapeHtml(title)}</title>${semantic?"\n    "+semantic:""}
     <meta name="description" content="${escapeAttr(model.description)}" />
     <meta name="robots" content="${escapeAttr(model.robots)}" />
     <link rel="canonical" href="${escapeAttr(url)}" />
@@ -1967,7 +1987,7 @@ function htmlForPath(baseHtml, pagePath) {
     throw new Error("dist/index.html is missing </head>");
   }
 
-  return stripped.replace("</head>", `${block}\n  </head>`);
+  return injectSemantic(stripped.replace("</head>", () => `${block}\n  </head>`),routeSemantic(pagePath));
 }
 
 function publicPathToFile(pagePath) {
@@ -2132,6 +2152,7 @@ async function main() {
   }
 
   if (strictInventory) {
+    writeRoutingArtifacts(DIST_DIR, baseHtml);
     fs.writeFileSync(path.join(DIST_DIR, INVENTORY_FILE), JSON.stringify(strictInventory, null, 2) + "\n", {flag:"wx"});
     auditInventory(DIST_DIR, strictInventory, {requireSitemap:false});
   }

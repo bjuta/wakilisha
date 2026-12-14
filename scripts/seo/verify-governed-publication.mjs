@@ -3,6 +3,7 @@
 // the two SHA-pinned receipts must come from a separately governed source read.
 // A code-only Vite build must never call this script to fetch live content.
 import crypto from 'node:crypto';
+import {extractSemantic} from './governed-semantic-seal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,6 +129,7 @@ function extractSeo(html, route) {
   let jsonld;
   try { jsonld = JSON.parse(script[1]); } catch { stop('Invalid JSON-LD: ' + route); }
   if (!isObject(jsonld) && !Array.isArray(jsonld)) stop('Invalid JSON-LD document: ' + route);
+  extractSemantic(html,route);
   return sha256(block);
 }
 function auditArtifact(rootDir, current, {requireInventory=false} = {}) {

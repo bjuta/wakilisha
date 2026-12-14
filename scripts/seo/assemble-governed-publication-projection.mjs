@@ -60,7 +60,23 @@ function captureWrapper(raw,label) {
 // The public /magazine listing can call publish_due_article_publications.
 // It is NOT a read-only publication-capture source. Instead, the approved
 // managed reader executes this one SELECT against immutable active snapshots.
-function managedMagazineSql() {
+function managedMagazineSql(includeBody = false, includeAuthors = false) {
+  if(includeAuthors&&!includeBody) fail("Author paths require published body protocol");
+  const protocol=includeAuthors?'wk-governed-magazine-managed-read-v3':includeBody?'wk-governed-magazine-managed-read-v2':'wk-governed-magazine-managed-read-v1';
+  const bodyColumn=includeBody?", coalesce(content_html,'') AS content_html":"";
+  const bodyField=includeBody?",'contentHtml',content_html":"";
+  const authorColumns=includeAuthors?",article_id::text AS article_id,version_id::text AS version_id":"";
+  const authorFields=includeAuthors?",'articleId',article_id,'versionId',version_id,'authorPersonId',person_id,'authorPersonPath',person_path,'authorOrganizationId',organization_id,'authorOrganizationPath',organization_path":"";
+  const attributed=includeAuthors?`, attributed AS (
+    SELECT p.*,a."personId" AS person_id,a."personPath" AS person_path,
+      a."organizationId" AS organization_id,a."organizationPath" AS organization_path
+    FROM published p JOIN jsonb_to_recordset((SELECT data->'articleAuthors' FROM resolver))
+      AS a("snapshotId" text,"articleId" text,"versionId" text,"slug" text,"personId" text,"personPath" text,"organizationId" text,"organizationPath" text)
+    ON a."snapshotId"=p.id AND a."articleId"=p.article_id AND a."versionId"=p.version_id AND a.slug=p.slug
+  )`:"";
+  const rows=includeAuthors?'attributed':'published';
+  const budgetStart=includeBody?"CASE WHEN (SELECT coalesce(sum(octet_length(content_html)),0) FROM published)<=4194304 AND NOT EXISTS (SELECT 1 FROM published WHERE octet_length(content_html)>262144 OR btrim(content_html)='') THEN ":"";
+  const budgetEnd=includeBody?" ELSE NULL END":"";
   return `/* WAKILISHA governed magazine source: single read-only statement.
      Run only through Supabase managed --read-only --remote=pgzizndxdyhqmtyywjmt.
      No publish_due_article_publications, no calls to public-content-read. */
@@ -68,21 +84,21 @@ WITH published AS (
   SELECT id::text AS id, slug, title, author,
          coalesce(nullif(btrim(seo->>'description'), ''), excerpt, '') AS dek,
          to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date,
-         coalesce(hero_image_url, '') AS hero_url
+         coalesce(hero_image_url, '') AS hero_url${bodyColumn}${authorColumns}
   FROM public.wk_article_publication_snapshots
   WHERE is_active = true AND wp_status = 'publish'
   ORDER BY slug, id LIMIT 501
-)
+)${attributed}
 SELECT jsonb_build_object(
-  'protocol','wk-governed-magazine-managed-read-v1',
+  'protocol','${protocol}',
   'projectRef','pgzizndxdyhqmtyywjmt',
   'role',current_user,
   'transactionReadOnly',current_setting('transaction_read_only'),
   'capturedAt',to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'count',(SELECT count(*)::int FROM published),
-  'stories',coalesce((SELECT jsonb_agg(jsonb_build_object(
+  'stories',${budgetStart}coalesce((SELECT jsonb_agg(jsonb_build_object(
     'id',id,'slug',slug,'title',title,'author',author,
-    'dek',dek,'date',date,'heroUrl',hero_url) ORDER BY slug, id) FROM published),'[]'::jsonb)
+    'dek',dek,'date',date,'heroUrl',hero_url${bodyField}${authorFields}) ORDER BY slug, id) FROM ${rows}),'[]'::jsonb)${budgetEnd}
 ) AS evidence;`;
 }
 function verifyManagedMagazineEvidence(raw) {
@@ -98,7 +114,7 @@ function verifyManagedMagazineEvidence(raw) {
     try {record=JSON.parse(record);} catch {fail("Invalid managed Magazine JSON");}
   }
   if (!record || typeof record !== "object" ||
-      record.protocol !== "wk-governed-magazine-managed-read-v1" ||
+      !["wk-governed-magazine-managed-read-v1","wk-governed-magazine-managed-read-v2","wk-governed-magazine-managed-read-v3"].includes(record.protocol) ||
       record.projectRef !== "pgzizndxdyhqmtyywjmt" ||
       record.role !== EXPECTED_ROLE || record.transactionReadOnly !== "on" ||
       !Number.isSafeInteger(record.count) || record.count < 1 || record.count > ARTICLE_MAX ||
@@ -107,7 +123,23 @@ function verifyManagedMagazineEvidence(raw) {
   }
   time(record.capturedAt,"managed-magazine");
   const seen = new Set();
+  const authorProtocol=record.protocol==='wk-governed-magazine-managed-read-v3';
+  const bodyProtocol=authorProtocol||record.protocol==='wk-governed-magazine-managed-read-v2';
+  let totalBody=0;
   for (const row of record.stories) {
+    if(bodyProtocol){
+      const keys=['id','slug','title','author','dek','date','heroUrl','contentHtml',...(authorProtocol?['articleId','versionId','authorPersonId','authorPersonPath','authorOrganizationId','authorOrganizationPath']:[])];
+      if(!row||Object.keys(row).length!==keys.length||!keys.every(k=>Object.hasOwn(row,k))||typeof row.contentHtml!=='string'||!row.contentHtml.trim()||Buffer.byteLength(row.contentHtml)>262144)fail('Missing, unrestricted or oversized published Article body');
+      if(authorProtocol){
+        const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+        const pair=(id,p,prefix)=>id===null&&p===null||uuid(id)&&typeof p==='string'&&p.startsWith(prefix)&&/^[a-z0-9][a-z0-9_-]*$/.test(p.slice(prefix.length));
+        if(!uuid(row.id)||!uuid(row.articleId)||!uuid(row.versionId)||
+           !pair(row.authorPersonId,row.authorPersonPath,'/people/')||!pair(row.authorOrganizationId,row.authorOrganizationPath,'/organizations/')||
+           (row.authorPersonId!==null&&row.authorOrganizationId!==null))fail('Invalid typed Article author authority');
+      }
+      totalBody+=Buffer.byteLength(row.contentHtml);
+      if(totalBody>4194304)fail('Published Article body payload exceeds budget');
+    }else if(row&&['contentHtml','articleId','versionId','authorPersonId','authorPersonPath','authorOrganizationId','authorOrganizationPath'].some(k=>Object.hasOwn(row,k)))fail('Article body/identity requires the versioned source protocol');
     const slug=String(row?.slug||"");
     if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(slug) || seen.has(slug) ||
         !/^[a-f0-9-]{36}$/.test(String(row?.id||"")) ||
@@ -117,6 +149,18 @@ function verifyManagedMagazineEvidence(raw) {
     seen.add(slug);
   }
   return record;
+}
+
+// Both publication revision and public target identity must agree with the same manifest.
+function validateManagedArticleAttribution(article, metadata) {
+  if(article.protocol!=='wk-governed-magazine-managed-read-v3')return;
+  for(const row of article.stories){
+    const entry=metadata['/magazine/'+row.slug];
+    if(!entry||entry.sourceTable!=='wk_article_publication_snapshots'||entry.sourceId!==row.id||entry.subjectId!==row.articleId||entry.revisionId!==row.versionId)fail('Article attribution snapshot mismatch: '+row.slug);
+    for(const [p,id,table] of [[row.authorPersonPath,row.authorPersonId,'public_person'],[row.authorOrganizationPath,row.authorOrganizationId,'public_organization']]){
+      if(p!==null&&(!Object.hasOwn(metadata,p)||metadata[p].sourceTable!==table||metadata[p].sourceId!==id))fail('Article attribution target mismatch: '+row.slug);
+    }
+  }
 }
 
 function validPublicPath(p) {
@@ -166,6 +210,7 @@ function assembleProjectionData({metadata,article,acceptedManifest,second,second
   if (missing.length && (!lifecycle?.complete || missing.some(route=>!lifecycle.retired.some(r=>r.path===route)))) {
     fail("Public route retirement needs independently accepted 410/308 publication authority; first missing route: "+missing[0]+" (total="+missing.length+")");
   }
+  validateManagedArticleAttribution(article,metadata);
   const stories=article.stories;
   if (!Array.isArray(stories) || stories.length < 1 || stories.length > ARTICLE_MAX)
     fail("Incomplete current published Magazine list");
@@ -306,7 +351,7 @@ function main() {
   console.log("GOVERNED_SEO_EXTERNAL_READS=0");
   console.log("PUBLICATION_ACTIVATION_AUTHORITY=NONE");
 }
-export {assemble,assembleManagedProjection,scanReceipt,captureWrapper,managedMagazineSql,verifyManagedMagazineEvidence,validPublicPath,stableJson};
+export {assemble,assembleManagedProjection,scanReceipt,captureWrapper,managedMagazineSql,verifyManagedMagazineEvidence,validateManagedArticleAttribution,validPublicPath,stableJson};
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {main();} catch(err) {console.error(err instanceof Error?err.message:String(err)); process.exitCode=1;}
 }

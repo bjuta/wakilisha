@@ -120,6 +120,36 @@ def load(name):
     spec=importlib.util.spec_from_file_location(name,P/(name+'.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 
 t=load('governed-origin-transaction');s=load('governed-origin-switch');caller=load('governed-production-frontend');finish=load('governed-repeat-finish')
+
+# A sealed artifact, not mutable origin settings, selects the routing policy.
+def verify_routing_policy_binding():
+    with tempfile.TemporaryDirectory(prefix='wk-routing-binding-') as temp:
+        root=Path(temp);legacy=root/'legacy';legacy.mkdir();new=root/'new';new.mkdir()
+        (legacy/'index.html').write_text('legacy');(new/'index.html').write_text('next')
+        assert t.routing_policy(legacy,t.inventory(legacy)) is None
+        for name,body in zip(t.ROUTING_SHELLS,('neutral','not found')):(new/name).write_text(body)
+        marker={'format':2,'routerSha256':'a'*64,'runtimePatterns':['/auth/reset-password','/magazine/:slug'],'entityAdmission':'deferred','runtimeSha256':t.digest(b'neutral'),'notFoundSha256':t.digest(b'not found')}
+        (new/t.ROUTING_MARKER).write_text(json.dumps(marker))
+        rows=t.inventory(new);assert t.routing_policy(new,rows)==marker
+        before=(f'server {{\n    return 301 https://$host$request_uri;\n}}\nserver {{\n    root {legacy};\n    index index.html;\n    location / {{\n        try_files $uri $uri/index.html /index.html;\n    }}\n}}\n').encode()
+        retire=s.HEADER+'\n'
+        old=t.build_site(s,before,legacy,new,retire,{})
+        current=t.build_site(s,before,legacy,new,retire,{},marker)
+        assert b'/index.html /index.html;' in old and b'error_page 404 /_wk-not-found.htm;' in current
+        assert t.build_site(s,before,legacy,new,retire,{},t.routing_policy(new,rows))==current
+        assert t.build_site(s,before,legacy,new,retire,{})==old
+        (new/t.ROUTING_SHELLS[0]).write_text('tamper')
+        try:t.routing_policy(new,rows)
+        except RuntimeError:pass
+        else:raise AssertionError('Routing shell tamper accepted')
+        (new/t.ROUTING_SHELLS[0]).write_text('neutral');(new/t.ROUTING_SHELLS[1]).unlink()
+        try:t.routing_policy(new,t.inventory(new))
+        except RuntimeError:pass
+        else:raise AssertionError('Incomplete routing artifact accepted')
+    print('GOVERNED_ROUTING_POLICY_BINDING=PASS')
+
+verify_routing_policy_binding()
+
 def enc(x):return json.dumps(x,sort_keys=True,separators=(',',':')).encode()
 def pin(rows):return t.digest(enc(rows))
 def build(root,tag,files):
@@ -146,10 +176,71 @@ def retained_stage(stage,source,pending,receipt,result,cap,activation,retirement
 
 def assert_body(actual,expected):assert actual==expected
 
+# These are deliberately synthetic receipt fixtures. The actual JS review
+# algorithm is owned by the SEO contract suite; this test owns Python caller
+# dispatch, receipt binding, actual Nginx transactions and Finish/recovery.
+# Never replace a real presentation review with an assumed approval.
+from unittest.mock import patch
+
+def ordinary_presentation_dispatch(cmd,*,cwd,env,timeout,repo,prior,candidate):
+    assert cmd==['node',repo/'scripts/seo/governed-presentation-review.mjs','--verify-stage',prior,candidate]
+    assert cwd==repo and timeout==60
+    assert set(env)<= {'PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT'}
+    assert prior.name=='candidate-receipt.json' and prior.parent.name=='candidate-fixture' and candidate.name=='candidate-fixture'
+    result=json.loads((candidate/'result.json').read_bytes())
+    current=(candidate/'candidate-receipt.json').read_bytes()
+    assert result['receiptPin']==t.digest(current) and result['publicationActivationAuthority'] is False
+    assert not result.get('presentationReviewSha256') and not (candidate/'presentation-review.json').exists()
+    previous={r['path']:r for r in json.loads(prior.read_bytes())['routes']}
+    count=sum(previous.get(r['path'])!=r for r in json.loads(current)['routes'])
+    assert count<=100, 'Synthetic ordinary path cannot authorize a large presentation transition'
+    return enc({'count':count,'planSha256':None})
+
 def rejects(fn,message):
     try:fn()
     except RuntimeError as exc:assert message in str(exc),(message,str(exc))
     else:raise AssertionError('Unexpected acceptance: '+message)
+
+# Exercise the existing large-change postflight batching implementation.
+# Only clock delays and the origin observations are simulated here; the
+# production batching, durable file writes, digest and resume code run as-is.
+def verify_presentation_batch_recovery():
+    with tempfile.TemporaryDirectory(prefix='wk-presentation-batch-') as tmp:
+        candidate=Path(tmp)/'candidate';candidate.mkdir(mode=0o700)
+        prior={'routes':[{'path':'/unchanged','revision':'a'*64}]}
+        routes=[f'/artists/fixture-{i:03d}' for i in range(101)]
+        receipt={'routes':prior['routes']+[{'path':r,'revision':'b'*64} for r in routes]}
+        rows={caller.routefile(r):{'sha256':t.digest(r.encode())} for r in routes}
+        e={'main':'a'*40,'parentCheckpointSha256':'b'*64,'candidateArtifactSha256':'c'*64,'candidateReceiptSha256':'d'*64,'candidateResultSha256':'e'*64,'origin':{'fixture':'isolated'}}
+        plan_pin='f'*64
+        observed=[];checked=[];pauses=[];failure=[True]
+        def observe():observed.append('observed')
+        def check_route(route,target,digest):
+            assert digest==rows[caller.routefile(route)]['sha256'] and target in ('direct','public')
+            checked.append((route,target))
+            if failure[0] and route==routes[-1] and target=='direct':
+                failure[0]=False;raise RuntimeError('Synthetic interrupted final batch')
+        def batch(**kwargs):return finish.presentation_batches(caller,t,candidate,receipt,prior,rows,e,plan_pin,**kwargs)
+        with patch('time.sleep',side_effect=lambda delay:pauses.append(delay)):
+            rejects(lambda:batch(check_route=check_route,observe=observe),'Synthetic interrupted final batch')
+            root=candidate/'presentation-postflight';first=root/'batch-0000.json';second=root/'batch-0001.json'
+            assert first.is_file() and not second.exists() and len(checked)==201 and len(observed)==3
+            original=first.read_bytes();checked.clear();observed.clear();pauses.clear()
+            rejects(batch,'Missing presentation batch 1')
+            result=batch(check_route=check_route,observe=observe)
+            assert checked==[(routes[-1],'direct'),(routes[-1],'public')] and observed==['observed','observed'] and pauses==[.25,.25]
+            assert first.read_bytes()==original and second.is_file() and batch()==result
+            checked.clear();observed.clear();pauses.clear()
+            assert batch(check_route=check_route,observe=observe)==result and not checked and not observed and not pauses
+            first.write_bytes(original+b' ');rejects(batch,'Presentation batch evidence drift');first.write_bytes(original)
+            extra=root/'batch-9999.json';extra.write_bytes(b'{}');rejects(batch,'Unexpected presentation batch inventory');extra.unlink()
+            rejects(lambda:finish.presentation_batches(caller,t,candidate,receipt,prior,rows,e,'0'*64),'Presentation batch evidence drift')
+            small={'routes':receipt['routes'][:-1]}
+            rejects(lambda:finish.presentation_batches(caller,t,candidate,small,prior,rows,e,plan_pin),'Invalid presentation batch scope')
+            assert batch()==result
+    print('PRESENTATION_BATCH_RECOVERY=PASS; 101 changed routes, two targets, interruption, exact resume, tamper and scope rejection (synthetic callbacks)')
+
+verify_presentation_batch_recovery()
 
 def exercise(mode):
     with tempfile.TemporaryDirectory(prefix='wk-second-') as tmp:
@@ -313,8 +404,17 @@ def exercise(mode):
                 print('REPEAT_POSTFLIGHT_OBSERVATION=PASS; actual origin, no write, tamper rejection')
                 ev5['evidence_bytes']=enc(e5);ev5['evidence_pin']=t.digest(ev5['evidence_bytes'])
                 parent_bytes=(child3/'accepted.json').read_bytes();prep=lambda:finish.retained_inputs(caller,t,localstage,parent_bytes,out3['acceptedCheckpointSha256'],ev5['evidence_bytes'],ev5['evidence_pin'])
-                assert prep()[0]==local5
-                path5=local5/'activation-record.json';saved=path5.read_bytes();path5.write_bytes(b'tampered');rejects(prep,'Independent Finish input pin mismatch');path5.write_bytes(saved)
+                finish_review_calls=[]
+                def finish_review_dispatch(cmd,**kw):
+                    value=ordinary_presentation_dispatch(cmd,**kw,repo=Path.cwd(),prior=local3/'candidate-receipt.json',candidate=local5)
+                    finish_review_calls.append(cmd);return value
+                with patch.object(caller,'capture',finish_review_dispatch):
+                    assert prep()[0]==local5 and len(finish_review_calls)==1
+                    path5=local5/'activation-record.json';saved=path5.read_bytes();path5.write_bytes(b'tampered');rejects(prep,'Independent Finish input pin mismatch');path5.write_bytes(saved)
+                    assert len(finish_review_calls)==1 # reject tampering before review dispatch
+                with patch.object(caller,'capture',side_effect=RuntimeError('Synthetic presentation verifier rejection')):
+                    rejects(prep,'Synthetic presentation verifier rejection')
+                print('REPEAT_FINISH_PRESENTATION_DISPATCH=PASS; exact ordinary fixture, no credentials, rejection propagates')
                 print('REPEAT_FINISH_LOCAL_BINDING=PASS; exact retained files and activation pin')
                 a5={'format':1,'kind':'wakilisha-repeat-workload-acceptance','publicationActivationAuthority':False,'evidenceSha256':ev5['evidence_pin'],'parentCheckpointSha256':out3['acceptedCheckpointSha256'],'main':main5,'decision':'accepted','resourceDisposition':'accepted','reference':'synthetic fixture only','resourceEvidenceReference':'synthetic fixture only','observedFrom':e5['stageCapturedAt'],'observedThrough':e5['observedAt'],'acceptedAt':e5['observedAt']}
                 approval=enc(a5);approval_pin=t.digest(approval)
@@ -372,22 +472,28 @@ def exercise(mode):
                     cap6=json.loads(ev5['capture_bytes']);act6=json.loads(ev5['activation_bytes'])
                     for x in (cap6,act6):
                         x['first']['sourceEpoch']=x['second']['sourceEpoch']='f'*64
-                    verification_calls=[]
+                    verification_calls=[];presentation_calls=[]
                     def staged_dispatch(cmd,**kw):
                         if cmd[2]=='--stage':
                             stage_dispatch(cmd,**kw);retained_stage(ready[0],fifth,enc(p6),rb6,resb6,enc(cap6),enc(act6),ev5['retirement_bytes']);(candidate6/'retirement-evidence.json').write_bytes(event.read_bytes());(candidate6/'retirement-evidence-pin.json').write_bytes(t.canonical_bytes({'sha256':event_pin,'publicationActivationAuthority':False}));return b'SEO_STAGE=STAGED\n'
+                        if cmd[2]=='--verify-stage':
+                            assert len(verification_calls)==1, 'Presentation review must follow receipt parity'
+                            value=ordinary_presentation_dispatch(cmd,**kw,repo=repo,prior=ready[2],candidate=candidate6)
+                            presentation_calls.append(cmd);return value
                         assert cmd==['node',repo/'scripts/seo/verify-governed-publication.mjs','--verify-candidate',ready[2],candidate6/'candidate-receipt.json',candidate6/'dist']
                         assert kw['env']['WAKILISHA_CURRENT_PUBLICATION_SHA256']==t.digest(rb6) and 'WAKILISHA_SEO_MANAGED_CLI' not in kw['env'];verification_calls.append(cmd)
                         return b'GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS\nPRODUCTION_NETWORK_READS=0\n'
                     caller.capture=staged_dispatch
                     eventenv={**stage_env,'WAKILISHA_RETIREMENT_EVIDENCE_FILE':str(event),'WAKILISHA_RETIREMENT_EVIDENCE_SHA256':event_pin}
                     rejects(lambda:caller.stage_repeat(t,repo,localstage,shell,accepted5,pin5,{**eventenv,'WAKILISHA_RETIREMENT_EVIDENCE_SHA256':'0'*64}),'Evidence checksum mismatch')
-                    staged=caller.stage_repeat(t,repo,localstage,shell,accepted5,pin5,eventenv);assert staged=={'status':'staged','candidate':str(candidate6),'resultPin':t.digest(resb6),'receiptPin':t.digest(rb6),'publicationActivationAuthority':False} and len(verification_calls)==1
+                    staged=caller.stage_repeat(t,repo,localstage,shell,accepted5,pin5,eventenv);assert staged=={'status':'staged','candidate':str(candidate6),'resultPin':t.digest(resb6),'receiptPin':t.digest(rb6),'publicationActivationAuthority':False} and len(verification_calls)==1 and len(presentation_calls)==1
                     assert (candidate6/'retirement-evidence.json').read_bytes()==event.read_bytes()
                     assert json.loads((candidate6/'retirement-evidence-pin.json').read_bytes())['sha256']==event_pin
                     event.write_bytes(b'changed after staging');assert t.digest((candidate6/'retirement-evidence.json').read_bytes())==event_pin
                     print('RETIREMENT_ENVELOPE_ARCHIVE=PASS; independent pin, retained bytes, external mutation isolated')
                     rejects(lambda:caller.stage_repeat(t,repo,localstage,shell,accepted5,pin5,stage_env),'Next local stage already pending')
+                    assert len(verification_calls)==1 and len(presentation_calls)==1
+                    print('CANONICAL_STAGE_PRESENTATION_DISPATCH=PASS; exact ordinary fixture after independent parity')
 
                 finally:
                     caller.capture=realcapture

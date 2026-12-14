@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Link } from "react-router-dom";
 import { TermsAcceptanceBoundary, termsAccessRemainsAvailable } from "../../src/components/auth/TermsAcceptanceBoundary";
 import { TERMS_V2_RELEASE, type TermsRelease } from "../../src/services/legal/termsRelease";
 import { createHash } from "node:crypto";
@@ -33,7 +33,7 @@ const release: TermsRelease = {
 
 function app(path = "/charts") {
   return <MemoryRouter initialEntries={[path]}>
-    <TermsAcceptanceBoundary release={release}><div>Application content</div></TermsAcceptanceBoundary>
+    <TermsAcceptanceBoundary release={release}><div>Application content <Link to="/charts">Return to charts</Link></div></TermsAcceptanceBoundary>
   </MemoryRouter>;
 }
 
@@ -92,12 +92,28 @@ describe("versioned legal document and shared Terms acceptance candidate", () =>
   });
   it("does not treat loading, sign-in or an existing account as acceptance", async () => {
     render(app());
+    await screen.findByRole("dialog", { name: "Our Terms and Conditions" });
     await screen.findByRole("button", { name: "Accept Terms and continue" });
     expect(mocks.accept).not.toHaveBeenCalled();
     expect(screen.queryByText("Application content")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Accept Terms and continue" }));
     await screen.findByText("Application content");
     expect(mocks.accept).toHaveBeenCalledWith("account-a", release);
+  });
+  it("dismisses without accepting or signing out, and does not automatically reopen for that account", async () => {
+    render(app());
+    const dialog=await screen.findByRole("dialog", {name:"Our Terms and Conditions"});
+    fireEvent.click(within(dialog).getByRole("button", {name:"Not now"}));
+    await screen.findByText("Application content");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.accept).not.toHaveBeenCalled();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", {name:"Return to charts"}));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Application content")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name:"Review Terms"}));
+    await screen.findByRole("dialog", {name:"Our Terms and Conditions"});
+    expect(mocks.accept).not.toHaveBeenCalled();
   });
   it("admits a returning account only after persisted acceptance readback", async () => {
     mocks.read.mockResolvedValue({ user_id: "account-a", version: "2.0" });

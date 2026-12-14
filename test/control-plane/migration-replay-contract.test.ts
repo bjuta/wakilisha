@@ -193,6 +193,11 @@ describe(
       expect(validateOfflineOperatorReplayProof({...args,migrationFile:"supabase/migrations/20261213105547_other.sql"})).not.toEqual([]);
     });
     it("selects newest CI replay authority while preserving prior offline evidence", () => {
+      const author=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261213200415_seo_snapshot_article_author_paths_v1.sql.json","utf8"));
+      const args={proof:author,migrationFile:author.migration_file,migrationSha256:author.migration_sha256,baseMainSha:author.base_main_sha};
+      expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+      for(const drift of [{proof_profile:"other"},{replay_candidate_head_sha:"0".repeat(40)},{runner_sha256:"0".repeat(64)},{schema_migration_count:296},{github_ci_claimed:true},{workflow_run_id:1},{generated_public_editorial_schema_unchanged:false},{operator_reported_markers:author.operator_reported_markers.slice(1)}])
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...author,...drift}})).not.toEqual([]);
       const entries=[{path:"245.sql"},{path:"246.sql"}];
       const offline={proof_mode:"offline_operator_clean_replay_v1"};
       const ci={proof_mode:"disposable_ci_clean_replay_v1"};
