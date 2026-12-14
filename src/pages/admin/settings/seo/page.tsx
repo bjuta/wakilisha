@@ -986,6 +986,7 @@ function SearchConsolePanel({
   onArtistSignalStatusChange: (id: string | undefined, status: SeoArtistTrendStatus) => void;
 }) {
   const run = payload?.run ?? null;
+  const latestAttempt = payload?.latestAttempt ?? null;
   const rows = payload?.rows ?? [];
   const growthQueue = buildSeoGrowthQueue(rows, measurement);
   const ctrLeaks = searchConsoleCtrLeaks(rows);
@@ -1024,6 +1025,13 @@ function SearchConsolePanel({
       {error && (
         <p role="alert" className="mt-4 text-[12px] text-[var(--wk-danger)]">
           {run ? "Showing the last loaded report. Refresh failed: " : "Search Console report unavailable: "}{error}
+        </p>
+      )}
+
+      {latestAttempt && latestAttempt.status !== "succeeded" && (
+        <p role="status" className="mt-3 text-[12px] font-semibold text-[var(--wk-warning)]">
+          Latest sync {latestAttempt.status === "failed" ? "failed" : latestAttempt.status === "running" ? "is running or did not finish" : "is pending"} ({formatDate(latestAttempt.started_at)}).
+          {run ? " Showing the latest successful report." : " No successful report is available."}
         </p>
       )}
 

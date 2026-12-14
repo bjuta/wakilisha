@@ -288,24 +288,24 @@ async function importQueryPages(
   };
 }
 
-async function latestPayload(db: ReturnType<typeof createClient>) {
-  const { data: run, error: runError } = await db
-    .from("seo_search_console_sync_runs")
-    .select("*")
-    .eq("status", "succeeded")
-    .order("completed_at", { ascending: false, nullsFirst: false })
-    .order("started_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+const ATTEMPT_FIELDS = "id,status,site_url,start_date,end_date,started_at,completed_at";
 
+async function latestPayload(db: ReturnType<typeof createClient>, siteUrl: string) {
+  const [successful, attempt] = await Promise.all([
+    db.from("seo_search_console_sync_runs").select("*")
+      .eq("site_url", siteUrl).eq("status", "succeeded")
+      .order("end_date", { ascending: false })
+      .order("completed_at", { ascending: false, nullsFirst: false })
+      .order("started_at", { ascending: false })
+      .order("id", { ascending: false }).limit(1).maybeSingle(),
+    db.from("seo_search_console_sync_runs").select(ATTEMPT_FIELDS)
+      .eq("site_url", siteUrl).order("started_at", { ascending: false })
+      .order("id", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const { data: run, error: runError } = successful;
   if (runError) throw new Error("Search Console run history could not load.");
-  if (!run) {
-    return {
-      run: null,
-      rows: [],
-    };
-  }
+  if (attempt.error) throw new Error("Search Console latest attempt could not load.");
+  if (!run) return { run: null, rows: [], latestAttempt: attempt.data };
 
   const { data: rows, error: rowsError } = await db
     .from("seo_search_console_rows")
@@ -319,6 +319,7 @@ async function latestPayload(db: ReturnType<typeof createClient>) {
   return {
     run,
     rows: rows || [],
+    latestAttempt: attempt.data,
   };
 }
 
@@ -340,7 +341,7 @@ Deno.serve(async (req) => {
 
   if (req.method === "GET") {
     try {
-      return json({ ok: true, data: await latestPayload(db) }, headers);
+      return json({ ok: true, data: await latestPayload(db, GOOGLE_SITE_URL.trim()) }, headers);
     } catch (error) {
       return json({ ok: false, error: error instanceof Error ? error.message : "Search Console report could not load." }, headers, 500);
     }
@@ -430,6 +431,11 @@ Deno.serve(async (req) => {
       data: {
         run: completedRun,
         rows: reportRows ?? [],
+        latestAttempt: {
+          id: completedRun.id, status: completedRun.status, site_url: completedRun.site_url,
+          start_date: completedRun.start_date, end_date: completedRun.end_date,
+          started_at: completedRun.started_at, completed_at: completedRun.completed_at,
+        },
       },
     }, headers);
   } catch (error) {

@@ -1484,8 +1484,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     shareResult.error;
 
   if (firstError) {
-    console.warn("[analytics_signal_board] rollup fallback:", firstError.message);
-    return null;
+    throw new Error("Signal rollups could not be read.");
   }
 
   const scoreRows = dedupeScoreRows(scoresResult.data ?? []).slice(0, 12);
@@ -1635,6 +1634,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     generatedAt: new Date().toISOString(),
     range,
     source: "signal_os_rollups",
+    coverage: { status: "unverified", startDate, endDate, trafficMode: "unfiltered" },
     summary: {
       signalCount: risingEntities.length + shareVelocity.length + highIntentJourneys.length,
       opportunityCount: recommendedActions.length,
@@ -1899,12 +1899,11 @@ Deno.serve(async (req) => {
 
     if (action === "analytics_signal_board") {
       const range = body.range ?? 30;
-      const clean = body.clean !== false;
-      const rollupBoard = await buildSignalBoardFromRollups(db, range);
-      if (rollupBoard) return ok(rollupBoard, headers);
-
-      const events = await getAnalyticsEvents(db, range, 10000, clean);
-      return ok({ ...buildSignalBoard(events, range), source: "live_events_fallback" }, headers);
+      const period = reportingPeriod(range);
+      if (!period?.start) return fail("invalid_range", "Select a bounded Signal Board date range.", headers, 400);
+      const rollupBoard = await buildSignalBoardFromRollups(db, { start: period.start, end: period.end });
+      if (!rollupBoard) return fail("signal_unavailable", "No Signal Board rollups are available for this period.", headers, 503);
+      return ok(rollupBoard, headers);
     }
 
     if (action === "analytics_broken_pages") {
@@ -1935,9 +1934,12 @@ Deno.serve(async (req) => {
     if (action === "analytics_refresh_signal_os_rollups") {
       if (!authority.refresh) return fail("permission_denied", "Requires analytics or registry management access.", headers, 403);
       const range = body.range ?? 30;
-      if (range === 0) return fail("invalid_range", "Select a bounded refresh period.", headers, 400);
-      const clean = body.clean !== false;
-      const { startDate, endDate } = dateRangeForRollups(range);
+      const period = reportingPeriod(range);
+      if (!period?.start || (utcFromNairobiDate(period.end).getTime() - utcFromNairobiDate(period.start).getTime()) / 86400000 > 6) {
+        return fail("invalid_range", "Select no more than seven days to refresh signals.", headers, 400);
+      }
+      const startDate = period.start;
+      const endDate = period.end;
 
       const { data: refreshResult, error: refreshError } = await db.rpc("admin_refresh_signal_os_rollups", {
         p_start_date: startDate,
@@ -1946,16 +1948,9 @@ Deno.serve(async (req) => {
 
       if (refreshError) throw refreshError;
 
-      const rollupBoard = await buildSignalBoardFromRollups(db, range);
-      if (rollupBoard) {
-        return ok({ refresh: refreshResult, board: rollupBoard }, headers);
-      }
-
-      const events = await getAnalyticsEvents(db, range, 10000, clean);
-      return ok({
-        refresh: refreshResult,
-        board: { ...buildSignalBoard(events, range), source: "live_events_fallback" },
-      }, headers);
+      const rollupBoard = await buildSignalBoardFromRollups(db, { start: startDate, end: endDate });
+      if (!rollupBoard) return fail("signal_unavailable", "Signal refresh completed but no reportable rollups are available.", headers, 503);
+      return ok({ refresh: refreshResult, board: rollupBoard }, headers);
     }
 
     if (action === "analytics_realtime") {

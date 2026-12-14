@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -217,6 +217,7 @@ export default function AdminAnalyticsPage() {
   const [signalLoading, setSignalLoading] = useState(false);
   const [signalRefreshing, setSignalRefreshing] = useState(false);
   const [signalError, setSignalError] = useState<string | null>(null);
+  const signalRequest = useRef(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -284,29 +285,35 @@ export default function AdminAnalyticsPage() {
   }, [dateRange, cleanAnalytics]);
 
   const loadSignalBoard = useCallback(async (options?: { refresh?: boolean }) => {
+    const request = ++signalRequest.current;
     setSignalLoading(true);
     setSignalError(null);
-    if (options?.refresh) setSignalRefreshing(true);
+    setSignalBoard(null);
+    setSignalRefreshing(Boolean(options?.refresh));
 
     try {
       const range = toRange(dateRange);
       const analyticsOptions = { clean: cleanAnalytics };
-      if (options?.refresh) {
-        const refreshed = await refreshSignalOsRollups(range, analyticsOptions);
-        setSignalBoard(refreshed.board);
-      } else {
-        setSignalBoard(await fetchSignalBoard(range, analyticsOptions));
-      }
+      const board = options?.refresh
+        ? (await refreshSignalOsRollups(range, analyticsOptions)).board
+        : await fetchSignalBoard(range, analyticsOptions);
+      if (request === signalRequest.current) setSignalBoard(board);
     } catch (error) {
+      if (request !== signalRequest.current) return;
       setSignalBoard(null);
       setSignalError(error instanceof Error ? error.message : "Signal Board failed.");
     } finally {
-      setSignalLoading(false);
-      setSignalRefreshing(false);
+      if (request === signalRequest.current) {
+        setSignalLoading(false);
+        setSignalRefreshing(false);
+      }
     }
   }, [dateRange, cleanAnalytics]);
 
-  useEffect(() => { loadSignalBoard(); }, [loadSignalBoard]);
+  useEffect(() => {
+    void loadSignalBoard();
+    return () => { signalRequest.current += 1; };
+  }, [loadSignalBoard]);
 
   const loadRealtime = useCallback(async () => {
     setRealtimeLoading(true);
@@ -823,7 +830,12 @@ function SignalsTab({
             <p className="mt-1 max-w-3xl text-[12px] leading-relaxed text-[var(--wk-text-muted)]">
               What is moving, why it matters, and what to do next. Built from first-party WAKILISHA events, search behavior, shares, journeys, and page outcomes.
             </p>
-            <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Last generated: {generatedAt}</p>
+            <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Report read at: {generatedAt}</p>
+            {board?.coverage?.status === "unverified" && (
+              <p role="status" className="mt-1 text-[12px] text-[var(--wk-warning)]">
+                Existing signal rollups are unfiltered. Complete coverage and refresh time have not been verified for {board.coverage.startDate} to {board.coverage.endDate}.
+              </p>
+            )}
           </div>
           <button
             onClick={onRefresh}

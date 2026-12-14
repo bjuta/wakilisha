@@ -230,6 +230,7 @@ export interface RecommendedSignalAction {
 
 export interface SignalBoard {
   generatedAt: string;
+  coverage?: { status: "unverified"; startDate: string; endDate: string; trafficMode: "unfiltered" };
   range: DateRange | number;
   summary: {
     signalCount: number;

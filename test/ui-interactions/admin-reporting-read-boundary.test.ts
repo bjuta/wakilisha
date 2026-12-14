@@ -137,3 +137,24 @@ describe("analytics measurement semantics", () => {
   });
 
 });
+
+describe("signal and Search Console freshness boundaries", () => {
+  it("does not replace unavailable rollups with a truncated live event sample", () => {
+    const source = readFileSync("supabase/functions/admin-analytics-api/index.ts", "utf8");
+    const signal = source.slice(source.indexOf('if (action === "analytics_signal_board")'), source.indexOf('if (action === "analytics_broken_pages")'));
+    expect(signal).toContain('fail("signal_unavailable"');
+    expect(signal).not.toContain("getAnalyticsEvents");
+    expect(source).not.toContain('source: "live_events_fallback"');
+    const page = readFileSync("src/pages/admin/analytics/page.tsx", "utf8");
+    expect(page).toContain("request === signalRequest.current");
+    expect(page).toContain("Complete coverage and refresh time have not been verified");
+  });
+  it("pins successful and attempted Search Console reads to the configured property", () => {
+    const source = readFileSync("supabase/functions/search-console-sync/index.ts", "utf8");
+    expect(source).toContain('.eq("site_url", siteUrl).eq("status", "succeeded")');
+    expect(source).toContain('.order("end_date", { ascending: false })');
+    expect(source).toContain("latestAttempt: attempt.data");
+    expect(source).toContain("ATTEMPT_FIELDS");
+    expect(source).not.toContain('ATTEMPT_FIELDS = "id,status,error_message');
+  });
+});
