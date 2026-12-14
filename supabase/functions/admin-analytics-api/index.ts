@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { nairobiDateString, utcFromNairobiDate, shiftNairobiDate, filterInternalEvents, analyticsAuthority, buildNairobiTimeline } from "../_shared/admin-analytics-measurement.mjs";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -40,27 +41,6 @@ function ok(data: unknown, headers: Record<string, string>): Response {
 
 function fail(code: string, message: string, headers: Record<string, string>, status = 400): Response {
   return json({ ok: false, error: { code, message }, meta: { servedAt: new Date().toISOString() } }, headers, status);
-}
-
-const ANALYTICS_TIME_ZONE = "Africa/Nairobi";
-
-function nairobiDateString(date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: ANALYTICS_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-function utcFromNairobiDate(dateString: string): Date {
-  return new Date(`${dateString}T00:00:00+03:00`);
-}
-
-function shiftNairobiDate(dateString: string, days: number): string {
-  const date = utcFromNairobiDate(dateString);
-  date.setUTCDate(date.getUTCDate() + days);
-  return nairobiDateString(date);
 }
 
 function sinceFromRange(range: RangeInput = 30): string {
@@ -116,67 +96,6 @@ function readString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function hostnameFromUrl(raw: unknown): string {
-  const value = readString(raw);
-  if (!value) return "";
-
-  try {
-    return new URL(value).hostname.replace(/^www\./, "").toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function isInternalHostname(hostname: string): boolean {
-  const host = hostname.replace(/^www\./, "").toLowerCase();
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host.endsWith(".local") ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-  );
-}
-
-function isInternalAnalyticsEvent(row: any): boolean {
-  const ctx = (row?.context || {}) as Record<string, any>;
-
-  if (ctx.analytics_is_internal === true) return true;
-  if (readString(ctx.analytics_traffic_type).toLowerCase() === "internal") return true;
-  if (isInternalHostname(readString(ctx.analytics_hostname))) return true;
-
-  const pageHost = hostnameFromUrl(row?.page_url);
-  if (pageHost && isInternalHostname(pageHost)) return true;
-
-  const rawHost = hostnameFromUrl(ctx.raw_page_url);
-  if (rawHost && isInternalHostname(rawHost)) return true;
-
-  const canonicalHost = hostnameFromUrl(ctx.canonical_page_url);
-  if (canonicalHost && isInternalHostname(canonicalHost)) return true;
-
-  return false;
-}
-
-function filterInternalEvents<T extends any[]>(events: T, clean = true): T {
-  if (!clean) return events;
-
-  const filtered = events.filter((row) => !isInternalAnalyticsEvent(row)) as T;
-
-  // Safety guard: clean mode should remove internal noise, not erase the dashboard.
-  // If raw analytics has rows but the clean filter removes everything, return raw rows
-  // and log loudly so we can tighten the classifier without breaking reporting.
-  if (events.length > 0 && filtered.length === 0) {
-    console.warn("[admin-analytics-api] clean filter removed all events; returning raw events as safety fallback", {
-      rawCount: events.length,
-    });
-    return events;
-  }
-
-  return filtered;
-}
-
 function domainFromReferrer(raw: unknown): string {
   const ref = readString(raw);
   if (!ref) return "";
@@ -222,24 +141,14 @@ async function verifyUser(req: Request, db: ReturnType<typeof createClient>) {
   return user;
 }
 
-async function requireAdminRead(userId: string, db: ReturnType<typeof createClient>): Promise<boolean> {
+async function readAnalyticsAuthority(userId: string, db: ReturnType<typeof createClient>) {
   const { data: roles, error } = await db
     .from("user_role_assignments")
     .select("role_key, role_definitions!inner(role_capabilities(capability_key))")
     .eq("user_id", userId)
     .eq("status", "active")
     .or("expires_at.is.null,expires_at.gt.now()");
-
-  if (error || !roles) return false;
-  if (roles.some((r: any) => r.role_key === "administrator")) return true;
-
-  const caps = new Set<string>();
-  for (const role of roles as any[]) {
-    const roleCaps = role.role_definitions?.role_capabilities ?? [];
-    for (const cap of roleCaps) caps.add(cap.capability_key);
-  }
-
-  return caps.has("view_analytics") || caps.has("view_community") || caps.has("manage_registry");
+  return analyticsAuthority(error ? null : roles);
 }
 
 async function getAnalyticsEvents(db: ReturnType<typeof createClient>, range: RangeInput, limit = 50000, clean = true) {
@@ -266,47 +175,6 @@ async function getAnalyticsEvents(db: ReturnType<typeof createClient>, range: Ra
   }
 
   return filterInternalEvents(rows, clean);
-}
-
-function buildTimeline(events: any[], range: RangeInput) {
-  const pageViews = events.filter((e) => e.event_name === "page_view");
-  if (pageViews.length === 0) return [];
-
-  const pageTypes = [
-    "home", "article", "artist_detail", "artist_listing", "release_detail",
-    "genre_detail", "label_detail", "track_detail", "charts_edition", "charts_directory",
-    "guide_detail", "guides_listing", "search", "magazine_issue", "category_detail",
-    "tag_detail", "author_detail", "other",
-  ];
-
-  let startDate: Date;
-  let endDate: Date;
-
-  if (typeof range === "number") {
-    startDate = range > 0 ? new Date(Date.now() - range * 86400000) : new Date(pageViews[0].created_at);
-    endDate = new Date();
-  } else {
-    startDate = new Date(`${range.start}T00:00:00`);
-    endDate = new Date(`${range.end}T00:00:00`);
-  }
-
-  const dateMap = new Map<string, Record<string, number | string>>();
-  for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-    const date = d.toISOString().split("T")[0];
-    const entry: Record<string, number | string> = { date };
-    for (const pt of pageTypes) entry[pt] = 0;
-    dateMap.set(date, entry);
-  }
-
-  for (const row of pageViews) {
-    const date = row.created_at.split("T")[0];
-    const entry = dateMap.get(date);
-    if (!entry) continue;
-    const pt = pageTypes.includes(row.page_type) ? row.page_type : "other";
-    entry[pt] = Number(entry[pt] || 0) + 1;
-  }
-
-  return Array.from(dateMap.values());
 }
 
 function buildSnapshot(events: any[], range: RangeInput) {
@@ -457,7 +325,7 @@ function buildSnapshot(events: any[], range: RangeInput) {
       totalVideoPlays: videos.length,
       totalScrollEvents: scrolls.length,
     },
-    timeline: buildTimeline(events, range),
+    timeline: buildNairobiTimeline(events, range),
     topPages,
     topEntities,
     eventDistribution,
@@ -2210,8 +2078,8 @@ Deno.serve(async (req) => {
   const user = await verifyUser(req, db);
   if (!user) return fail("not_authenticated", "Missing or invalid Authorization header.", headers, 401);
 
-  const allowed = await requireAdminRead(user.id, db);
-  if (!allowed) return fail("permission_denied", "Requires admin analytics/community access.", headers, 403);
+  const authority = await readAnalyticsAuthority(user.id, db);
+  if (!authority.read) return fail("permission_denied", "Requires admin analytics/community access.", headers, 403);
 
   let body: any;
   try {
@@ -2225,49 +2093,14 @@ Deno.serve(async (req) => {
   try {
     if (action === "analytics_snapshot") {
       const range = body.range ?? 30;
-
       const clean = body.clean !== false;
-
-      if (!clean) {
-        const rawEvents = await getAnalyticsEvents(db, range, 10000, false);
-        return ok(buildSnapshot(rawEvents, range), headers);
+      // Interim guard until the full-period SQL report replaces this reader.
+      // An incomplete period must not be presented as a full report.
+      const rawEvents = await getAnalyticsEvents(db, range, 10001, false);
+      if (rawEvents.length > 10000) {
+        return fail("report_capacity", "This period exceeds the legacy reporting capacity.", headers, 503);
       }
-
-      const rawEvents = await getAnalyticsEvents(db, range, 10000, false);
-      const cleanEvents = filterInternalEvents(rawEvents, true);
-
-      const rawSnapshot = buildSnapshot(rawEvents, range);
-      const cleanSnapshot = buildSnapshot(cleanEvents, range);
-
-      const cleanLooksEmpty =
-        cleanSnapshot.today.pageViews === 0 &&
-        cleanSnapshot.today.uniqueSessions === 0 &&
-        cleanSnapshot.kpis.totalPageViews === 0;
-
-      const rawHasTraffic =
-        rawSnapshot.today.pageViews > 0 ||
-        rawSnapshot.today.uniqueSessions > 0 ||
-        rawSnapshot.kpis.totalPageViews > 0;
-
-      const cleanLooksOverFiltered =
-        rawSnapshot.kpis.totalPageViews >= 100 &&
-        cleanSnapshot.kpis.totalPageViews < Math.floor(rawSnapshot.kpis.totalPageViews * 0.6);
-
-      if ((cleanLooksEmpty && rawHasTraffic) || cleanLooksOverFiltered) {
-        console.warn("[admin-analytics-api] clean snapshot looked untrustworthy; returning raw snapshot", {
-          rawEvents: rawEvents.length,
-          cleanEvents: cleanEvents.length,
-          rawTodayPageViews: rawSnapshot.today.pageViews,
-          cleanTodayPageViews: cleanSnapshot.today.pageViews,
-          rawTotalPageViews: rawSnapshot.kpis.totalPageViews,
-          cleanTotalPageViews: cleanSnapshot.kpis.totalPageViews,
-          reason: cleanLooksEmpty ? "clean_empty" : "clean_over_filtered",
-        });
-
-        return ok(rawSnapshot, headers);
-      }
-
-      return ok(cleanSnapshot, headers);
+      return ok(buildSnapshot(filterInternalEvents(rawEvents, clean), range), headers);
     }
 
     if (action === "analytics_signal_board") {
@@ -2306,7 +2139,9 @@ Deno.serve(async (req) => {
     }
 
     if (action === "analytics_refresh_signal_os_rollups") {
+      if (!authority.refresh) return fail("permission_denied", "Requires analytics or registry management access.", headers, 403);
       const range = body.range ?? 30;
+      if (range === 0) return fail("invalid_range", "Select a bounded refresh period.", headers, 400);
       const clean = body.clean !== false;
       const { startDate, endDate } = dateRangeForRollups(range);
 

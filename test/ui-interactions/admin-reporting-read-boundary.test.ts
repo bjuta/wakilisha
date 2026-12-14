@@ -65,3 +65,49 @@ describe("Search Console import bounds", () => {
     expect(page).toContain("This report has not been synchronized in the last 3 days.");
   });
 });
+
+
+describe("analytics measurement semantics", () => {
+  it("groups page views by Nairobi midnight", async () => {
+    const m = await import("../../supabase/functions/_shared/admin-analytics-measurement.mjs");
+    const events = [
+      { event_name: "page_view", page_type: "article", created_at: "2026-12-13T20:59:59Z" },
+      { event_name: "page_view", page_type: "article", created_at: "2026-12-13T21:00:00Z" },
+      { event_name: "page_view", page_type: "track_detail", created_at: "2026-12-14T08:00:00Z" },
+    ];
+    const now = new Date("2026-12-14T08:00:00Z");
+    expect(m.buildNairobiTimeline(events, 2, now).map(row => [row.date, row.article, row.track_detail])).toEqual([
+      ["2026-12-13", 1, 0], ["2026-12-14", 1, 1],
+    ]);
+    expect(m.buildNairobiTimeline(events, 1, now)[0].article).toBe(1);
+  });
+  it("never substitutes raw traffic under the clean label", async () => {
+    const m = await import("../../supabase/functions/_shared/admin-analytics-measurement.mjs");
+    const internal = [
+      { context: { analytics_is_internal: true } },
+      { context: { analytics_traffic_type: " INTERNAL " } },
+      { page_url: "http://[::1]/" },
+      { context: { raw_page_url: "http://127.0.0.2/" } },
+      { page_url: "http://localhost./" },
+      { context: { canonical_page_url: "https://192.168.1.3/" } },
+    ];
+    expect(m.filterInternalEvents(internal, true)).toEqual([]);
+    expect(m.filterInternalEvents(internal, false)).toBe(internal);
+    expect(m.filterInternalEvents([...internal, { page_url: "https://wakilisha.africa/" }], true)).toHaveLength(1);
+  });
+  it("separates report reads from rollup rebuilds", async () => {
+    const m = await import("../../supabase/functions/_shared/admin-analytics-measurement.mjs");
+    const role = (capability_key: string) => [{ role_key: "custom", role_definitions: { role_capabilities: [{ capability_key }] } }];
+    expect(m.analyticsAuthority(role("view_analytics"))).toEqual({ read: true, refresh: false });
+    expect(m.analyticsAuthority(role("view_community"))).toEqual({ read: true, refresh: false });
+    expect(m.analyticsAuthority(role("manage_registry"))).toEqual({ read: true, refresh: true });
+    expect(m.analyticsAuthority(null)).toEqual({ read: false, refresh: false });
+  });
+  it("refuses partial legacy reports and gates the refresh RPC", () => {
+    const source = readFileSync("supabase/functions/admin-analytics-api/index.ts", "utf8");
+    expect(source).toContain('if (rawEvents.length > 10000)');
+    expect(source).toContain('fail("report_capacity"');
+    expect(source).not.toContain("cleanLooksOverFiltered");
+    expect(source).toContain('if (!authority.refresh) return fail("permission_denied"');
+  });
+});
