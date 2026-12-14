@@ -251,7 +251,7 @@ export interface SignalOsRefreshResponse {
   board: SignalBoard;
 }
 
-interface AnalyticsSnapshot {
+export interface AnalyticsSnapshot {
   today: { pageViews: number; newsletterSignups: number; uniqueSessions: number; searchQueries?: number; videoPlays?: number };
   kpis: AnalyticsKpis;
   timeline: TimelinePoint[];
@@ -266,7 +266,6 @@ interface AnalyticsSnapshot {
   referrerBreakdown: Array<{ referrer: string; count: number }>;
   attribution: AttributionSummary;
   funnel: FunnelStep[];
-  exportRows: unknown[];
 }
 
 function rangeKey(range: DateRange | number): string {
@@ -297,7 +296,7 @@ async function callAdminAnalytics<T>(action: string, payload: Record<string, unk
   return data.data as T;
 }
 
-async function getSnapshot(
+export async function fetchAnalyticsSnapshot(
   range: DateRange | number = 30,
   options: AnalyticsFilterOptions = {},
 ): Promise<AnalyticsSnapshot> {
@@ -329,61 +328,100 @@ export async function refreshSignalOsRollups(range: DateRange | number = 30, opt
 }
 
 export async function fetchDashboardKpis(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<AnalyticsKpis> {
-  return (await getSnapshot(range, options)).kpis;
+  return (await fetchAnalyticsSnapshot(range, options)).kpis;
 }
 
 export async function fetchTodayKpis(options: AnalyticsFilterOptions = {}): Promise<{ pageViews: number; newsletterSignups: number; uniqueSessions: number; searchQueries?: number; videoPlays?: number }> {
-  return (await getSnapshot(1, options)).today;
+  return (await fetchAnalyticsSnapshot(1, options)).today;
 }
 
 export async function fetchPageViewsTimeline(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<TimelinePoint[]> {
-  return (await getSnapshot(range, options)).timeline;
+  return (await fetchAnalyticsSnapshot(range, options)).timeline;
 }
 
 export async function fetchTopPages(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<TopPage[]> {
-  return (await getSnapshot(range, options)).topPages.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).topPages.slice(0, limit);
 }
 
 export async function fetchTopEntities(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<TopEntity[]> {
-  return (await getSnapshot(range, options)).topEntities.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).topEntities.slice(0, limit);
 }
 
 export async function fetchEventDistribution(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<EventDistribution[]> {
-  return (await getSnapshot(range, options)).eventDistribution;
+  return (await fetchAnalyticsSnapshot(range, options)).eventDistribution;
 }
 
 export async function fetchPageTypeDistribution(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<PageTypeDistribution[]> {
-  return (await getSnapshot(range, options)).pageTypeDistribution;
+  return (await fetchAnalyticsSnapshot(range, options)).pageTypeDistribution;
 }
 
 export async function fetchSearchQueries(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<SearchQueryRow[]> {
-  return (await getSnapshot(range, options)).searchQueries.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).searchQueries.slice(0, limit);
 }
 
 export async function fetchNewsletterSources(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<NewsletterSource[]> {
-  return (await getSnapshot(range, options)).newsletterSources;
+  return (await fetchAnalyticsSnapshot(range, options)).newsletterSources;
 }
 
 export async function fetchScrollDepth(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<ScrollDepthBucket[]> {
-  return (await getSnapshot(range, options)).scrollDepth;
+  return (await fetchAnalyticsSnapshot(range, options)).scrollDepth;
 }
 
 export async function fetchVideoEngagement(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<VideoStat[]> {
-  return (await getSnapshot(range, options)).videoEngagement;
+  return (await fetchAnalyticsSnapshot(range, options)).videoEngagement;
 }
 
 export async function fetchReferrerBreakdown(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<Array<{ referrer: string; count: number }>> {
-  return (await getSnapshot(range, options)).referrerBreakdown;
+  return (await fetchAnalyticsSnapshot(range, options)).referrerBreakdown;
 }
 
 export async function fetchAttributionSummary(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<AttributionSummary> {
-  return (await getSnapshot(range, options)).attribution;
+  return (await fetchAnalyticsSnapshot(range, options)).attribution;
 }
 
 export async function fetchConversionFunnel(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<FunnelStep[]> {
-  return (await getSnapshot(range, options)).funnel;
+  return (await fetchAnalyticsSnapshot(range, options)).funnel;
 }
 
-export async function fetchExportEvents(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<unknown[]> {
-  return (await getSnapshot(range, options)).exportRows;
+interface AnalyticsExportPage {
+  rows: unknown[];
+  watermark: string;
+  nextAfterId: string;
+  startDate: string;
+  endDate: string;
+  hasMore: boolean;
+}
+
+// Request pages only for an explicit export. Keep one fixed date window and ID watermark.
+export async function* fetchExportEvents(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): AsyncGenerator<unknown[]> {
+  let afterId = "0";
+  let watermark: string | null = null;
+  let fixedRange = range;
+  const validId = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9]\d{0,18})$/.test(value);
+  while (true) {
+    const page: AnalyticsExportPage = await callAdminAnalytics<AnalyticsExportPage>("analytics_export_page", {
+      ...analyticsPayload(fixedRange, options), afterId, watermark,
+    });
+    if (!page || !Array.isArray(page.rows) || page.rows.length > 500 || typeof page.hasMore !== "boolean" ||
+        !validId(page.watermark) || !validId(page.nextAfterId) ||
+        (watermark !== null && page.watermark !== watermark) ||
+        (watermark !== null && typeof fixedRange === "object" && (page.startDate !== fixedRange.start || page.endDate !== fixedRange.end)) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(page.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(page.endDate) ||
+        BigInt(page.nextAfterId) < BigInt(afterId) || BigInt(page.nextAfterId) > BigInt(page.watermark) ||
+        (page.hasMore && (!page.rows.length || BigInt(page.nextAfterId) <= BigInt(afterId)))) {
+      throw new Error("Export page verification failed.");
+    }
+    let last = BigInt(afterId);
+    for (const row of page.rows) {
+      const id = (row as { id?: unknown } | null)?.id;
+      if (!validId(id) || BigInt(id) <= last || BigInt(id) > BigInt(page.watermark)) throw new Error("Export row order verification failed.");
+      last = BigInt(id);
+    }
+    if (last !== BigInt(page.nextAfterId)) throw new Error("Export cursor verification failed.");
+    fixedRange = { start: page.startDate, end: page.endDate };
+    watermark = page.watermark;
+    afterId = page.nextAfterId;
+    yield page.rows;
+    if (!page.hasMore) return;
+  }
 }
