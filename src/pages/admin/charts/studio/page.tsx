@@ -24,7 +24,7 @@ import { type SourceKey, type Tab, type EvidenceRow, type ReviewedAppearance, ty
   type FieldAssertion, type Recording, type Determination, type DraftField, type DraftCredit,
   type EligibilityChange, type EligibilityReason, buildEligibilityChanges,
   type NativeReviewEntry, type StudioResponse, type RegistryTrack, type Probe, FIELD_LABELS, FIELD_KEYS,
-  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand,
+  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, currentReviewAppearances, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand,
   fieldClass } from "./studioModel";
 import { StudioChartMusicRow } from "@/components/admin/charts/StudioChartMusicRow";
 import { loadVerifiedAppleChartSongs, type VerifiedAppleChartSong } from "@/services/chartsPrivate/appleCatalogReview";
@@ -446,7 +446,7 @@ export default function ChartsStudioPage() {
     setReviewConsent(false);
   };
   const lookupApple=async()=>operate("apple-lookup",async()=>{
-    const row=draftRows.find(item=>item.source_key==="apple_ke"&&item.provider_track_id);
+    const row=currentReviewAppearances(draftRows,snapshot?.preview?.source_coverage??[]).find(item=>item.source_key==="apple_ke"&&item.provider_track_id);
     if(!row?.provider_track_id)throw new Error("Select an exact Apple Music chart appearance first.");
     const songs=await loadVerifiedAppleChartSongs([{id:row.provider_track_id,title:row.title}]);
     const song=songs[row.provider_track_id];
@@ -466,7 +466,7 @@ export default function ChartsStudioPage() {
     setNotice("Apple catalogue returned matching metadata. Review the filled fields before saving. No chart or Registry changes yet.");
   });
   const applyImportedApple=()=>{
-    const rows=draftRows.filter(row=>row.source_key==="apple_ke"&&row.provider_track_id);
+    const rows=currentReviewAppearances(draftRows,snapshot?.preview?.source_coverage??[]).filter(row=>row.source_key==="apple_ke"&&row.provider_track_id);
     const title=draftFields.find(f=>f.field==="title")?.value??"";
     const artist=draftFields.find(f=>f.field==="artist_display")?.value??"";
     const song=rows.length===1?matchImportedAppleSong(importedApple,rows[0],title,artist):null;
@@ -626,7 +626,7 @@ export default function ChartsStudioPage() {
         artist:fieldValue(record,"artist_display"),score_units:candidate.score_units,
         source_keys:candidate.source_contributions.map(c=>c.source_key),rejected_appearances:record.rejected_appearances}]:[];
     }),preview?.source_coverage??[],artistAliases,registryArtists),[preview,duplicateGroups,recordingList,artistAliases,registryArtists]);
-  const crossSourceLeads=useMemo(()=>discoverCrossSourceReviewLeads(preview?.unresolved??[],
+  const crossSourceLeads=useMemo(()=>discoverCrossSourceReviewLeads([...(preview?.unresolved??[]),...(preview?.conflicts??[]).filter(row=>!!row.provider_track_id&&recordingList.some(record=>record.appearances.some(a=>a.source_key===row.source_key&&a.provider_track_id===row.provider_track_id)))],
     recordingList.map(record=>{
       const candidate=preview?.candidates.find(c=>c.recording_id===record.recording_id);
       return {recording_id:record.recording_id,title:fieldValue(record,"title"),

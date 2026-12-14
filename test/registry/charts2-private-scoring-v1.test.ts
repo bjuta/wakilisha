@@ -1,5 +1,5 @@
 import { charts2SourceDepthQualification, charts2SourceSetCoverage } from "../../supabase/functions/_shared/charts2-source-depth-policy.mjs";
-import { buildEligibilityChanges, recordingDraftKey, planExistingRecordingAttachment, type ReviewedAppearance, type Preview } from "../../src/pages/admin/charts/studio/studioModel";
+import { buildEligibilityChanges, recordingDraftKey, planExistingRecordingAttachment, currentReviewAppearances, type ReviewedAppearance, type Preview } from "../../src/pages/admin/charts/studio/studioModel";
 import {describe,expect,it} from "vitest";
 import {inspectCharts2FrozenEditionProjectionV1,inspectCharts2RecordingEditionProjectionV2} from "../../supabase/functions/_shared/charts2-publication-bridge-v1.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../../supabase/functions/_shared/charts2-private-native-review-v1.mjs";
@@ -437,6 +437,14 @@ describe("Charts 2.0 Phase 2 private deterministic ordinal scoring",()=>{
       source_coverage:[{source_key:incoming.source_key,receipt_id:incoming.receipt_id,original_sha256:receiptHash} as Preview["source_coverage"][number]],candidates:[]};
     expect(planExistingRecordingAttachment(existing,[incoming],attachmentPreview)).toEqual([savedAppearance,incoming]);
     expect(existing.appearances).toEqual([savedAppearance]);
+    const nextWeek={...savedAppearance,receipt_id:UUID(3),rank:51,artist:"Elisha  Toto",reuse:false};
+    const nextCoverage={...attachmentPreview.source_coverage[0],source_key:nextWeek.source_key,receipt_id:nextWeek.receipt_id};
+    const nextPreview={...attachmentPreview,source_coverage:[nextCoverage],unresolved:[],conflicts:[{...nextWeek,reason:"recording_determination_conflict"}]};
+    expect(planExistingRecordingAttachment(existing,[nextWeek],nextPreview)).toEqual([savedAppearance,nextWeek]);
+    expect(currentReviewAppearances([savedAppearance,nextWeek],nextPreview.source_coverage)).toEqual([nextWeek]);
+    expect(()=>planExistingRecordingAttachment({...existing,appearances:[{...savedAppearance,provider_track_id:"different01"}]},[nextWeek],nextPreview)).toThrow(/no longer unresolved/);
+    expect(()=>planExistingRecordingAttachment({...existing,appearances:[savedAppearance,nextWeek]},[nextWeek],nextPreview)).toThrow(/already has a position/);
+    expect(()=>planExistingRecordingAttachment(existing,[nextWeek],{...nextPreview,candidates:[{source_contributions:[{source_key:"youtube_ke"}],recording_id:existing.recording_id} as Preview["candidates"][number]]})).toThrow(/already has a position/);
     expect(()=>planExistingRecordingAttachment(existing,[incoming,incoming],attachmentPreview)).toThrow(/already has a position/);
     expect(()=>planExistingRecordingAttachment({...existing,appearances:[incoming]},[incoming],attachmentPreview)).toThrow(/already has a position/);
     expect(()=>planExistingRecordingAttachment(existing,[{...incoming,original_sha256:"b".repeat(64)}],attachmentPreview)).toThrow(/no longer unresolved/);

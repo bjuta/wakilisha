@@ -10,11 +10,11 @@ import { capturedRecordingEvidenceUrl, rejectedAppearanceMatches, reviewPriority
 import { RecordingReviewSheet, type RecordingReviewView } from "./RecordingReviewSheet";
 import { type EvidenceRow, type Recording, type ReviewedAppearance, type DraftField, type DraftCredit,
   type Preview, type Coverage, type RegistryTrack, SOURCE_LABEL, FIELD_LABELS, DECLARATION,
-  appearanceKey, fieldValue, fieldClass } from "./studioModel";
+  appearanceKey, fieldValue, fieldClass, currentReviewAppearances, DATE } from "./studioModel";
 
 function formatAppearancePoints(row:ReviewedAppearance,coverage:Coverage[]) {
   const units=reviewPriorityUnits([row],coverage);
-  return units===null?"Unavailable":(units/200).toFixed(2);
+  return units===null?"Historical evidence":(units/200).toFixed(2)+" possible points";
 }
 
 interface RecordingReviewPanelProps {
@@ -52,7 +52,7 @@ export function RecordingReviewPanel({
         artist={draftFields.find(f=>f.field==="artist_display")?.value||"Artist not supplied"}
         artwork={draftFields.find(f=>f.field==="artwork_url")?.value}
         revision={editing?.revision} selectedCount={draftRows.length}
-        possiblePoints={reviewPriorityUnits(draftRows,coverage)}
+        possiblePoints={reviewPriorityUnits(currentReviewAppearances(draftRows,coverage),coverage)}
         appearances={<>{!revoke&&<>
                 {!editing&&savedRecordings.length>0&&<WkDisclosure summary="Use an Existing Recording" className="rounded-lg border border-wk-border p-3" triggerClassName="w-full min-h-11 text-left text-[13px] font-bold text-wk-brand" contentClassName="space-y-2 pt-2">
                   <p className="text-[12px] text-wk-text-muted">Already reviewed this recording? Find its saved identity and compare the selected appearances there. No new recording will be created.</p>
@@ -64,20 +64,20 @@ export function RecordingReviewPanel({
                     onClick={()=>onUseSavedRecording(savedTarget)}>Use Saved Recording</WkButton>
                 </WkDisclosure>}
                 <p className="text-[12px] font-black text-wk-text">Selected appearances ({draftRows.length}) · {draftSuggestions.filter(a=>!draftRows.some(row=>appearanceKey(row)===appearanceKey(a))).length} possible matches</p>
-                <p className="text-[11px] text-wk-text-muted">Choose only one source position per recording. Check that the versions match.</p>
+                <p className="text-[11px] text-wk-text-muted">Keep earlier receipts. Choose one position per receipt and check the recording.</p>
                 {draftRows.map(row=><div key={appearanceKey(row)} className="space-y-1 rounded-lg border border-wk-border p-2">
                   <WkCheckbox checked disabled={!!busy} onChange={value=>toggleRow(row,value)}>
                     <span className="min-w-0 flex-1">
                     <span className="block font-semibold">{SOURCE_LABEL[row.source_key]} #{row.rank}</span>
                     <span className="block text-[12px] text-wk-text-soft">{row.title} · {row.artist??"Artist not supplied"}</span>
-                    <span className="block text-[11px] text-wk-text-muted">{formatAppearancePoints(row,coverage)} possible points</span>
+                    <span className="block text-[11px] text-wk-text-muted">{formatAppearancePoints(row,coverage)} · {DATE(row.observed_at)}</span>
                     </span>
                   </WkCheckbox>
                 </div>)}
                 {draftSuggestions.map(a=>{
                   if(draftRows.some(row=>appearanceKey(row)===appearanceKey(a)))return null;
                   return <div key={appearanceKey(a)} className="space-y-1 rounded-lg border border-wk-border p-2">
-                    <WkCheckbox checked={false} disabled={!!busy||!!rejectedRow||draftRows.some(row=>row.source_key===a.source_key)}
+                    <WkCheckbox checked={false} disabled={!!busy||!!rejectedRow||draftRows.some(row=>row.receipt_id===a.receipt_id)}
                       onChange={value=>toggleRow(a,value)}>
                       <span className="min-w-0 flex-1">
                     <span className="block font-semibold">Possible match: {SOURCE_LABEL[a.source_key]} #{a.rank}</span>
@@ -117,7 +117,7 @@ export function RecordingReviewPanel({
                   })}
                 </div>}
                 {removedRows.length>0&&<div className="space-y-2 rounded-lg border border-wk-border p-3">
-                  <p className="text-[12px] text-wk-text-muted">{removedRows.length} removed appearance(s) will no longer count for this recording.</p>
+                  <p className="text-[12px] text-wk-text-muted">Removing {removedRows.length} reviewed appearance(s) corrects the active identity. Earlier decisions remain recorded.</p>
                   {removedRows.map(row=><WkButton key={appearanceKey(row)} type="button" variant="ghost" className="wk-button-sm"
                     disabled={!!busy} onClick={()=>toggleRow(row,true)}>Restore {SOURCE_LABEL[row.source_key]} #{row.rank}</WkButton>)}
                   <WkCheckbox checked={split} disabled={!!busy} onChange={value=>{setSplit(value);setReviewConsent(false);}}>
@@ -135,7 +135,7 @@ export function RecordingReviewPanel({
                   <div className="max-h-64 divide-y divide-wk-border overflow-y-auto">
                     {manualAppearances.slice(0,30).map(row=><div key={appearanceKey(row)} className="flex flex-wrap items-center gap-2 py-2">
                       <div className="min-w-0 flex-1 text-[12px]"><p className="font-bold text-wk-text">{row.title} · {row.artist??"Artist not supplied"}</p><p className="text-wk-text-muted">{SOURCE_LABEL[row.source_key]} #{row.rank}</p></div>
-                      <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||draftRows.some(a=>a.source_key===row.source_key)}
+                      <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!rejectedRow||draftRows.some(a=>a.receipt_id===row.receipt_id)}
                         onClick={()=>{const a=toReviewAppearance(row);if(a)toggleRow(a,true);}}>Add to Review</WkButton>
                     </div>)}
                     {appearanceQuery.trim()&&!manualAppearances.length&&<p className="text-[12px] text-wk-text-muted">No matching unresolved appearances.</p>}
@@ -149,10 +149,10 @@ export function RecordingReviewPanel({
                   Leave unknown fields blank. Matching source labels retain exact receipt provenance.
                   Other fields require the reviewed reference below. Apple results are reviewer-asserted, not canonical truth.
                 </p>
-                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||!draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id)}
+                <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||!currentReviewAppearances(draftRows,coverage).some(a=>a.source_key==="apple_ke"&&a.provider_track_id)}
                   onClick={()=>void lookupApple()}>Look up selected Apple song</WkButton>
                 <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!canManageCharts||
-                  !draftRows.some(a=>a.source_key==="apple_ke"&&a.provider_track_id&&importedApple[a.provider_track_id])}
+                  !currentReviewAppearances(draftRows,coverage).some(a=>a.source_key==="apple_ke"&&a.provider_track_id&&importedApple[a.provider_track_id])}
                   onClick={applyImportedApple}>Fill draft from imported Apple evidence</WkButton>
                 {draftFields.filter(f=>f.field==="title"||f.field==="artist_display").map(f=><div key={f.field} className="space-y-1">
                   <label htmlFor={"determination-"+f.field} className="text-[12px] font-bold text-wk-text">{FIELD_LABELS[f.field]}</label>
