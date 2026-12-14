@@ -2091,13 +2091,18 @@ describe("Governed public recording edition projection", () => {
     expect(edge).not.toContain('return projection;');
     const methodology = readFileSync('src/components/charts/ChartEditionMethodology.tsx','utf8');
     expect(methodology).toContain('if (!edition.recordingGoverned) return null;');
-    expect(methodology).toContain('edition.sourceCoverage?.find');
-    expect(methodology).toContain('row.sourceKey==="mdundo_ke"');
-    expect(methodology).toContain('row.expectedDepth===100 && (row.observedDepth===98 || row.observedDepth===99)');
-    expect(methodology).not.toMatch(/receiptId|originalSha256|originalObjectKey|determinationEventId|scoreUnits/);
-    expect(edge).toContain('sourceKey: row.sourceKey, expectedDepth: row.expectedDepth, observedDepth: row.observedDepth');
+    expect(methodology).not.toMatch(/sourceCoverage|Mdundo supplied|source weights|receiptId|originalSha256|originalObjectKey|determinationEventId|scoreUnits/);
     expect(edge).toContain('if (coverage.state==="hold") throw new Error("Invalid public recording source coverage")');
-    expect(edge).toContain('...(coverage.state==="qualified_partial"?{sourceCoverage}:{})');
+    const projectionStart = edge.indexOf('const published = projection.edition;');
+    const responseStart = edge.indexOf('return { edition:', projectionStart);
+    const responseEnd = edge.indexOf('async function loadProgram(', responseStart);
+    expect(projectionStart).toBeGreaterThan(-1);
+    expect(responseStart).toBeGreaterThan(projectionStart);
+    expect(responseEnd).toBeGreaterThan(responseStart);
+    expect(edge.slice(responseStart, responseEnd)).not.toMatch(/sourceCoverage|expectedDepth|observedDepth|weight_points|score_units|source_contributions|\.\.\.published|\.\.\.row/);
+    for (const file of ["types.ts", "v2Adapter.ts", "viewModels.ts"]) {
+      expect(readFileSync("src/services/chartsPublic/"+file,"utf8")).not.toMatch(/sourceCoverage|ChartSourceDepth/);
+    }
     expect(playback).toContain('row.id !== entry.canonicalTrackId');
     expect(playback).toContain('if (entry.recordingGoverned) return false;');
     for (const page of ["src/pages/charts/edition/page.tsx","src/pages/mobile/charts/edition/page.tsx"]) {
@@ -2129,15 +2134,10 @@ describe("Chart edition continuity presentation", () => {
       {sourceKey:"youtube_ke",expectedDepth:100,observedDepth:100},
       {sourceKey:"audiomack_ke",expectedDepth:100,observedDepth:100},
     ];
-    for (const depth of [98,99]) {
-      const qualified = toChartEditionViewModel({...firstEdition,sourceCoverage:coverage(depth)},family,first);
-      expect(qualified.sourceCoverage).toEqual(coverage(depth));
+    for (const depth of [97,98,99,100]) {
+      const legacyPayload = {...firstEdition,sourceCoverage:coverage(depth)};
+      expect(toChartEditionViewModel(legacyPayload,family,first)).not.toHaveProperty("sourceCoverage");
     }
-    for (const depth of [97,100]) {
-      expect(toChartEditionViewModel({...firstEdition,sourceCoverage:coverage(depth)},family,first)).not.toHaveProperty("sourceCoverage");
-    }
-    expect(toChartEditionViewModel({...firstEdition,scoringPolicyVersion:undefined,sourceCoverage:coverage(98)},family,first)).not.toHaveProperty("sourceCoverage");
-    expect(toChartEditionViewModel({...firstEdition,sourceCoverage:[]},family,first)).not.toHaveProperty("sourceCoverage");
     const changed=entries.map((e,i):Entry=>i===0?{...e,movement:"up",previousRank:4,peakPosition:1,weeksOnChart:3}:i===98?{...e,movement:"new",previousRank:null,weeksOnChart:1}:i===99?{...e,movement:"re_entry",previousRank:null,weeksOnChart:2}:e);
     const archive=toChartArchiveViewModel([firstEdition,steady,later],{first,steady:entries,later:changed});
     expect(archive.latest).toMatchObject({newCount:2,droppedCount:2,comparisonAvailable:true});
