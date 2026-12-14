@@ -12,20 +12,8 @@ import { AdminChartsLoadingState } from "@/pages/admin/charts/components/AdminCh
 import DateRangePicker from "@/components/base/DateRangePicker";
 import type { DateRangeValue } from "@/components/base/DateRangePicker";
 import {
+  fetchAnalyticsSnapshot,
   fetchTodayKpis,
-  fetchDashboardKpis,
-  fetchPageViewsTimeline,
-  fetchTopPages,
-  fetchTopEntities,
-  fetchEventDistribution,
-  fetchPageTypeDistribution,
-  fetchSearchQueries,
-  fetchNewsletterSources,
-  fetchScrollDepth,
-  fetchVideoEngagement,
-  fetchReferrerBreakdown,
-  fetchAttributionSummary,
-  fetchConversionFunnel,
   fetchExportEvents,
   fetchRealtimeAnalytics,
   fetchSignalBoard,
@@ -197,6 +185,7 @@ function getPreviousPeriod(primary: DateRangeValue): DateRangeValue {
 
 export default function AdminAnalyticsPage() {
   const [loading, setLoading] = useState(true);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<DateRangeValue>({ mode: "preset", days: 30 });
   const [tab, setTab] = useState<"signals" | "realtime" | "overview" | "search" | "engagement" | "attribution" | "shares" | "funnel">("signals");
   const [cleanAnalytics, setCleanAnalytics] = useState(true);
@@ -257,50 +246,41 @@ export default function AdminAnalyticsPage() {
       .map(([key]) => key);
   }, [timeline]);
 
-  // Load data
-  const loadData = useCallback(async (dr: DateRangeValue) => {
+  // One period snapshot supplies all widgets. Today's report is independent of
+  // the selected period; a one-day preset can use the same response.
+  useEffect(() => {
+    let cancelled = false;
+    const range = toRange(dateRange);
+    const options = { clean: cleanAnalytics };
     setLoading(true);
-    const range = toRange(dr);
-    const analyticsOptions = { clean: cleanAnalytics };
-    try {
-        const [today, period, tl, tp, te, ed, ptd, sq, ns, sd, ve, rb, attr, f] = await Promise.all([
-        fetchTodayKpis(analyticsOptions),
-        fetchDashboardKpis(range, analyticsOptions),
-        fetchPageViewsTimeline(range, analyticsOptions),
-        fetchTopPages(range, 20, analyticsOptions),
-        fetchTopEntities(range, 20, analyticsOptions),
-        fetchEventDistribution(range, analyticsOptions),
-        fetchPageTypeDistribution(range, analyticsOptions),
-        fetchSearchQueries(range, 20, analyticsOptions),
-        fetchNewsletterSources(range, analyticsOptions),
-        fetchScrollDepth(range, analyticsOptions),
-        fetchVideoEngagement(range, analyticsOptions),
-        fetchReferrerBreakdown(range, analyticsOptions),
-        fetchAttributionSummary(range, analyticsOptions),
-        fetchConversionFunnel(range, analyticsOptions),
-      ]);
-      setTodayKpis(today);
-      setKpis(period);
-      setTimeline(tl);
-      setTopPages(tp);
-      setTopEntities(te);
-      setEventDist(ed);
-      setPageTypeDist(ptd);
-      setSearchQueries(sq);
-      setNewsletterSources(ns);
-      setScrollDepth(sd);
-      setVideoEngagement(ve);
-      setReferrerBreakdown(rb);
-      setAttribution(attr);
-      setFunnel(f);
-    } catch {
-      // silent
-    } finally {
-      setLoading(false);
-    }
-  }, [cleanAnalytics]);
-
-  useEffect(() => { loadData(dateRange); }, [dateRange, loadData]);
+    setReportError(null);
+    const period = fetchAnalyticsSnapshot(range, options);
+    const today = range === 1 ? period.then((value) => value.today) : fetchTodayKpis(options);
+    Promise.allSettled([period, today]).then(([report, daily]) => {
+      if (cancelled) return;
+      const data = report.status === "fulfilled" ? report.value : null;
+      setTodayKpis(daily.status === "fulfilled" ? daily.value : null);
+      setKpis(data?.kpis ?? null);
+      setTimeline(data?.timeline ?? []);
+      setTopPages(data?.topPages.slice(0, 20) ?? []);
+      setTopEntities(data?.topEntities.slice(0, 20) ?? []);
+      setEventDist(data?.eventDistribution ?? []);
+      setPageTypeDist(data?.pageTypeDistribution ?? []);
+      setSearchQueries(data?.searchQueries.slice(0, 20) ?? []);
+      setNewsletterSources(data?.newsletterSources ?? []);
+      setScrollDepth(data?.scrollDepth ?? []);
+      setVideoEngagement(data?.videoEngagement ?? []);
+      setReferrerBreakdown(data?.referrerBreakdown ?? []);
+      setAttribution(data?.attribution ?? null);
+      setFunnel(data?.funnel ?? []);
+      if (report.status === "rejected" || daily.status === "rejected") {
+        setReportError(report.status === "rejected" && daily.status === "rejected"
+          ? "Analytics reports could not load."
+          : report.status === "rejected" ? "The selected period could not load." : "Today's analytics could not load.");
+      }
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [dateRange, cleanAnalytics]);
 
   const loadSignalBoard = useCallback(async (options?: { refresh?: boolean }) => {
     setSignalLoading(true);
@@ -317,6 +297,7 @@ export default function AdminAnalyticsPage() {
         setSignalBoard(await fetchSignalBoard(range, analyticsOptions));
       }
     } catch (error) {
+      setSignalBoard(null);
       setSignalError(error instanceof Error ? error.message : "Signal Board failed.");
     } finally {
       setSignalLoading(false);
@@ -355,13 +336,12 @@ export default function AdminAnalyticsPage() {
     setCompareLoading(true);
     const range = toRange(secondaryDateRange);
     const analyticsOptions = { clean: cleanAnalytics };
-    Promise.all([
-      fetchDashboardKpis(range, analyticsOptions),
-      fetchPageViewsTimeline(range, analyticsOptions),
-    ]).then(([k, tl]) => {
+    setCompareKpis(null);
+    setCompareTimeline([]);
+    fetchAnalyticsSnapshot(range, analyticsOptions).then((snapshot) => {
       if (cancelled) return;
-      setCompareKpis(k);
-      setCompareTimeline(tl);
+      setCompareKpis(snapshot.kpis);
+      setCompareTimeline(snapshot.timeline);
     }).catch(() => {}).finally(() => {
       if (!cancelled) setCompareLoading(false);
     });
@@ -566,6 +546,12 @@ export default function AdminAnalyticsPage() {
         </div>
       )}
 
+      {reportError && (
+        <WkSurface className="p-4">
+          <p role="alert" className="text-[12px] text-[var(--wk-danger)]">{reportError} Unavailable metrics are shown as a dash, not zero.</p>
+        </WkSurface>
+      )}
+
       {/* Today's KPIs */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <AdminChartsKpiCard
@@ -601,14 +587,14 @@ export default function AdminAnalyticsPage() {
           label={`Total Page Views — ${rangeDayLabel(dateRange)}`}
           icon="BarChart3"
           accent="brand"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.totalPageViews ?? 0, compareKpis.totalPageViews) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.totalPageViews, compareKpis.totalPageViews) : null}
         />
         <AdminChartsKpiCard
           value={kpis?.avgDailyViews?.toLocaleString() ?? "—"}
           label="Avg. Daily Views"
           icon="TrendingUp"
           accent="muted"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.avgDailyViews ?? 0, compareKpis.avgDailyViews) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.avgDailyViews, compareKpis.avgDailyViews) : null}
         />
         <AdminChartsKpiCard
           value={kpis?.topPageType ? formatPageType(kpis.topPageType) : "—"}
@@ -621,7 +607,7 @@ export default function AdminAnalyticsPage() {
           label={`Video Plays — ${rangeDayLabel(dateRange)}`}
           icon="Play"
           accent="warning"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.totalVideoPlays ?? 0, compareKpis.totalVideoPlays) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.totalVideoPlays, compareKpis.totalVideoPlays) : null}
         />
       </div>
 
@@ -840,11 +826,11 @@ function SignalsTab({
       </WkSurface>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <AdminChartsKpiCard value={(board?.summary.signalCount ?? 0).toLocaleString()} label="Active Signals" icon="Activity" accent="brand" />
-        <AdminChartsKpiCard value={(board?.summary.opportunityCount ?? 0).toLocaleString()} label="Recommended Actions" icon="ListChecks" accent="warning" />
-        <AdminChartsKpiCard value={(board?.summary.risingEntityCount ?? 0).toLocaleString()} label="Rising Entities" icon="TrendingUp" accent="success" />
-        <AdminChartsKpiCard value={(board?.summary.searchGapCount ?? 0).toLocaleString()} label="Search Gaps" icon="Search" accent="danger" />
-        <AdminChartsKpiCard value={(board?.summary.pageFixCount ?? 0).toLocaleString()} label="Pages To Fix" icon="Wrench" accent="muted" />
+        <AdminChartsKpiCard value={board?.summary.signalCount.toLocaleString() ?? "—"} label="Active Signals" icon="Activity" accent="brand" />
+        <AdminChartsKpiCard value={board?.summary.opportunityCount.toLocaleString() ?? "—"} label="Recommended Actions" icon="ListChecks" accent="warning" />
+        <AdminChartsKpiCard value={board?.summary.risingEntityCount.toLocaleString() ?? "—"} label="Rising Entities" icon="TrendingUp" accent="success" />
+        <AdminChartsKpiCard value={board?.summary.searchGapCount.toLocaleString() ?? "—"} label="Search Gaps" icon="Search" accent="danger" />
+        <AdminChartsKpiCard value={board?.summary.pageFixCount.toLocaleString() ?? "—"} label="Pages To Fix" icon="Wrench" accent="muted" />
       </div>
 
       <WkSurface className="p-5">
@@ -855,7 +841,7 @@ function SignalsTab({
         </div>
 
         {!board || board.recommendedActions.length === 0 ? (
-          <EmptyChart message="No recommended actions yet. More traffic will make this sharper." compact />
+          <EmptyChart message={!board ? (loading ? "Loading signals..." : "Signal data is unavailable.") : "No recommended actions yet. More traffic will make this sharper."} compact />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {board.recommendedActions.slice(0, 8).map((action) => (

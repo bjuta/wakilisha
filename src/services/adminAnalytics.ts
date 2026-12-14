@@ -251,7 +251,7 @@ export interface SignalOsRefreshResponse {
   board: SignalBoard;
 }
 
-interface AnalyticsSnapshot {
+export interface AnalyticsSnapshot {
   today: { pageViews: number; newsletterSignups: number; uniqueSessions: number; searchQueries?: number; videoPlays?: number };
   kpis: AnalyticsKpis;
   timeline: TimelinePoint[];
@@ -297,7 +297,7 @@ async function callAdminAnalytics<T>(action: string, payload: Record<string, unk
   return data.data as T;
 }
 
-async function getSnapshot(
+export async function fetchAnalyticsSnapshot(
   range: DateRange | number = 30,
   options: AnalyticsFilterOptions = {},
 ): Promise<AnalyticsSnapshot> {
@@ -329,61 +329,61 @@ export async function refreshSignalOsRollups(range: DateRange | number = 30, opt
 }
 
 export async function fetchDashboardKpis(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<AnalyticsKpis> {
-  return (await getSnapshot(range, options)).kpis;
+  return (await fetchAnalyticsSnapshot(range, options)).kpis;
 }
 
 export async function fetchTodayKpis(options: AnalyticsFilterOptions = {}): Promise<{ pageViews: number; newsletterSignups: number; uniqueSessions: number; searchQueries?: number; videoPlays?: number }> {
-  return (await getSnapshot(1, options)).today;
+  return (await fetchAnalyticsSnapshot(1, options)).today;
 }
 
 export async function fetchPageViewsTimeline(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<TimelinePoint[]> {
-  return (await getSnapshot(range, options)).timeline;
+  return (await fetchAnalyticsSnapshot(range, options)).timeline;
 }
 
 export async function fetchTopPages(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<TopPage[]> {
-  return (await getSnapshot(range, options)).topPages.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).topPages.slice(0, limit);
 }
 
 export async function fetchTopEntities(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<TopEntity[]> {
-  return (await getSnapshot(range, options)).topEntities.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).topEntities.slice(0, limit);
 }
 
 export async function fetchEventDistribution(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<EventDistribution[]> {
-  return (await getSnapshot(range, options)).eventDistribution;
+  return (await fetchAnalyticsSnapshot(range, options)).eventDistribution;
 }
 
 export async function fetchPageTypeDistribution(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<PageTypeDistribution[]> {
-  return (await getSnapshot(range, options)).pageTypeDistribution;
+  return (await fetchAnalyticsSnapshot(range, options)).pageTypeDistribution;
 }
 
 export async function fetchSearchQueries(range: DateRange | number = 30, limit = 20, options: AnalyticsFilterOptions = {}): Promise<SearchQueryRow[]> {
-  return (await getSnapshot(range, options)).searchQueries.slice(0, limit);
+  return (await fetchAnalyticsSnapshot(range, options)).searchQueries.slice(0, limit);
 }
 
 export async function fetchNewsletterSources(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<NewsletterSource[]> {
-  return (await getSnapshot(range, options)).newsletterSources;
+  return (await fetchAnalyticsSnapshot(range, options)).newsletterSources;
 }
 
 export async function fetchScrollDepth(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<ScrollDepthBucket[]> {
-  return (await getSnapshot(range, options)).scrollDepth;
+  return (await fetchAnalyticsSnapshot(range, options)).scrollDepth;
 }
 
 export async function fetchVideoEngagement(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<VideoStat[]> {
-  return (await getSnapshot(range, options)).videoEngagement;
+  return (await fetchAnalyticsSnapshot(range, options)).videoEngagement;
 }
 
 export async function fetchReferrerBreakdown(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<Array<{ referrer: string; count: number }>> {
-  return (await getSnapshot(range, options)).referrerBreakdown;
+  return (await fetchAnalyticsSnapshot(range, options)).referrerBreakdown;
 }
 
 export async function fetchAttributionSummary(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<AttributionSummary> {
-  return (await getSnapshot(range, options)).attribution;
+  return (await fetchAnalyticsSnapshot(range, options)).attribution;
 }
 
 export async function fetchConversionFunnel(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<FunnelStep[]> {
-  return (await getSnapshot(range, options)).funnel;
+  return (await fetchAnalyticsSnapshot(range, options)).funnel;
 }
 
 export async function fetchExportEvents(range: DateRange | number = 30, options: AnalyticsFilterOptions = {}): Promise<unknown[]> {
-  return (await getSnapshot(range, options)).exportRows;
+  return (await fetchAnalyticsSnapshot(range, options)).exportRows;
 }

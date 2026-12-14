@@ -3,11 +3,7 @@ import { WkIcon } from "@/components/design-system/Icon";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { supabase } from "@/lib/supabase";
 import {
-  fetchAttributionSummary,
-  fetchPageTypeDistribution,
-  fetchSearchQueries,
-  fetchTopEntities,
-  fetchTopPages,
+  fetchAnalyticsSnapshot,
   type AttributionSummary,
   type PageTypeDistribution,
   type SearchQueryRow,
@@ -445,6 +441,7 @@ export default function AdminSettingsSeoPage() {
   const [measurementLoading, setMeasurementLoading] = useState(true);
   const [measurement, setMeasurement] = useState<SeoMeasurement | null>(null);
   const [searchConsoleLoading, setSearchConsoleLoading] = useState(true);
+  const [searchConsoleError, setSearchConsoleError] = useState<string | null>(null);
   const [searchConsoleSyncing, setSearchConsoleSyncing] = useState(false);
   const [searchConsole, setSearchConsole] = useState<SearchConsolePayload | null>(null);
   const [growthTasks, setGrowthTasks] = useState<SeoGrowthTask[]>([]);
@@ -508,19 +505,8 @@ export default function AdminSettingsSeoPage() {
           issue: "Missing description",
         }));
 
-      const [
-        topPages,
-        topEntities,
-        pageTypes,
-        searchQueries,
-        attribution,
-      ] = await Promise.all([
-        fetchTopPages(30, 50),
-        fetchTopEntities(30, 50),
-        fetchPageTypeDistribution(30),
-        fetchSearchQueries(30, 30),
-        fetchAttributionSummary(30),
-      ]);
+      const { topPages, topEntities, pageTypeDistribution: pageTypes, searchQueries, attribution } =
+        await fetchAnalyticsSnapshot(30);
 
       const topSeoPages = topPages.filter(isSeoPage).slice(0, 12);
       const topSeoEntities = topEntities.filter(isSeoEntity).slice(0, 12);
@@ -549,12 +535,13 @@ export default function AdminSettingsSeoPage() {
 
   const loadSearchConsole = useCallback(async () => {
     setSearchConsoleLoading(true);
+    setSearchConsoleError(null);
 
     try {
       const payload = await fetchSearchConsoleSeo();
       setSearchConsole(payload);
-    } catch {
-      setSearchConsole(null);
+    } catch (error) {
+      setSearchConsoleError(error instanceof Error ? error.message : "Search Console report could not load.");
     } finally {
       setSearchConsoleLoading(false);
     }
@@ -580,6 +567,7 @@ export default function AdminSettingsSeoPage() {
 
   const runSearchConsoleSync = useCallback(async () => {
     setSearchConsoleSyncing(true);
+    setSearchConsoleError(null);
     setResult(null);
 
     try {
@@ -871,6 +859,7 @@ export default function AdminSettingsSeoPage() {
       <SearchConsolePanel
         loading={searchConsoleLoading}
         syncing={searchConsoleSyncing}
+        error={searchConsoleError}
         payload={searchConsole}
         measurement={measurement}
         growthTasks={growthTasks}
@@ -956,6 +945,7 @@ export default function AdminSettingsSeoPage() {
 function SearchConsolePanel({
   loading,
   syncing,
+  error,
   payload,
   measurement,
   growthTasks,
@@ -976,6 +966,7 @@ function SearchConsolePanel({
 }: {
   loading: boolean;
   syncing: boolean;
+  error: string | null;
   payload: SearchConsolePayload | null;
   measurement?: SeoMeasurement | null;
   growthTasks: SeoGrowthTask[];
@@ -1030,7 +1021,13 @@ function SearchConsolePanel({
         </div>
       </div>
 
-      {!run && !loading && (
+      {error && (
+        <p role="alert" className="mt-4 text-[12px] text-[var(--wk-danger)]">
+          {run ? "Showing the last loaded report. Refresh failed: " : "Search Console report unavailable: "}{error}
+        </p>
+      )}
+
+      {!run && !loading && !error && (
         <div className="mt-5 rounded-lg border border-[var(--wk-border)] bg-[var(--wk-bg)] p-4 text-[12px] leading-relaxed text-[var(--wk-text-muted)]">
           No Search Console sync has been imported yet. Configure Google service account secrets, add the service account to Search Console, then run the sync.
         </div>

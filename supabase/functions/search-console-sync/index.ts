@@ -226,14 +226,17 @@ function summarize(rows: any[]) {
 }
 
 async function latestPayload(db: ReturnType<typeof createClient>) {
-  const { data: run } = await db
+  const { data: run, error: runError } = await db
     .from("seo_search_console_sync_runs")
     .select("*")
     .eq("status", "succeeded")
-    .order("created_at", { ascending: false })
+    .order("completed_at", { ascending: false, nullsFirst: false })
+    .order("started_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(1)
     .maybeSingle();
 
+  if (runError) throw new Error("Search Console run history could not load.");
   if (!run) {
     return {
       run: null,
@@ -241,13 +244,14 @@ async function latestPayload(db: ReturnType<typeof createClient>) {
     };
   }
 
-  const { data: rows } = await db
+  const { data: rows, error: rowsError } = await db
     .from("seo_search_console_rows")
     .select("*")
     .eq("run_id", run.id)
     .order("impressions", { ascending: false })
     .limit(500);
 
+  if (rowsError) throw new Error("Search Console report rows could not load.");
   return {
     run,
     rows: rows || [],
@@ -271,7 +275,11 @@ Deno.serve(async (req) => {
   if (!canManage) return json({ ok: false, error: "Forbidden. Administrator access required." }, headers, 403);
 
   if (req.method === "GET") {
-    return json({ ok: true, data: await latestPayload(db) }, headers);
+    try {
+      return json({ ok: true, data: await latestPayload(db) }, headers);
+    } catch (error) {
+      return json({ ok: false, error: error instanceof Error ? error.message : "Search Console report could not load." }, headers, 500);
+    }
   }
 
   if (req.method !== "POST") {
@@ -358,7 +366,7 @@ Deno.serve(async (req) => {
 
     const summary = summarize(allRows);
 
-    await db
+    const { data: completedRun, error: completionError } = await db
       .from("seo_search_console_sync_runs")
       .update({
         status: "succeeded",
@@ -369,35 +377,34 @@ Deno.serve(async (req) => {
         average_ctr: summary.averageCtr,
         average_position: summary.averagePosition,
       })
-      .eq("id", run.id);
+      .eq("id", run.id)
+      .eq("status", "running")
+      .select("*")
+      .single();
+
+    if (completionError || !completedRun) throw new Error("Search Console run completion could not be confirmed.");
 
     return json({
       ok: true,
       data: {
-        run: {
-          ...run,
-          status: "succeeded",
-          row_count: allRows.length,
-          total_clicks: summary.totalClicks,
-          total_impressions: summary.totalImpressions,
-          average_ctr: summary.averageCtr,
-          average_position: summary.averagePosition,
-        },
+        run: completedRun,
         rows: rowsToInsert.slice(0, 500),
       },
     }, headers);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
 
-    await db
+    const { error: failureRecordError } = await db
       .from("seo_search_console_sync_runs")
       .update({
         status: "failed",
         completed_at: new Date().toISOString(),
         error_message: message,
       })
-      .eq("id", run.id);
+      .eq("id", run.id)
+      .eq("status", "running");
 
+    if (failureRecordError) console.error("[search-console-sync] failed run status could not be recorded");
     return json({ ok: false, error: message }, headers, 500);
   }
 });
