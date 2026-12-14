@@ -331,13 +331,14 @@ Deno.serve(async (req) => {
   }
 
   const db = createClient(SUPABASE_URL, SERVICE_KEY);
-  const user = await getUser(req);
-
-  if (!user) return json({ ok: false, error: "Unauthorized." }, headers, 401);
-
-  const canManage = await isAdministrator(db, user.id);
-
-  if (!canManage) return json({ ok: false, error: "Forbidden. Administrator access required." }, headers, 403);
+  // Only the exact server credential permits a scheduled POST.
+  const scheduled = req.method === "POST" && Boolean(SERVICE_KEY) &&
+    req.headers.get("Authorization") === `Bearer ${SERVICE_KEY}`;
+  const user = scheduled ? null : await getUser(req);
+  if (!scheduled && !user) return json({ ok: false, error: "Unauthorized." }, headers, 401);
+  if (!scheduled && !(await isAdministrator(db, user!.id))) {
+    return json({ ok: false, error: "Forbidden. Administrator access required." }, headers, 403);
+  }
 
   if (req.method === "GET") {
     try {
@@ -355,28 +356,30 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid import request.");
-    range = validatedImport(body, GOOGLE_SITE_URL);
+    range = validatedImport(scheduled ? {} : body, GOOGLE_SITE_URL);
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message : "Invalid import request." }, headers, 400);
   }
   const siteUrl = range.siteUrl;
 
-  const { data: run, error: runError } = await db
-    .from("seo_search_console_sync_runs")
-    .insert({
-      status: "running",
-      site_url: siteUrl,
-      start_date: range.startDate,
-      end_date: range.endDate,
-      dimensions: ["query", "page"],
-      created_by: user.id,
-    })
-    .select("*")
-    .single();
-
-  if (runError || !run) {
-    return json({ ok: false, error: runError?.message || "Could not create Search Console sync run." }, headers, 500);
+  const { data: claim, error: runError } = await db.rpc("admin_gsc_claim_import_v1", {
+    p_site_url: siteUrl, p_start_date: range.startDate, p_end_date: range.endDate,
+    p_actor: user?.id ?? null, p_scheduled: scheduled,
+  });
+  if (runError || !claim) {
+    return json({ ok: false, error: "Could not create Search Console sync run." }, headers, 500);
   }
+  if (claim.state === "already_complete") {
+    try { return json({ ok: true, data: await latestPayload(db, siteUrl), reused: true }, headers); }
+    catch { return json({ ok: false, error: "Search Console report could not load." }, headers, 500); }
+  }
+  if (claim.state === "busy" || claim.state === "cooldown") {
+    return json({ ok: false, error: "Search Console synchronization is already active or recently attempted." }, headers, 409);
+  }
+  if (claim.state !== "claimed" || typeof claim.runId !== "string") {
+    return json({ ok: false, error: "Search Console claim could not be confirmed." }, headers, 500);
+  }
+  const run = { id: claim.runId };
 
   try {
     const accessToken = await getGoogleAccessToken();
@@ -408,21 +411,9 @@ Deno.serve(async (req) => {
       .limit(500);
     if (reportError) throw new Error("Search Console report rows could not be confirmed.");
 
-    const { data: completedRun, error: completionError } = await db
-      .from("seo_search_console_sync_runs")
-      .update({
-        status: "succeeded",
-        completed_at: new Date().toISOString(),
-        row_count: summary.rowCount,
-        total_clicks: summary.totalClicks,
-        total_impressions: summary.totalImpressions,
-        average_ctr: summary.averageCtr,
-        average_position: summary.averagePosition,
-      })
-      .eq("id", run.id)
-      .eq("status", "running")
-      .select("*")
-      .single();
+    const { data: completedRun, error: completionError } = await db.rpc("admin_gsc_complete_import_v1", {
+      p_run_id: run.id, p_expected_rows: summary.rowCount,
+    });
 
     if (completionError || !completedRun) throw new Error("Search Console run completion could not be confirmed.");
 
@@ -439,7 +430,10 @@ Deno.serve(async (req) => {
       },
     }, headers);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // Only authored safe operational errors may leave the worker.
+    const detail = error instanceof Error ? error.message : "";
+    const message = /^(Google Search Console (?:service account secrets are not configured\.|token request failed \(HTTP \d{3}\)\.)|Google Search Analytics request failed \(HTTP \d{3}\)\.|Invalid Search Analytics (?:response|page|query-page row)\.|Search Analytics import exceeded the row budget\. Use a shorter date window\.|Search Console report rows could not be (?:stored|confirmed)\.|Search Console run completion could not be confirmed\.)$/.test(detail)
+      ? detail : "Search Console synchronization failed.";
 
     const { error: failureRecordError } = await db
       .from("seo_search_console_sync_runs")
