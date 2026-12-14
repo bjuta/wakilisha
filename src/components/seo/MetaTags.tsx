@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { governedPublicPath } from "./governedArticleHead";
 
 export interface MetaTagsProps {
   title: string;
@@ -45,6 +46,7 @@ export function MetaTags({
   robots,
 }: MetaTagsProps) {
   useEffect(() => {
+    if (governedPublicPath(window.location.pathname)) return;
     const fullTitle = `${title} | ${SITE_NAME}`;
     document.title = fullTitle;
 
@@ -85,6 +87,7 @@ export function MetaTags({
     }
 
     return () => {
+      if (governedPublicPath(window.location.pathname)) return;
       const tags = [
         "og:title", "og:description", "og:type", "og:site_name", "og:url",
         "og:image", "og:image:width", "og:image:height", "og:image:alt",

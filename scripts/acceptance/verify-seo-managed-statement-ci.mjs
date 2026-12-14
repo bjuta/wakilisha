@@ -98,11 +98,16 @@ test('real clean-replay statement projection, replay, ACL and concurrent governe
     denied('SELECT platform_private.seo_snapshot_public_rows_v1()','READ ONLY','supabase_read_only_user','42501');
     denied('SELECT platform_private.seo_snapshot_resolver_bundle_v1()','READ WRITE','supabase_read_only_user','25006');
     denied('SELECT platform_private.seo_snapshot_resolver_bundle_v1()','READ ONLY','authenticated','42501');
+    denied('SELECT platform_private.seo_snapshot_resolver_bundle_v2()','READ WRITE','supabase_read_only_user','25006');
+    denied('SELECT platform_private.seo_snapshot_resolver_bundle_v2()','READ ONLY','authenticated','42501');
     denied('SELECT editorial.seo_governed_public_rows_v1()','READ ONLY','supabase_read_only_user','25006');
     console.log('SEO_CI_STATEMENT_ACL_AND_FENCES=PASS');
     const before=await capture(),second=await capture();
     const pair=sealProjectionPair(before.accepted,second.accepted);
     assert.equal(Object.keys(pair.metadata).length,3153);assert.equal(pair.article.count,1);
+    assert.equal(pair.article.protocol,'wk-governed-magazine-managed-read-v3');
+    assert.equal(pair.article.stories[0].authorPersonPath,null);
+    assert.equal(pair.article.stories[0].authorOrganizationPath,'/organizations/wkseo-fixture-org');
     verifyManagedScan(pair.second);
     assert.equal(before.raw.publicRows.charts[0].entries.length,100);
     assert.equal(before.raw.publicRows.playlists[0].cover_url,'https://example.invalid/wkseo-fixture-cover.jpg');

@@ -54,6 +54,9 @@ check(stable(projected)===stable(JSON.parse(projectionBytes)),'Historical assemb
 // The comparator returns legitimate changes for a new epoch and throws on
 // illegal transitions. Only same-epoch reuse must have zero differences.
 const changes=differences(prior,r);
+const {verifyArchivedReview}=await load('governed-presentation-review.mjs');
+const presentation=verifyArchivedReview(priorPath,candidate);
+if(presentation.planSha256)check(e.presentationReviewSha256===presentation.planSha256&&e.changedRoutesObserved===presentation.count&&/^[a-f0-9]{64}$/.test(e.presentationBatchesSha256||''),'Historical presentation evidence mismatch');
 if(prior.sourceEpoch===r.sourceEpoch)check(changes.length===0,'Same-epoch historical receipt changed');
 check(stable(projected.lifecycle.retired)===stable(r.retired),'Historical retirement transition differs');
 const i=readInventory(root);check(i&&i.sourceEpoch===e.sourceEpoch&&i.manifestSha256===e.manifestSha256,'Inventory binding mismatch');

@@ -451,6 +451,14 @@ describe("governed offline SEO projection and selected Article image authority",
       expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
       const inv=readInventory(dist)!;
       expect(auditInventory(dist,inv)).toBe(Object.keys(projection.metadata).length);
+      const xmlPath=path.join(dist,"sitemap.xml"), canonicalXml=readFileSync(xmlPath,"utf8");
+      expect((canonicalXml.match(/<loc>https:\/\/wakilisha\.africa\/<\/loc>/g)||[]).length).toBe(1);
+      for(const alias of ["https://wakilisha.africa","https://wakilisha.africa/","https://wakilisha.africa/index.html","https://www.wakilisha.africa/"]){
+        writeFileSync(xmlPath,canonicalXml.replace("</urlset>","<url><loc>"+alias+"</loc></url></urlset>"));
+        expect(()=>auditInventory(dist,inv)).toThrow("XML sitemap membership mismatch");
+      }
+      writeFileSync(xmlPath,canonicalXml);
+      expect(()=>makeInventory(Buffer.from(JSON.stringify({...projection.metadata,"/index.html":{title:"Home alias",robots:"index, follow"}})),inv.sourceEpoch)).toThrow("Invalid indexable metadata route");
       expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).not.toContain("<loc>https://wakilisha.africa/search</loc>");
       expect(readFileSync(path.join(dist,"search","index.html"),"utf8")).toContain('content="noindex, follow"');
       expect(readFileSync(path.join(dist,"sitemap.html"),"utf8")).toContain('id="wk-jsonld-primary"');
@@ -459,11 +467,27 @@ describe("governed offline SEO projection and selected Article image authority",
       const seal=run("restore-accepted-prerender.mjs",["--seal"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted});
       const pin=seal.match(/ACCEPTED_PRERENDER_SHA256=([a-f0-9]{64})/)?.[1];
       expect(pin).toBeTruthy();
+      const routingFiles = ["wk-origin-routing-v2.json", "_wk-runtime.htm", "_wk-not-found.htm"];
+      const routingIndex = JSON.parse(readFileSync(path.join(accepted, "wakilisha-accepted-prerender-index.json"), "utf8"));
+      for (const file of routingFiles) expect(routingIndex.files[file]).toBe(crypto.createHash("sha256").update(readFileSync(path.join(accepted,file))).digest("hex"));
+      const sealedRuntime = readFileSync(path.join(accepted, "_wk-runtime.htm"), "utf8");
+      writeFileSync(path.join(accepted, "_wk-runtime.htm"), sealedRuntime + "tamper");
+      const brokenRouting = spawnSync(process.execPath,[path.resolve("scripts/seo/restore-accepted-prerender.mjs"),"--check"],{cwd:root,env:{...env,WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted,WAKILISHA_ACCEPTED_PRERENDER_SHA256:pin!},encoding:"utf8"});
+      expect(brokenRouting.status).not.toBe(0);
+      writeFileSync(path.join(accepted, "_wk-runtime.htm"), sealedRuntime);
       rmSync(dist,{recursive:true,force:true});mkdirSync(dist);
-      writeFileSync(path.join(dist,"index.html"),shell);
+      writeFileSync(path.join(dist,"index.html"),shell.replace("</body>",'<script type="module" src="/assets/wk-routing-restored-entry.js"></script></body>'));
       expect(run("restore-accepted-prerender.mjs",["--restore"],{WAKILISHA_ACCEPTED_PRERENDER_DIR:accepted,WAKILISHA_ACCEPTED_PRERENDER_SHA256:pin})).toContain("ACCEPTED_PRERENDER_NETWORK_READS=0");
       expect(run("build-public-sitemap-html.mjs")).toContain("GOVERNED_SITEMAP_INVENTORY_PARITY=PASS");
       expect(readInventory(dist)).toEqual(inv);
+      const restoredRuntime = readFileSync(path.join(dist, "_wk-runtime.htm"), "utf8");
+      expect(restoredRuntime).toContain("/assets/wk-routing-restored-entry.js");
+      expect(restoredRuntime).not.toContain('rel="canonical"');
+      expect(restoredRuntime).toContain('content="noindex, nofollow"');
+      const priorRouting = JSON.parse(readFileSync(path.join(accepted,"wk-origin-routing-v2.json"),"utf8"));
+      const restoredRouting = JSON.parse(readFileSync(path.join(dist,"wk-origin-routing-v2.json"),"utf8"));
+      expect(restoredRouting).toEqual({...priorRouting,runtimeSha256:crypto.createHash("sha256").update(restoredRuntime).digest("hex")});
+      expect(readFileSync(path.join(dist,"_wk-not-found.htm"),"utf8")).toBe(readFileSync(path.join(accepted,"_wk-not-found.htm"),"utf8"));
       expect(auditInventory(dist,inv)).toBe(inv.routes.length);
       expect(readFileSync(path.join(dist,"sitemap.xml"),"utf8")).toBe(readFileSync(path.join(accepted,"sitemap.xml"),"utf8"));
     } finally {rmSync(root,{recursive:true,force:true});}
@@ -481,9 +505,17 @@ describe("governed offline SEO projection and selected Article image authority",
     expect(block).toContain('name="twitter:image" content="https://media.wakilisha.africa/uploads/selected.webp"');
     expect(block).not.toContain("wrong.jpg");
     expect(block).not.toContain('property="og:image:width"');
-    expect(block).toContain('"author":{"@type":"Person","name":"Hafare Segelan"}');
+    expect(block).not.toContain('"author":{"@type":"Person","name":"Hafare Segelan"}'); // No invented identity from a byline.
     expect(block).toContain("2026-11-22");
     expect(block).toContain('"@type":"Article"');
+    const story=input.articles[0];
+    Object.assign(story,{articleId:"fixture-article",versionId:"fixture-version",authorPersonPath:"/people/fixture-author"});
+    activateGovernedOfflineProjection(input);
+    expect(seoBlockForPath(articlePath)).toContain('"author":{"@type":"Person","name":"Hafare Segelan","url":"https://wakilisha.africa/people/fixture-author"}');
+    Object.assign(story,{authorPersonPath:null,authorOrganizationPath:"/organizations/fixture-publisher"});
+    activateGovernedOfflineProjection(input);
+    expect(seoBlockForPath(articlePath)).toContain('"author":{"@type":"Organization","name":"Hafare Segelan","url":"https://wakilisha.africa/organizations/fixture-publisher"}');
+    Object.assign(story,{authorOrganizationPath:null});
     const model = input.metadata[articlePath];
     model.socialTitle = "A Special Published Social Headline";
     model.socialDescription = "This is the deliberately approved social summary.";
@@ -1832,7 +1864,8 @@ describe("password-free single-statement SEO acquisition", () => {
     const {managedStatementSql,managedSourceSql,cliRows,verifyProjectionBinding,verifyManagedScan}=await import("../../scripts/seo/collect-governed-managed-sql.mjs");
     const sql=managedStatementSql();
     expect(sql.startsWith("WITH resolver AS MATERIALIZED")).toBe(true);
-    expect(sql).toContain("platform_private.seo_snapshot_resolver_bundle_v1()");
+    expect(sql).toContain("platform_private.seo_snapshot_resolver_bundle_v2()");
+    expect(sql).toContain("wk-governed-magazine-managed-read-v3");
     expect(sql).toContain("pg-jsonb-row-sha256-v4");
     expect(sql).not.toContain("editorial.seo_governed_publication_evidence_v1()");
     expect(managedSourceSql()).toContain("editorial.seo_governed_publication_evidence_v1()");
@@ -1846,5 +1879,198 @@ describe("password-free single-statement SEO acquisition", () => {
     expect(()=>verifyProjectionBinding({...capture,metadataSha256:"0".repeat(64)})).toThrow();
     expect(()=>verifyProjectionBinding({...capture,first:{...receipt,protocol:"pg-jsonb-row-sha256-v3"}})).toThrow();
     expect(()=>verifyManagedScan(receipt)).toThrow();
+  });
+});
+
+// #1377: governed Article head is preserved through the existing metadata owners.
+import { JSDOM } from "jsdom";
+import { governedArticlePath, governedPublicPath, articlePreview, readGovernedArticleHead, readGovernedPublicHead, installGovernedArticleHead, installUnverifiedArticleHead, installUnverifiedPublicHead, clearGovernedMetadata } from "../../src/components/seo/governedArticleHead";
+
+describe("governed search presentation authority", () => {
+  const articlePath = "/magazine/album-review-alusa-continua";
+  const url = "https://wakilisha.africa" + articlePath;
+  const hero = "https://media.wakilisha.africa/uploads/selected.webp";
+  function documentFixture() {
+    return new JSDOM(`<html><head>
+      <title>Approved search title | WAKILISHA</title>
+      <link rel="canonical" href="${url}">
+      <meta name="robots" content="index, follow">
+      <meta name="description" content="Approved published excerpt">
+      <meta property="og:type" content="article">
+      <meta property="og:site_name" content="WAKILISHA">
+      <meta property="og:url" content="${url}">
+      <meta property="og:title" content="Approved social title">
+      <meta property="og:description" content="Approved social excerpt">
+      <meta property="og:image" content="${hero}">
+      <meta name="twitter:title" content="Approved social title">
+      <meta name="twitter:description" content="Approved social excerpt">
+      <meta name="twitter:image" content="${hero}">
+      <script id="wk-jsonld-primary" type="application/ld+json">${JSON.stringify({"@context":"https://schema.org","@graph":[{"@type":"Article",url,headline:"Exact published headline",image:[hero]}]})}</script>
+    </head></html>`).window.document;
+  }
+  it("preserves independently materialized titles, exact imagery and a single Article graph", () => {
+    const doc = documentFixture();
+    const accepted = readGovernedArticleHead(doc, articlePath);
+    expect(accepted).not.toBeNull();
+    installUnverifiedArticleHead(doc, false);
+    expect(doc.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    installGovernedArticleHead(doc, accepted!);
+    installGovernedArticleHead(doc, accepted!);
+    expect(doc.title).toBe("Approved search title | WAKILISHA");
+    expect(doc.querySelector('meta[property="og:image"]')?.getAttribute("content")).toBe(hero);
+    expect(doc.querySelectorAll('#wk-jsonld-primary')).toHaveLength(1);
+    expect(readGovernedArticleHead(doc, articlePath)).toEqual(accepted);
+  });
+  it("rejects the homepage shell, a stale path, duplicate robots, and malformed Article graph", () => {
+    const doc = documentFixture();
+    expect(readGovernedArticleHead(doc, "/magazine/wrong-slug")).toBeNull();
+    const robots = doc.querySelector('meta[name="robots"]')!;
+    const duplicate = robots.cloneNode(); doc.head.appendChild(duplicate);
+    expect(readGovernedArticleHead(doc, articlePath)).toBeNull();
+    duplicate.remove();
+    doc.querySelector('#wk-jsonld-primary')!.textContent = '{invalid';
+    expect(readGovernedArticleHead(doc, articlePath)).toBeNull();
+    expect(readGovernedArticleHead(new JSDOM("<title>WAKILISHA</title>").window.document, articlePath)).toBeNull();
+  });
+  it("keeps preview and unknown routes nonindexable without retaining published metadata", () => {
+    const doc = documentFixture();
+    expect(articlePreview("?preview=private-nonce")).toBe(true);
+    expect(articlePreview("?utm_source=x")).toBe(false);
+    expect(governedArticlePath("/magazine")).toBeNull();
+    expect(governedArticlePath("/admin/magazine/story")).toBeNull();
+    installUnverifiedArticleHead(doc, true);
+    expect(doc.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    expect(doc.querySelector('link[rel="canonical"]')).toBeNull();
+    expect(doc.querySelector('#wk-jsonld-primary')).toBeNull();
+    expect(doc.querySelector('meta[property="og:image"]')).toBeNull();
+  });
+  it("binds square brand and raster card assets to static source authority", () => {
+    const shell = readFileSync("index.html", "utf8");
+    for (const [filename, width, height] of [
+      ["wakilisha-favicon.png", 96, 96], ["wakilisha-touch-icon.png", 180, 180],
+      ["wakilisha-organization-logo.png", 192, 192], ["wakilisha-social-card.png", 1200, 630],
+    ] as const) {
+      const path = "public/assets/logos/" + filename;
+      const png = readFileSync(path);
+      expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width,height]);
+      expect(SOURCE_STATIC_INPUTS).toContain(path);
+    }
+    expect(shell).toContain('rel="icon" type="image/png" sizes="96x96"');
+    expect(shell).toContain('rel="apple-touch-icon" sizes="180x180"');
+    expect(shell).not.toContain('rel="icon" type="image/svg+xml"');
+    expect(SOURCE_STATIC_INPUTS).toContain("src/components/seo/governedArticleHead.ts");
+    expect(prerender).toContain("logo: BRAND_LOGO");
+    expect(prerender).toContain("function entityImageForModel");
+  });
+});
+
+describe("governed semantic search presentation", () => {
+  it("uses a bounded versioned public body envelope without admitting draft or extra fields", async () => {
+    const { managedMagazineSql, verifyManagedMagazineEvidence, validateManagedArticleAttribution } = await import("../../scripts/seo/assemble-governed-publication-projection.mjs");
+    const sql = managedMagazineSql(true);
+    expect(sql).toContain("wk-governed-magazine-managed-read-v2");
+    expect(sql).toContain("WHERE is_active = true AND wp_status = 'publish'");
+    expect(sql).toContain("4194304");
+    expect(sql).toContain("262144");
+    expect(sql).toContain("LIMIT 501");
+    expect(sql).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|TRUNCATE|CALL)\b/);
+    const row = {id:"00000000-0000-4000-8000-000000000001",slug:"synthetic-article",title:"Synthetic Article",author:"Fixture Author",dek:"Excerpt",date:"2026-12-01",heroUrl:"",contentHtml:"<p>Published fixture body</p>"};
+    const envelope={protocol:"wk-governed-magazine-managed-read-v2",projectRef:"pgzizndxdyhqmtyywjmt",role:"supabase_read_only_user",transactionReadOnly:"on",capturedAt:"2026-12-01T01:00:00.000Z",count:1,stories:[row]};
+    expect(verifyManagedMagazineEvidence(envelope).stories[0].contentHtml).toBe(row.contentHtml);
+    expect(()=>verifyManagedMagazineEvidence({...envelope,stories:[{...row,previewNonce:"do-not-export"}]})).toThrow("unrestricted");
+    expect(()=>verifyManagedMagazineEvidence({...envelope,stories:[{...row,contentHtml:"x".repeat(262145)}]})).toThrow("oversized");
+    expect(()=>verifyManagedMagazineEvidence({...envelope,stories:[{...row,contentHtml:""}]})).toThrow("Missing");
+    expect(()=>verifyManagedMagazineEvidence({...envelope,protocol:"wk-governed-magazine-managed-read-v1"})).toThrow("versioned");
+    const articleId="00000000-0000-4000-8000-000000000002",versionId="00000000-0000-4000-8000-000000000003",personId="00000000-0000-4000-8000-000000000004";
+    const linked={...row,articleId,versionId,authorPersonId:personId,authorPersonPath:"/people/fixture",authorOrganizationId:null,authorOrganizationPath:null};
+    const v3={...envelope,protocol:"wk-governed-magazine-managed-read-v3",stories:[linked]};
+    const meta={"/magazine/synthetic-article":{sourceTable:"wk_article_publication_snapshots",sourceId:row.id,subjectId:articleId,revisionId:versionId},"/people/fixture":{sourceTable:"public_person",sourceId:personId}};
+    expect(managedMagazineSql(true,true)).toContain("wk-governed-magazine-managed-read-v3");
+    expect(()=>validateManagedArticleAttribution(verifyManagedMagazineEvidence(v3),meta)).not.toThrow();
+    expect(()=>verifyManagedMagazineEvidence({...v3,stories:[{...linked,authorPersonPath:"/admin"}]})).toThrow("author authority");
+    expect(()=>verifyManagedMagazineEvidence({...v3,stories:[{...linked,authorOrganizationPath:"/organizations/fixture",authorOrganizationId:personId}]})).toThrow("author authority");
+    expect(()=>validateManagedArticleAttribution(v3,{...meta,"/people/fixture":{sourceTable:"public_person",sourceId:versionId}})).toThrow("target mismatch");
+    expect(()=>validateManagedArticleAttribution({...v3,stories:[{...linked,versionId:articleId}]},meta)).toThrow("snapshot mismatch");
+  });
+  it("materializes visible published text and only admitted internal links, with an exact head/body digest", async () => {
+    const { safeArticleMarkup,semanticBlock } = await import("../../scripts/seo/governed-semantic-publication.mjs");
+    const { extractSemantic, injectSemantic, semanticMeta } = await import("../../scripts/seo/governed-semantic-seal.mjs");
+    const route="/magazine/fixture",routes=new Set([route,"/magazine","/artists/verified","/people/fixture","/sitemap.html"]);
+    const body='<h1>Published heading</h1><p>A &amp; B <a href="/artists/verified">Verified link</a><a href="/admin">Not public</a><a href="javascript:alert(1)">Unsafe target</a></p><script>privateScript()</script><iframe src="https://example.invalid"></iframe><img src=x onerror=alert(1)><div hidden>Hidden payload</div><p onclick="bad()">Final paragraph</p>';
+    const clean=safeArticleMarkup(body,routes);
+    expect(clean.html).toContain('<h2>Published heading</h2>');
+    expect(clean.html).toContain('A &amp; B');
+    expect(clean.html).toContain('<a href="/artists/verified">Verified link</a>');
+    expect(clean.html).not.toMatch(/privateScript|<iframe|<script|<img|onclick|onerror|javascript:|Hidden payload|href="\/admin"/);
+    expect(clean.html).toContain('Final paragraph');
+    const model={title:"Published title",description:"Excerpt",robots:"index, follow"};
+    const story={title:"Published title",author:"Fixture Author",authorPersonPath:"/people/fixture",date:"2026-12-01",contentHtml:body};
+    const metadata=new Map([[route,{title:model.title}],["/magazine",{title:"Magazine"}]]);
+    const block=semanticBlock({route,model,story,metadata,stories:new Map([[route,story]]),routes});
+    expect(block).toContain('data-wk-content="article-text"');
+    expect(block).toContain('<h1>Published title</h1>');
+    expect(block).toContain('<a href="/people/fixture">Fixture Author</a>');
+    const html=injectSemantic('<html><head>'+semanticMeta(block)+'</head><body><div id="root"></div></body></html>',block);
+    expect(extractSemantic(html,route)).toBe(block);
+    expect(()=>extractSemantic(html.replace('Final paragraph','Changed paragraph'),route)).toThrow("digest mismatch");
+    expect(()=>extractSemantic(html,'/magazine/another')).toThrow("digest mismatch");
+    expect(semanticBlock({route,model:{...model,robots:"noindex, nofollow"},story,metadata,stories:new Map(),routes})).toBe('');
+  });
+});
+
+// Exact route authority for every governed public surface, not just Articles.
+describe("governed public head ownership", () => {
+  const path = "/releases/verified-artist/verified-release";
+  const url = "https://wakilisha.africa" + path;
+  function docFor(route = path) {
+    const canonical = "https://wakilisha.africa" + route;
+    return new JSDOM(`<html><head><title>Approved title</title>
+      <link rel="canonical" href="${canonical}">
+      <meta name="robots" content="index, follow">
+      <meta name="description" content="Exact approved description">
+      <meta property="og:type" content="music.album">
+      <meta property="og:site_name" content="WAKILISHA">
+      <meta property="og:url" content="${canonical}">
+      <meta property="og:title" content="Approved title">
+      <meta property="og:description" content="Approved description">
+      <meta property="og:image" content="https://media.wakilisha.africa/approved.png">
+      <meta name="twitter:title" content="Approved title">
+      <meta name="twitter:description" content="Approved description">
+      <meta name="twitter:image" content="https://media.wakilisha.africa/approved.png">
+      <meta name="wk-semantic-sha256" content="${"a".repeat(64)}">
+      <script id="wk-jsonld-primary" type="application/ld+json">${JSON.stringify({"@graph":[{"@id":canonical+"#webpage",url:canonical,name:"Approved title","@type":"WebPage"}]})}</script>
+    </head></html>`).window.document;
+  }
+  it("binds only exact public paths, including collection landings, and excludes management and private paths", () => {
+    for (const p of ["/", "/magazine", "/artists/one", path, "/tracks/one/two", "/charts/one/ke/latest", "/guides/one/field-guide", "/people/one", "/organizations/one", "/playlists/one", "/genres/one", "/labels/one", "/briefings", "/categories/one", "/tags/one", "/authors/one"]) expect(governedPublicPath(p)).toBe(p);
+    for (const p of ["//", "/artists/../one", "/artists/%2e%2e", "/artists/one/manage", "/tracks/one/two/lyrics/contribute", "/preview/token", "/admin/magazine", "/auth", "/settings", "/search", "/u/one", "/not-an-admitted-root"]) expect(governedPublicPath(p)).toBeNull();
+  });
+  it("preserves an exact public graph, semantic marker and separate brand icon roles", () => {
+    const doc = docFor();
+    const accepted = readGovernedPublicHead(doc, path);
+    expect(accepted).not.toBeNull();
+    installGovernedArticleHead(doc, accepted!);
+    expect(readGovernedPublicHead(doc, path)).toEqual(accepted);
+    expect(doc.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe("/assets/logos/wakilisha-favicon.png");
+    expect(doc.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe("/assets/logos/wakilisha-touch-icon.png");
+    expect(doc.querySelectorAll('#wk-jsonld-primary')).toHaveLength(1);
+    expect(readGovernedPublicHead(doc, "/artists/another")).toBeNull();
+    expect(readGovernedPublicHead(docFor("/"), path)).toBeNull();
+  });
+  it("rejects wrong graph identity and duplicate markers; clears stale data for missing or preview heads", () => {
+    const doc = docFor();
+    const marker = doc.querySelector('meta[name="wk-semantic-sha256"]')!;
+    const clone = marker.cloneNode(); doc.head.appendChild(clone);
+    expect(readGovernedPublicHead(doc, path)).toBeNull(); clone.remove();
+    doc.querySelector('#wk-jsonld-primary')!.textContent = JSON.stringify({"@graph":[{"@id":url+"#webpage",url:"https://wakilisha.africa/other",name:"Wrong"}]});
+    expect(readGovernedPublicHead(doc, path)).toBeNull();
+    installUnverifiedPublicHead(doc, false, false);
+    expect(doc.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    expect(doc.querySelector('link[rel="canonical"]')).toBeNull();
+    expect(doc.querySelector('#wk-jsonld-primary')).toBeNull();
+    expect(doc.querySelector('meta[name="wk-semantic-sha256"]')).toBeNull();
+    clearGovernedMetadata(doc);
+    expect(doc.querySelector('meta[name="robots"]')).toBeNull();
   });
 });

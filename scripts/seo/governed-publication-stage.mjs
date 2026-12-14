@@ -9,6 +9,8 @@ import {fileURLToPath} from 'node:url';
 import {owners,planLifecycle,planLegacyAdoption,stable,sha} from './governed-publication-lifecycle.mjs';
 import {readLegacyAdoptionInputs,readLegacyAdoptionEvents} from './governed-legacy-adoption-input.mjs';
 import {verifyReceipt,differences} from './verify-governed-publication.mjs';
+import {stageReview} from './governed-presentation-review.mjs';
+import {auditRoutingArtifacts} from './governed-origin-routing.mjs';
 import {assertFreshGovernedViteShell,readGovernedOfflineProjection} from './prerender-metadata.mjs';
 import {assembleManagedProjection} from './assemble-governed-publication-projection.mjs';
 import {validateReplay,verifyProjectionBinding,verifyManagedScan,managedStatementSql,verifyStatementProjection,cliRows} from './collect-governed-managed-sql.mjs';
@@ -112,12 +114,12 @@ function retirementBasis(accepted,metadata,proof){
 async function acquireRetirements(accepted,acceptedPin,capture,cli,root){
   const requests=retirementRequests(accepted,capture.metadata);if(!requests.length)return undefined;
   if(!cli||!path.isAbsolute(cli)||!fs.statSync(cli).isFile())fail('Approved managed CLI required for retirement acquisition');
-  const env={...cleanEnv(process.env),NO_COLOR:'1'};
+  const env={...cleanEnv(process.env),NO_COLOR:'1',SUPABASE_API_MAX_RETRIES:'0'};
   const run=(args,timeout,maxBuffer,help=false)=>{const r=spawnSync(cli,args,{cwd:root,env,encoding:'utf8',timeout,maxBuffer,stdio:['ignore','pipe','pipe']});if(r.status!==0||r.error)fail('Read-only retirement acquisition failed');return (r.stdout||'')+(help?'\n'+(r.stderr||''):'');};
   if(!/(?:^|\s)3\.1\.0(?:\s|$)/.test(run(['--version'],10000,65536,true)))fail('Unexpected managed CLI version');
   const help=run(['db','query','--help'],10000,262144,true);if(!['--read-only','--remote','--output-format'].every(f=>help.includes(f)))fail('Managed CLI missing read-only mode');
   const factsSql=retirementFactsSql(requests),sql=`WITH full_projection AS MATERIALIZED (${managedStatementSql().trim().replace(/;$/,'')}), retirement_facts AS MATERIALIZED (${factsSql}) SELECT jsonb_build_object('projection',full_projection.evidence,'facts',retirement_facts.evidence) AS evidence FROM full_projection CROSS JOIN retirement_facts;`;
-  const rows=cliRows(run(['db','query',sql,'--read-only','--remote=pgzizndxdyhqmtyywjmt','--output-format','json'],60000,24*1024*1024));
+  const rows=cliRows(run(['db','query',sql,'--read-only','--remote=pgzizndxdyhqmtyywjmt','--output-format','json'],120000,24*1024*1024));
   let raw=rows[0].evidence;if(typeof raw==='string')raw=JSON.parse(raw);
   if(!raw||Object.keys(raw).sort().join(',')!=='facts,projection')fail('Invalid retirement acquisition result');
   const observed=await verifyStatementProjection([{evidence:raw.projection}],root);
@@ -159,7 +161,7 @@ async function main(){
     const captureFile=path.join(run,'capture.json');
     const sourceEnv={...safe,WAKILISHA_SEO_MANAGED_CLI:env.WAKILISHA_SEO_MANAGED_CLI};
     // Collector fingerprints files relative to its repository root, not the staging cwd.
-    const c=spawnSync(process.execPath,[path.join(ROOT,'scripts/seo/collect-governed-managed-sql.mjs'),'--collect-managed-statement',captureFile],{cwd:ROOT,env:sourceEnv,timeout:180000,maxBuffer:1024*1024,encoding:'utf8'});
+    const c=spawnSync(process.execPath,[path.join(ROOT,'scripts/seo/collect-governed-managed-sql.mjs'),'--collect-managed-statement',captureFile],{cwd:ROOT,env:sourceEnv,timeout:280000,maxBuffer:1024*1024,encoding:'utf8'});
     // Never persist child stderr from a credentialed connection.
     if(c.status!==0)fail('Managed capture failed; no activation attempted');
     const match=/^GOVERNED_PUBLIC_PROJECTION_SHA256=([a-f0-9]{64})$/m.exec(c.stdout||'');if(!match)fail('Missing capture pin');
@@ -205,6 +207,7 @@ async function main(){
     fs.cpSync(shell,path.join(run,'dist'),{recursive:true,errorOnExist:true,force:false});
     if(treeSeal(path.join(run,'dist'))!==env.WAKILISHA_FRESH_SHELL_SHA256)fail('Copied shell differs from approved seal');
     for(const script of ['prerender-metadata.mjs','build-public-magazine-fallback.mjs','build-public-sitemap-html.mjs','audit-prerender-output.mjs'])step('scripts/seo/'+script,script==='prerender-metadata.mjs'||script==='build-public-magazine-fallback.mjs'?['--governed-offline']:[],offline);
+    if(!auditRoutingArtifacts(path.join(run,'dist')))fail('New governed release lacks sealed routing artifacts');
     const receipt=path.join(run,'candidate-receipt.json');
     step('scripts/seo/governed-publication-lifecycle.mjs',['--compose-candidate-receipt',scanFile,path.join(run,'dist'),receipt],offline);
     const receiptPin=hash(regular(receipt));
@@ -221,7 +224,9 @@ async function main(){
     const verification={...safe,WAKILISHA_CURRENT_PUBLICATION_SHA256:receiptPin,...(firstAdoption?{WAKILISHA_LEGACY_BASELINE_SHA256:legacyInput.legacySha256,WAKILISHA_ACCEPTED_METADATA_SHA256:env.WAKILISHA_ACCEPTED_METADATA_SHA256,...(eventFile?{WAKILISHA_RETIREMENT_EVIDENCE_SHA256:env.WAKILISHA_RETIREMENT_EVIDENCE_SHA256}:{})}:{WAKILISHA_ACCEPTED_PUBLICATION_SHA256:env.WAKILISHA_ACCEPTED_PUBLICATION_SHA256})};
     const verifyArgs=firstAdoption?['--emit-legacy-origin-retirements',acceptedFile,baselineFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf'),...(eventFile?[eventFile]:[])]:['--emit-origin-retirements',acceptedFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf')];
     step('scripts/seo/verify-governed-publication.mjs',verifyArgs,verification);
-    const resultPin=write(path.join(run,'result.json'),{result:'staged',...(firstAdoption?{legacyBaselineSha256:legacyInput.legacySha256}:{}),...(codeOnlyReuse?{codeOnlyReuse:true}:{}),...(retirementEvidenceSha256?{retirementEvidenceSha256}:{}),sourceEpoch:projection.sourceEpoch,projectionPin,scanPin,receiptPin,artifactSha256:treeSeal(path.join(run,'dist')),retirementsSha256:hash(regular(path.join(run,'retirements.conf'))),publicationActivationAuthority:false});
+    // The normal postflight ceiling is a pre-activation gate as well.
+    const presentation=firstAdoption?null:stageReview(acceptedFile,receipt,path.join(run,'dist'),env,path.join(run,'presentation-review.json'));
+    const resultPin=write(path.join(run,'result.json'),{result:'staged',...(presentation?.planSha256?{presentationReviewSha256:presentation.planSha256}:{}),...(firstAdoption?{legacyBaselineSha256:legacyInput.legacySha256}:{}),...(codeOnlyReuse?{codeOnlyReuse:true}:{}),...(retirementEvidenceSha256?{retirementEvidenceSha256}:{}),sourceEpoch:projection.sourceEpoch,projectionPin,scanPin,receiptPin,artifactSha256:treeSeal(path.join(run,'dist')),retirementsSha256:hash(regular(path.join(run,'retirements.conf'))),publicationActivationAuthority:false});
     write(path.join(state,'pending.json'),{candidate:run,resultPin,sourceEpoch:projection.sourceEpoch,validUntil:projection.sourceEvidenceValidUntil});
     console.log('SEO_STAGE=STAGED');console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');
   }finally{console.log('STAGE_EVIDENCE_DIR='+run);fs.rmdirSync(lock);}

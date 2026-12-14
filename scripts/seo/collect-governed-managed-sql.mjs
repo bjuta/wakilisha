@@ -11,7 +11,7 @@ import { PROJECT, SURFACES, DEFINITIONS, staticEvidence, stableJson, STATIC_INPU
 import { validatePublicationEvidence, restrictedSurfaceRef, assertPublicationFresh, restrictedReplayDeadline } from "./governed-publication-evidence.mjs";
 import { createProjectionReader } from "./governed-projection-read-adapter.mjs";
 import { projectionSnapshotSql, validateSnapshot, createSnapshotReader } from "./managed-projection-snapshot.mjs";
-import { managedMagazineSql, verifyManagedMagazineEvidence } from "./assemble-governed-publication-projection.mjs";
+import { managedMagazineSql, verifyManagedMagazineEvidence, validateManagedArticleAttribution } from "./assemble-governed-publication-projection.mjs";
 import { spawnSync } from "node:child_process";
 
 const ORIGIN = "https://wakilisha.africa";
@@ -86,10 +86,10 @@ function managedStatementSql() {
   const anchor = "editorial.seo_governed_publication_evidence_v1()";
   if (original.split(anchor).length !== 2) fail("Unexpected source SQL anchor");
   const scan = original.replace(anchor,"(SELECT data->'publicationEvidence' FROM resolver)").replaceAll(FORMAT,STATEMENT_FORMAT);
-  return `WITH resolver AS MATERIALIZED (SELECT platform_private.seo_snapshot_resolver_bundle_v1() AS data),
+  return `WITH resolver AS MATERIALIZED (SELECT platform_private.seo_snapshot_resolver_bundle_v2() AS data),
 scan AS MATERIALIZED (${trim(scan)}),
 projection AS MATERIALIZED (${trim(projectionSnapshotSql())}),
-magazine AS MATERIALIZED (${trim(managedMagazineSql())})
+magazine AS MATERIALIZED (${trim(managedMagazineSql(true,true))})
 SELECT jsonb_build_object('scan',scan.evidence,'projection',projection.evidence,'article',magazine.evidence,'publicRows',resolver.data->'publicRows') AS evidence FROM scan CROSS JOIN projection CROSS JOIN magazine CROSS JOIN resolver;`;
 }
 const exactObject=(v,keys)=>v && typeof v==="object" && !Array.isArray(v) && Object.keys(v).length===keys.length && keys.every(k=>Object.hasOwn(v,k));
@@ -276,10 +276,12 @@ async function verifyStatementProjection(raw,repositoryRoot) {
      publicRows.people.length!==scan.publicationEvidence?.people?.count||
      publicRows.playlists.length!==scan.publicationEvidence?.playlists?.count)fail("Restricted public projection membership mismatch");
   const article=verifyManagedMagazineEvidence([{evidence:x.article}]);
+  if(article.protocol!=="wk-governed-magazine-managed-read-v3")fail("Published Article body source protocol required");
   if(article.capturedAt!==scan.capturedAt)fail("Article statement timestamp differs");
   const {createSeoPublicationProjection}=await import("../../supabase/functions/_shared/seo-publication-projection.ts");
   const metadata=JSON.parse(JSON.stringify(await createSeoPublicationProjection(ORIGIN,publicRows).buildSeoMetadataManifest(createSnapshotReader(projection))));
   if(!metadata||Object.keys(metadata).length<3000||Object.keys(metadata).length>6000)fail("Incomplete governed public projection");
+  validateManagedArticleAttribution(article,metadata);
   const metadataSha256=sha(stableJson(metadata)),articleSha256=sha(stableJson(article.stories));
   const binding={inputSha256:sha(stableJson({relations:projection.relations,publicRows})),metadataSha256,articleSha256};
   const evidence=verifyManagedEvidence([{evidence:scan}],repositoryRoot,binding);
@@ -310,19 +312,31 @@ function cliRows(stdout) {
   if(!Array.isArray(v)||v.length!==1||!exactObject(v[0],["evidence"]))fail("Expected exactly one managed evidence row");
   return v;
 }
+function managedCliFailure(result, phase) {
+  // Never persist raw output: a provider error may include credentials or data.
+  const raw=String(result.stderr||'')+'\n'+String(result.stdout||'');
+  const statuses=[...new Set([...raw.matchAll(/\b(?:HTTP(?:\/\d(?:\.\d)?)?\s+|(?:response\s+)?status(?:\s+code)?["']?\s*[:=]?\s*)([45]\d{2})\b/gi)].map(m=>Number(m[1])))].sort((a,b)=>a-b);
+  const code=['ETIMEDOUT','ENOBUFS','ENOENT','EACCES','EPIPE','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN'].includes(result.error?.code)?result.error.code:result.error?'OTHER':null;
+  const markers=[];
+  for(const [name,pattern] of [['TIMEOUT',/deadline exceeded|timed?\s*out|timeout/i],['PAYLOAD',/payload too large|response too large|body too large|request entity too large|maximum response size/i],['AUTH',/unauthorized|forbidden|permission denied|invalid (?:access )?token/i],['RATE_LIMIT',/too many requests|rate limit/i],['NETWORK',/connection reset|connection refused|unexpected EOF|no such host|TLS handshake/i],['PARSE',/invalid JSON|unexpected end of JSON|failed to decode|unmarshal/i]])if(pattern.test(raw))markers.push(name);
+  return {phase:['version','help','query'].includes(phase)?phase:'unknown',exitStatus:Number.isInteger(result.status)?result.status:null,spawnCode:code,signal:['SIGTERM','SIGKILL','SIGINT','SIGABRT','SIGPIPE'].includes(result.signal)?result.signal:null,stdoutBytes:Buffer.byteLength(String(result.stdout||'')),stderrBytes:Buffer.byteLength(String(result.stderr||'')),httpStatusMarkers:statuses.slice(0,10),errorMarkers:markers};
+}
 async function collectViaManagedCli(repositoryRoot,cliPath) {
   if(!cliPath||!path.isAbsolute(cliPath)||!fs.statSync(cliPath).isFile())fail("Exact previously authenticated CLI path required");
-  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","HOME","LANG","LC_ALL","TZ","TMPDIR","SYSTEMROOT"].includes(k))),NO_COLOR:"1"};
+  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>["PATH","HOME","LANG","LC_ALL","TZ","TMPDIR","SYSTEMROOT"].includes(k))),NO_COLOR:"1",SUPABASE_API_MAX_RETRIES:"0"};
   const run=(args,timeout,maxBuffer,includeHelpStderr=false)=>{
     const r=spawnSync(cliPath,args,{cwd:repositoryRoot,env,encoding:"utf8",timeout,maxBuffer,stdio:["ignore","pipe","pipe"]});
-    if(r.status!==0||r.error)fail("Managed CLI failed; no new credentials requested");
+    if(r.status!==0||r.error){
+      const phase=args[0]==='--version'?'version':args.includes('--help')?'help':'query';
+      fail("Managed CLI failed; no new credentials requested; WK_MANAGED_CLI_DIAGNOSTIC="+JSON.stringify(managedCliFailure(r,phase)));
+    }
     return (r.stdout||"")+(includeHelpStderr?"\n"+(r.stderr||""):"");
   };
   if(!/(?:^|\s)3\.1\.0(?:\s|$)/.test(run(["--version"],10000,65536,true)))fail("Expected previously accepted CLI 3.1.0");
   const help=run(["db","query","--help"],10000,262144,true);
   if(!["--read-only","--remote","--output-format"].every(f=>help.includes(f)))fail("Managed CLI lacks accepted read-only JSON mode");
   const sql=managedStatementSql(),before=staticEvidence(repositoryRoot);
-  const capture=async()=>verifyStatementProjection(cliRows(run(["db","query",sql,"--read-only","--remote="+PROJECT,"--output-format","json"],60000,24*1024*1024)),repositoryRoot);
+  const capture=async()=>verifyStatementProjection(cliRows(run(["db","query",sql,"--read-only","--remote="+PROJECT,"--output-format","json"],120000,24*1024*1024)),repositoryRoot);
   const first=await capture(),second=await capture();
   if([first.evidence.static.digest,second.evidence.static.digest,staticEvidence(repositoryRoot).digest].some(d=>d!==before.digest))fail("Static SEO sources changed during capture");
   return sealProjectionPair(first,second);

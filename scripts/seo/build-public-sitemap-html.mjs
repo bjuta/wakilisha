@@ -191,7 +191,8 @@ const canonicalManifestUrls = Object.keys(metadataManifest)
   .map((pathname) => {
     const clean = String(pathname || "").trim();
     if (!clean || !clean.startsWith("/")) return null;
-    return `${siteOrigin}${!strictInventory && clean === "/" ? "" : clean}`;
+    if (clean.endsWith("/index.html")) fail("Noncanonical index.html alias in metadata manifest: " + clean);
+    return `${siteOrigin}${clean}`;
   })
   .filter(Boolean);
 

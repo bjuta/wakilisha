@@ -7,9 +7,14 @@ import App from "./App";
 import { WakilishaDialogProvider } from "@/components/design-system/primitives/DialogProvider";
 import { getSiteIdentitySettings } from "@/services/adminSettings/settingsStore";
 import { initializeViewportIntegrityObserver } from "@/lib/viewport/viewportIntegrity";
+import { governedPublicPath, installGovernedBrandIcons } from "@/components/seo/governedArticleHead";
 
 function syncSavedFavicon() {
   if (typeof document === "undefined") return;
+  if (governedPublicPath(window.location.pathname)) {
+    installGovernedBrandIcons(document);
+    return;
+  }
 
   const faviconUrl = getSiteIdentitySettings().faviconUrl?.trim();
   if (!faviconUrl) return;

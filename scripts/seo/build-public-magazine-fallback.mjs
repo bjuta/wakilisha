@@ -86,6 +86,8 @@ function cleanStory(story) {
     dek: String(story?.dek || ""),
     author: String(story?.author || "WAKILISHA Editorial"),
     authorSlug: String(story?.authorSlug || ""),
+    authorPersonPath: typeof story?.authorPersonPath === "string" && /^\/people\/[a-z0-9][a-z0-9_-]*$/.test(story.authorPersonPath) ? story.authorPersonPath : null,
+    authorOrganizationPath: typeof story?.authorOrganizationPath === "string" && /^\/organizations\/[a-z0-9][a-z0-9_-]*$/.test(story.authorOrganizationPath) ? story.authorOrganizationPath : null,
     date: String(story?.date || ""),
     readingTime: Number(story?.readingTime || 3),
     heroUrl: String(story?.heroUrl || ""),

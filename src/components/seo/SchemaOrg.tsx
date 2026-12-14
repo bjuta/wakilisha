@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { governedArticlePath, governedPublicPath, articlePreview } from "./governedArticleHead";
 
 export interface MusicGroupSchema {
   "@type": "MusicGroup";
@@ -279,16 +280,22 @@ function buildJsonLd(data: SchemaData | SchemaData[]): Record<string, unknown> {
 
 export function SchemaOrg({ data }: SchemaOrgProps) {
   useEffect(() => {
+    const route = window.location.pathname.replace(/\/+$/, "") || "/";
+    const publicPath = governedPublicPath(route);
+    const items = Array.isArray(data) ? data : [data];
+    // Existing published Article Review is a separate, route-bound graph.
+    // All primary entity graphs belong to the governed static head.
+    if (publicPath && (articlePreview(window.location.search) || !governedArticlePath(route) || items.some(item => item["@type"] === "Article"))) return;
     const jsonLd = buildJsonLd(data);
     const script = document.createElement("script");
     script.type = "application/ld+json";
     script.textContent = JSON.stringify(jsonLd);
     script.setAttribute("data-schema-org", "true");
+    script.setAttribute("data-schema-org-route", route);
     document.head.appendChild(script);
 
     return () => {
-      const existing = document.querySelector('script[data-schema-org="true"]');
-      if (existing) existing.remove();
+      script.remove();
     };
   }, [data]);
 

@@ -2,7 +2,9 @@
 // Rehydrate an accepted public SEO build without accessing Production APIs.
 // This is a CODE-ONLY release bridge. Publication/correction requires a fresh,
 // separately accepted snapshot, not reuse of a potentially superseded snapshot.
+import { routingSealFiles, restoreRoutingArtifacts } from "./governed-origin-routing.mjs";
 import crypto from "node:crypto";
+import {extractSemantic,injectSemantic} from "./governed-semantic-seal.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { INVENTORY_FILE, readInventory, auditInventory } from "./governed-artifact-inventory.mjs";
@@ -61,9 +63,10 @@ function validateMaterial(root) {
     const route = routeFromFile(relative);
     const html = read(root, relative).toString("utf8");
     extractSeo(html, route);
+    extractSemantic(html,route);
     magazineBody(html, fallback, route);
   }
-  return files;
+  return [...new Set([...files, ...routingSealFiles(root)])].sort();
 }
 
 function routeFromFile(relative) {
@@ -90,7 +93,7 @@ function extractSeo(html, route) {
 function stripDefaultSeo(html) {
   return html
     .replace(/\n?\s*<title>[\s\S]*?<\/title>/i, "")
-    .replace(/\n?\s*<meta\s+name="(?:description|robots|twitter:card|twitter:title|twitter:description|twitter:image|twitter:image:alt|twitter:site)"[^>]*>/gi, "")
+    .replace(/\n?\s*<meta\s+name="(?:description|robots|twitter:card|twitter:title|twitter:description|twitter:image|twitter:image:alt|twitter:site|wk-semantic-sha256)"[^>]*>/gi, "")
     .replace(/\n?\s*<meta\s+property="(?:og:site_name|og:title|og:description|og:type|og:url|og:image|og:image:secure_url|og:image:width|og:image:height|og:image:alt)"[^>]*>/gi, "")
     .replace(/\n?\s*<link\s+rel="canonical"[^>]*>/gi, "")
     .replace(/\n?\s*<link\b[^>]*data-wakilisha-lcp-preload="(?:article|artist|release|magazine)"[^>]*>/gi, "")
@@ -149,7 +152,7 @@ function main() {
     const oldHtml = read(root, relative).toString("utf8");
     const seo = extractSeo(oldHtml, route);
     const additions = magazineBody(oldHtml, acceptedFallback, route);
-    let html = cleanBase.replace("</head>", seo + "\n  </head>");
+    let html = injectSemantic(cleanBase.replace("</head>", () => seo + "\n  </head>"),extractSemantic(oldHtml,route));
     if (additions) html = html.replace("</body>", additions + "</body>");
     const target = path.join(OUTPUT, relative);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -160,6 +163,7 @@ function main() {
   for (const file of [...REQUIRED.filter(name => !name.endsWith(".html")), ...(files.includes(INVENTORY_FILE) ? [INVENTORY_FILE, "sitemap.html"] : [])]) {
     fs.copyFileSync(path.join(root, file), path.join(OUTPUT, file));
   }
+  restoreRoutingArtifacts(root, OUTPUT, baseHtml, files);
   console.log("ACCEPTED_PRERENDER_RESTORED=" + restored);
   console.log("ACCEPTED_PRERENDER_NETWORK_READS=0");
 }

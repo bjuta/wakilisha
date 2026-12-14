@@ -109,12 +109,13 @@ def remote_repeat(stage,backup,old_root,main,seal,accepted_pin):
     print('GOVERNED_ORIGIN_TRANSACTION=PASS',flush=True)
 
 
-def request(path,host=None,ca=None,query=''):
-    url=ORIGIN+path+query
+def request(path,host=None,ca=None,query='',domain=DOMAIN):
+    require(domain in (DOMAIN,'www.'+DOMAIN),'Unsupported probe hostname')
+    url='https://'+domain+path+query
     with tempfile.TemporaryDirectory() as tmp:
         body=Path(tmp)/'body';headers=Path(tmp)/'headers'
         args=['curl','-q','--silent','--show-error','--noproxy','*','--proto','=https','--connect-timeout','5','--max-time','12','--max-filesize','134217728','--header','Cache-Control: no-cache','--output',body,'--dump-header',headers,'--write-out','%{http_code}']
-        if host: args+=['--resolve',DOMAIN+':443:'+host,'--cacert',ca]
+        if host: args+=['--resolve',domain+':443:'+host,'--cacert',ca]
         status=int(capture([*args,url],timeout=15));locations=[l.split(':',1)[1].strip() for l in headers.read_text(errors='replace').splitlines() if l.lower().startswith('location:')]
         return status,sha(body.read_bytes()),locations[-1] if locations else None
 
@@ -159,6 +160,20 @@ def browser(host,spki,route):
 
 def routefile(route): return 'index.html' if route=='/' else 'sitemap.html' if route=='/sitemap.html' else route[1:]+'/index.html'
 
+def probe_routing_v2(rows,host,ca,query):
+    if 'wk-origin-routing-v2.json' not in rows:return
+    for name in ('_wk-runtime.htm','_wk-not-found.htm'):
+        require(name in rows,'Incomplete routing artifacts')
+    for target in (None,host):
+        status,_,location=request('/index.html',target,ca,query)
+        require(status==308 and location==ORIGIN+'/'+query,'Homepage alias mismatch')
+        status,_,location=request('/',target,ca,query,domain='www.'+DOMAIN)
+        require(status==308 and location==ORIGIN+'/'+query,'WWW alias mismatch')
+        for route in ('/wk-routing-acceptance-missing/invalid','/assets/wk-routing-acceptance-missing.js','/_wk-runtime.htm','/_wk-not-found.htm','/wk-origin-routing-v2.json'):
+            status,body,_=request(route,target,ca,query)
+            require(status==404 and body==rows['_wk-not-found.htm']['sha256'],'Expected sealed HTTP 404: '+route)
+        checked_body('/auth/reset-password',rows['_wk-runtime.htm']['sha256'],target,ca,query)
+
 def probe_release(rows,receipt,host,ca,spki,old=False):
     query='?wk_acceptance='+str(time.time_ns());routes=['/','/sitemap.xml'];active=receipt.get('routes',[])
     for source in ('magazine','tracks','charts','artists'):
@@ -181,6 +196,7 @@ def probe_release(rows,receipt,host,ca,spki,old=False):
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         futures=[pool.submit(fn,*args) for fn,args in tasks]
         for f in futures:f.result()
+    probe_routing_v2(rows,host,ca,query)
     browser(host,spki,next((r['path'] for r in active if r['source']=='magazine'),'/'))
 
 def private_stage_directory(p):
@@ -337,9 +353,18 @@ def prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin):
     event_pin=json.loads(actual['result']).get('retirementEvidenceSha256')
     if event_pin is not None:
         require(HEX.fullmatch(event_pin) and sha(t.regular(candidate/'retirement-evidence.json').read_bytes())==event_pin and read_json(candidate/'retirement-evidence-pin.json')=={'sha256':event_pin,'publicationActivationAuthority':False},'Accepted retirement evidence drift')
+    review_pin=json.loads(actual['result']).get('presentationReviewSha256')
+    review_file=candidate/'presentation-review.json'
+    require(bool(review_pin)==review_file.exists(),'Accepted presentation review archive missing or unexpected')
+    if review_pin is not None:require(HEX.fullmatch(review_pin) and sha(t.regular(review_file).read_bytes())==review_pin,'Accepted presentation review drift')
     state=local_attempt(t,generations,accepted_pin,g+1)
     require(not any((state/n).exists() for n in ('pending.json','stage.lock','accepted-generation.json','rejected-generation.json')),'Next local stage already pending or resolved')
     return state,manifest,names['receipt']
+
+
+def verify_presentation_review(repo,prior,candidate):
+    safe={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')}
+    return json.loads(capture(['node',Path(repo)/'scripts/seo/governed-presentation-review.mjs','--verify-stage',prior,candidate],cwd=repo,env=safe,timeout=60))
 
 
 def stage_repeat(t,repo,stage_root,shell,accepted_bytes,accepted_pin,env,main=None):
@@ -355,6 +380,12 @@ def stage_repeat(t,repo,stage_root,shell,accepted_bytes,accepted_pin,env,main=No
     cli=Path(env['WAKILISHA_SEO_MANAGED_CLI']);t.regular(cli)
     safe={k:v for k,v in env.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')}
     stage_env={**safe,'WAKILISHA_SEO_MANAGED_CLI':str(cli),'WAKILISHA_ACCEPTED_PUBLICATION_SHA256':sha(t.regular(prior).read_bytes()),'WAKILISHA_ACCEPTED_METADATA_SHA256':sha(t.regular(manifest).read_bytes()),'WAKILISHA_FRESH_SHELL_SHA256':t.tree_seal(t.inventory(shell)),'WAKILISHA_RETIREMENT_AUTO_ACQUIRE':'1'}
+    review_file=env.get('WAKILISHA_PRESENTATION_REVIEW_FILE');review_pin=env.get('WAKILISHA_PRESENTATION_REVIEW_SHA256')
+    require(bool(review_file)==bool(review_pin),'Independent presentation review file and pin must be paired')
+    if review_file:
+        require(HEX.fullmatch(review_pin),'Invalid presentation review pin')
+        read_json(Path(review_file),review_pin)
+        stage_env.update(WAKILISHA_PRESENTATION_REVIEW_FILE=review_file,WAKILISHA_PRESENTATION_REVIEW_SHA256=review_pin)
     event_file=env.get('WAKILISHA_RETIREMENT_EVIDENCE_FILE');event_pin=env.get('WAKILISHA_RETIREMENT_EVIDENCE_SHA256');events=[]
     require(bool(event_file)==bool(event_pin),'Independent retirement event file and pin must be paired')
     if event_file:
@@ -392,6 +423,7 @@ def stage_repeat(t,repo,stage_root,shell,accepted_bytes,accepted_pin,env,main=No
     verify_env={**safe,'WAKILISHA_ACCEPTED_PUBLICATION_SHA256':stage_env['WAKILISHA_ACCEPTED_PUBLICATION_SHA256'],'WAKILISHA_CURRENT_PUBLICATION_SHA256':result['receiptPin']}
     verification=capture(['node',seo/'verify-governed-publication.mjs','--verify-candidate',prior,receipt_path,candidate/'dist'],cwd=repo,env=verify_env,timeout=180).decode()
     require('GOVERNED_PUBLICATION_CANDIDATE_PARITY=PASS' in verification.splitlines() and 'PRODUCTION_NETWORK_READS=0' in verification.splitlines(),'Repeat candidate parity not verified')
+    verify_presentation_review(repo,prior,candidate)
     return {'status':'staged','candidate':str(candidate),'resultPin':p['resultPin'],'receiptPin':result['receiptPin'],'publicationActivationAuthority':False}
 
 
@@ -478,6 +510,7 @@ def repeat_transfer_and_activate(t,repo,stage,accepted,accepted_pin,legacy,ssh,h
     # Entry identity is recovered from the independently verified local accepted artifact, not the evidence prose.
     old_candidate=Path(json.loads(base64.b64decode(accepted['records']['localPending'],validate=True))['candidate'])
     verify_repeat_kind(t,result,receipt,prior,main,accepted['checkpoint'].get('main'),candidate/'dist',old_candidate/'dist')
+    verify_presentation_review(repo,old_candidate/'candidate-receipt.json',candidate)
     old_entry=stage_entry(old_candidate/'dist',old_rows);entry=stage_entry(candidate/'dist',rows)
     package=Path(tempfile.mkdtemp(prefix='transfer-',dir=state)).resolve();shutil.copytree(candidate/'dist',package/'dist')
     for name in ('result.json','candidate-receipt.json','retirements.conf'):shutil.copyfile(candidate/name,package/name)
@@ -490,7 +523,7 @@ def repeat_transfer_and_activate(t,repo,stage,accepted,accepted_pin,legacy,ssh,h
     run(['rsync','-r','-e',shlex.join(ssh[:-1]),str(package)+'/',user+'@'+host+':'+remote_stage+'/'],timeout=180)
     latest=candidate/'activation-source.json';require(not latest.exists(),'Retained activation capture; reconcile before retry')
     safe={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')};safe['WAKILISHA_SEO_MANAGED_CLI']=os.environ['WAKILISHA_SEO_MANAGED_CLI']
-    stdout=capture(['node',repo/'scripts/seo/collect-governed-managed-sql.mjs','--collect-managed-statement',latest],cwd=repo,env=safe,timeout=180)
+    stdout=capture(['node',repo/'scripts/seo/collect-governed-managed-sql.mjs','--collect-managed-statement',latest],cwd=repo,env=safe,timeout=280)
     pins=re.findall(rb'^GOVERNED_PUBLIC_PROJECTION_SHA256=([a-f0-9]{64})$',stdout,re.M);require(len(pins)==1,'Independent activation source pin missing or ambiguous')
     current=read_json(latest,pins[0].decode());staged=read_json(candidate/'capture.json');parity(staged,current)
     require(all(x['kind']=='wakilisha-governed-public-projection' and x['publicationActivationAuthority'] is False and x['first']['sourceEpoch']==x['second']['sourceEpoch']==receipt['sourceEpoch'] for x in (staged,current)) and staged['second']['capturedAt']==receipt['capturedAt'] and staged['validUntil']==receipt['sourceEvidenceValidUntil'],'Activation source epoch or stage time differs')
@@ -591,7 +624,7 @@ def local(main,preview,host,user,key,old_root,backup):
     run(['rsync','-r','-e',shlex.join(ssh[:-1]),str(package)+'/',user+'@'+host+':'+remote_stage+'/'],timeout=180)
     # Recheck live source after transfer, before the atomic switch. No extension
     # of the original evidence validity window is allowed.
-    latest=candidate/'activation-source.json';stdout=capture(['node',seo/'collect-governed-managed-sql.mjs','--collect-managed-statement',latest],timeout=180)
+    latest=candidate/'activation-source.json';stdout=capture(['node',seo/'collect-governed-managed-sql.mjs','--collect-managed-statement',latest],timeout=280)
     pin=re.search(rb'^GOVERNED_PUBLIC_PROJECTION_SHA256=([a-f0-9]{64})$',stdout,re.M);require(pin is not None,'Independent activation source pin missing')
     current=read_json(latest,pin[1].decode());parity(read_json(candidate/'capture.json'),current);require(current['second']['sourceEpoch']==receipt['sourceEpoch'],'Activation source epoch differs from receipt');freshness(receipt)
     remote_cmd('sudo','-n','chown','-hR','root:root',remote_stage);remote_cmd('sudo','-n','chmod','0700',remote_stage)
