@@ -711,3 +711,92 @@ end;
 $function$;
 revoke all on function public.admin_signal_os_refresh_due_v1() from public,anon,authenticated,service_role;
 grant execute on function public.admin_signal_os_refresh_due_v1() to service_role;
+
+-- Scheduler transport evidence is separate from the provider import run.
+-- Private, owner-only; no browser/service-role execution grant.
+create table private.reporting_gsc_dispatch_v1 (
+ id uuid primary key default gen_random_uuid(),
+ attempt_day date not null,
+ requested_at timestamptz not null default clock_timestamp(),
+ request_id bigint,
+ status text not null check(status in ('queued','accepted','failed','unconfirmed')),
+ http_status integer,
+ completed_at timestamptz,
+ failure_code text,
+ check ((status='queued' and request_id is not null and completed_at is null)
+    or (status<>'queued' and completed_at is not null))
+);
+alter table private.reporting_gsc_dispatch_v1 enable row level security;
+revoke all on private.reporting_gsc_dispatch_v1 from public,anon,authenticated,service_role;
+create index reporting_gsc_dispatch_v1_day_idx on private.reporting_gsc_dispatch_v1(attempt_day,requested_at desc);
+
+-- Read only HTTP status/error classes, never persist response bodies, headers,
+-- bearer credentials or Vault values in the durable transport ledger.
+create function private.reporting_gsc_reconcile_v1()
+returns integer language plpgsql security invoker set search_path=''
+as $function$
+declare v_count integer; v_expired integer;
+begin
+ update private.reporting_gsc_dispatch_v1 d set
+  status=case when r.status_code between 200 and 299 and not coalesce(r.timed_out,false) and r.error_msg is null then 'accepted' else 'failed' end,
+  http_status=r.status_code,completed_at=clock_timestamp(),
+  failure_code=case when r.status_code between 200 and 299 and not coalesce(r.timed_out,false) and r.error_msg is null then null
+    when coalesce(r.timed_out,false) then 'transport_timeout' else 'transport_failed' end
+ from net._http_response r where d.status='queued' and d.request_id=r.id;
+ get diagnostics v_count=row_count;
+ update private.reporting_gsc_dispatch_v1 set status='unconfirmed',
+  completed_at=clock_timestamp(),failure_code='response_missing'
+ where status='queued' and requested_at<clock_timestamp()-interval '15 minutes';
+ get diagnostics v_expired=row_count;
+ return v_count+v_expired;
+end;
+$function$;
+revoke all on function private.reporting_gsc_reconcile_v1() from public,anon,authenticated,service_role;
+
+-- Invoked only by the separately activated owner cron job. Project URL is
+-- explicitly pinned at activation; no network call on missing/invalid config.
+create function private.reporting_gsc_dispatch_due_v1(p_expected_url text)
+returns jsonb language plpgsql security invoker set search_path=''
+as $function$
+declare v_today date:=(statement_timestamp() at time zone 'America/Los_Angeles')::date;
+ v_url text; v_gateway text; v_token text; v_request bigint;
+begin
+ if not pg_try_advisory_xact_lock(hashtextextended('wk:gsc:dispatch-v1',0)) then
+  return jsonb_build_object('state','busy');
+ end if;
+ perform private.reporting_gsc_reconcile_v1();
+ if exists(select 1 from private.reporting_gsc_dispatch_v1
+   where attempt_day=v_today and status in ('queued','accepted'))
+ or (select count(*) from private.reporting_gsc_dispatch_v1 where attempt_day=v_today)>=2 then
+  return jsonb_build_object('state','already_attempted');
+ end if;
+ select decrypted_secret into v_url from vault.decrypted_secrets where name='wk_reporting_project_url';
+ select decrypted_secret into v_gateway from vault.decrypted_secrets where name='wk_reporting_gateway_anon_jwt';
+ select decrypted_secret into v_token from vault.decrypted_secrets where name='wk_reporting_scheduler_token';
+ if v_url is null or p_expected_url is null or v_url<>p_expected_url
+    or v_url !~ '^https://[a-z0-9]+\.supabase\.co$'
+    or coalesce(length(v_gateway),0)<20 or coalesce(length(v_token),0)<32 then
+  insert into private.reporting_gsc_dispatch_v1(attempt_day,status,completed_at,failure_code)
+   values(v_today,'failed',clock_timestamp(),'configuration_missing');
+  return jsonb_build_object('state','configuration_missing');
+ end if;
+ begin
+  select net.http_post(
+    url:=v_url||'/functions/v1/search-console-sync',
+    body:='{}'::jsonb,
+    headers:=jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||v_gateway,
+      'apikey',v_gateway,'x-wk-reporting-scheduler',v_token),
+    timeout_milliseconds:=180000
+  ) into v_request;
+  if v_request is null then raise exception 'Request not queued'; end if;
+  insert into private.reporting_gsc_dispatch_v1(attempt_day,request_id,status)
+   values(v_today,v_request,'queued');
+  return jsonb_build_object('state','queued','requestId',v_request);
+ exception when others then
+  insert into private.reporting_gsc_dispatch_v1(attempt_day,status,completed_at,failure_code)
+   values(v_today,'failed',clock_timestamp(),'queue_failed');
+  return jsonb_build_object('state','queue_failed');
+ end;
+end;
+$function$;
+revoke all on function private.reporting_gsc_dispatch_due_v1(text) from public,anon,authenticated,service_role;
