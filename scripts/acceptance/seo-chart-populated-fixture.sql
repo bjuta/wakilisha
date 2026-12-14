@@ -55,12 +55,12 @@ BEGIN
     INTO receipts,receipt_meta,source_meta,weights
     FROM unnest(ARRAY['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke']) s;
   manifest:=jsonb_build_object('closure_policy_version','charts2-governed-editorial-closure-v1','ranking',ranking,
-    'source_receipts',receipts,'receipts',receipt_meta,'disclosure',jsonb_build_object('conflicts',0,'unresolved_appearances',0,'sources',source_meta),
+    'source_receipts',receipts,'receipts',receipt_meta,'disclosure',jsonb_build_object('conflicts',0,'unresolved_appearances',100,'sources',source_meta),
     'methodology',jsonb_build_object('rule_set',jsonb_build_object('weights',weights)),'can_publish',false);
   input_hash:=encode(extensions.digest(manifest::text,'sha256'),'hex');
   ranking_hash:=encode(extensions.digest(ranking::text,'sha256'),'hex');
   INSERT INTO platform_private.charts2_private_freezes_v1(id,methodology_version,scoring_policy_version,input_sha256,ranking_sha256,source_receipts,ranking,unresolved_observations,frozen_by,closure_manifest)
-    VALUES(freeze_id,method,scoring,input_hash,ranking_hash,receipts,ranking,0,actor,manifest);
+    VALUES(freeze_id,method,scoring,input_hash,ranking_hash,receipts,ranking,100,actor,manifest);
   eid:=platform_private.charts2_public_edition_id_v2(freeze_id);
   INSERT INTO public.wk_chart_editions_v2(id,program_id,edition_slug,edition_label,edition_date,entry_count,status,methodology_version,eligibility_policy_version,scoring_policy_version,chart_size,rule_set_snapshot,published_at,published_by)
     VALUES(eid,'top100',eid,'Kenya Top 100',day,100,'published',method,'charts2-editorial-eligibility-v1',scoring,100,
