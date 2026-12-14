@@ -9,7 +9,13 @@ import { fetchAnalyticsSnapshot, fetchTodayKpis, fetchExportEvents } from "../..
 describe("admin reporting read boundary", () => {
   it("fetches one complete period response and one separate today response", async () => {
     invoke.mockReset();
-    const report = { kpis: { totalPageViews: 12 }, timeline: [], today: { pageViews: 2 } };
+    const report = {
+      kpis: { totalPageViews: 12, uniqueSessions: 2, newsletterSignups: 0, searchQueries: 0, avgDailyViews: 1, totalVideoPlays: 0, totalScrollEvents: 0, topPageType: "article" },
+      timeline: [], today: { pageViews: 2, uniqueSessions: 2, newsletterSignups: 0 },
+      topPages: [], topEntities: [], eventDistribution: [], pageTypeDistribution: [], searchQueries: [],
+      newsletterSources: [], scrollDepth: [], videoEngagement: [], referrerBreakdown: [], funnel: [],
+      attribution: { sources: [], mediums: [], campaigns: [], contents: [], referrers: [], landingPages: [], shareOutbounds: [] },
+    };
     invoke.mockResolvedValue({ data: { ok: true, data: report }, error: null });
     expect(await fetchAnalyticsSnapshot(30, { clean: true })).toEqual(report);
     expect(await fetchTodayKpis({ clean: false })).toEqual(report.today);
@@ -17,6 +23,12 @@ describe("admin reporting read boundary", () => {
       ["admin-analytics-api", { body: { action: "analytics_snapshot", range: 30, clean: true } }],
       ["admin-analytics-api", { body: { action: "analytics_snapshot", range: 1, clean: false } }],
     ]);
+  });
+
+  it("rejects a malformed successful response rather than fabricating empty widgets", async () => {
+    invoke.mockReset();
+    invoke.mockResolvedValue({ data: { ok: true, data: { kpis: { totalPageViews: 0 } } }, error: null });
+    await expect(fetchAnalyticsSnapshot(30)).rejects.toThrow("incomplete report");
   });
 
   it("does not translate a failed report into zero traffic", async () => {

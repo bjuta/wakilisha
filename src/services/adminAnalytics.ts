@@ -313,7 +313,22 @@ export async function fetchAnalyticsSnapshot(
   range: DateRange | number = 30,
   options: AnalyticsFilterOptions = {},
 ): Promise<AnalyticsSnapshot> {
-  return callAdminAnalytics<AnalyticsSnapshot>("analytics_snapshot", analyticsPayload(range, options));
+  const report = await callAdminAnalytics<AnalyticsSnapshot>("analytics_snapshot", analyticsPayload(range, options));
+  const numericFields = ["totalPageViews", "uniqueSessions", "newsletterSignups", "searchQueries", "avgDailyViews", "totalVideoPlays", "totalScrollEvents"] as const;
+  const arrays = ["timeline", "topPages", "topEntities", "eventDistribution", "pageTypeDistribution", "searchQueries", "newsletterSources", "scrollDepth", "videoEngagement", "referrerBreakdown", "funnel"] as const;
+  const attributionArrays = ["sources", "mediums", "campaigns", "contents", "referrers", "landingPages", "shareOutbounds"] as const;
+  if (!report || !report.kpis || !report.today || !report.attribution ||
+      numericFields.some(key => !Number.isFinite(report.kpis[key]) || report.kpis[key] < 0) ||
+      typeof report.kpis.topPageType !== "string" ||
+      ["pageViews", "uniqueSessions", "newsletterSignups"].some(key => {
+        const value = report.today[key as "pageViews" | "uniqueSessions" | "newsletterSignups"];
+        return !Number.isFinite(value) || value < 0;
+      }) ||
+      arrays.some(key => !Array.isArray(report[key])) ||
+      attributionArrays.some(key => !Array.isArray(report.attribution[key]))) {
+    throw new Error("Analytics returned an incomplete report.");
+  }
+  return report;
 }
 
 export function clearAdminAnalyticsCache(): void {

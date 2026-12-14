@@ -804,7 +804,7 @@ function SignalsTab({
   const journeyRows = (board?.highIntentJourneys ?? []).map((row) => ({
     id: row.id,
     label: row.path,
-    meta: `${row.sessions.toLocaleString()} sessions`,
+    meta: `${row.sessions.toLocaleString()} daily sessions`,
     score: row.score,
     evidence: row.evidence,
     recommendedAction: row.recommendedAction,
@@ -834,7 +834,7 @@ function SignalsTab({
               What is moving, why it matters, and what to do next. Built from first-party WAKILISHA events, search behavior, shares, journeys, and page outcomes.
             </p>
             <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Report read at: {generatedAt}</p>
-            <p className="mt-1 text-[11px] text-[var(--wk-text-muted)]">Signal Board uses clean traffic. Counts describe the displayed top signals, not every signal.</p>
+            <p className="mt-1 text-[11px] text-[var(--wk-text-muted)]">Signal Board uses clean traffic. Counts describe ranked daily candidates, not complete period totals. Session counts sum daily sessions and can include repeat sessions.</p>
             {coverage && (
               <div role="status" className="mt-1 text-[12px] text-[var(--wk-text-muted)]">
                 <p className={coverage.status !== "complete" ? "text-[var(--wk-warning)]" : ""}>

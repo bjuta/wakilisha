@@ -1526,7 +1526,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
       score: Number(row.opportunity_score || 0),
       evidence: [
         `${Number(row.searches || 0)} searches`,
-        `${Number(row.unique_sessions || 0)} sessions`,
+        `${Number(row.unique_sessions || 0)} daily sessions`,
         zeroResults ? `${Number(row.zero_result_events || 0)} zero-result events` : "existing demand",
       ],
       recommendedAction:
@@ -1571,7 +1571,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
       sessions: Number(row.sessions || 0),
       score: scoreCap(Number(row.sessions || 0) * 18 + Number(row.transitions || 0) * 6),
       evidence: [
-        `${Number(row.sessions || 0)} sessions followed this path`,
+        `${Number(row.sessions || 0)} daily sessions followed this path`,
         `${Number(row.transitions || 0)} transitions`,
       ],
       recommendedAction: "Strengthen this journey with internal links, embeds, and a clearer next step.",

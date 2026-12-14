@@ -295,12 +295,13 @@ async function latestPayload(db: ReturnType<typeof createClient>, siteUrl: strin
   const [successful, attempt] = await Promise.all([
     db.from("seo_search_console_sync_runs").select("*")
       .eq("site_url", siteUrl).eq("status", "succeeded")
+      .eq("dimensions", "{query,page}")
       .order("end_date", { ascending: false })
       .order("completed_at", { ascending: false, nullsFirst: false })
       .order("started_at", { ascending: false })
       .order("id", { ascending: false }).limit(1).maybeSingle(),
     db.from("seo_search_console_sync_runs").select(ATTEMPT_FIELDS)
-      .eq("site_url", siteUrl).order("started_at", { ascending: false })
+      .eq("site_url", siteUrl).eq("dimensions", "{query,page}").order("started_at", { ascending: false })
       .order("id", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const { data: run, error: runError } = successful;
