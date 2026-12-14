@@ -4,14 +4,14 @@
   "generatedAt": "2026-12-14T10:56:56.058578+00:00",
   "typesSha256": "bb16661a6cb437936653e079db7f1a2a1a04de8c8669574188c95a8175d75dc1",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 298,
-  "latestMigration": "20261214091404_charts2_qualified_source_depth_v1.sql",
+  "migrationCount": 299,
+  "latestMigration": "20261214151528_charts2_recording_evidence_retention_v1.sql",
   "schemaSeal": {
-    "mode": "offline_operator",
-    "sourceProjectRef": "unlinked-local-operator",
-    "baseMainSha": "ce57f302817f5c06fb713c7872b31ee4ab96b52a",
-    "replayCandidateHeadSha": "2c8da22529b149bd76f9e3f74d45f21db82abe9a",
-    "operatorReceiptUrl": "https://github.com/bjuta/wakilisha/pull/1473#issuecomment-7696456212",
-    "migrationHead": "20261214091404"
+    "mode": "disposable_ci",
+    "sourceProjectRef": "unlinked-local-ci",
+    "baseMainSha": "9f9548a0938d81a477fefdbbf89bbf000a35fe31",
+    "replayCandidateHeadSha": "a719121cf228c365383501d58bd953f56098fff3",
+    "workflowRunId": 49319477504,
+    "migrationHead": "20261214151528"
   }
 }

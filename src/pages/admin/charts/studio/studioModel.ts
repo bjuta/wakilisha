@@ -126,17 +126,22 @@ export function recordingDraftKey(recordingId:string|null|undefined,anchor:Pick<
 
 /** Explicit reviewer selection only. Never infer identity from matching labels. */
 export function planExistingRecordingAttachment(recording:Pick<Recording,"state"|"appearances"|"recording_id">,
-  incoming:ReviewedAppearance[],preview:Pick<Preview,"unresolved"|"source_coverage"|"candidates">):ReviewedAppearance[] {
+  incoming:ReviewedAppearance[],preview:Pick<Preview,"unresolved"|"source_coverage"|"candidates">&Partial<Pick<Preview,"conflicts">>):ReviewedAppearance[] {
   if(recording.state!=="confirmed"||!incoming.length)throw new Error("Choose a saved recording and at least one unresolved appearance.");
-  const sources=new Set<string>(recording.appearances.map(row=>row.source_key));
+  // Evidence belongs to a receipt, not a source for all time.
+  const receipts=new Set(recording.appearances.map(row=>row.receipt_id));
+  const sources=new Set<string>();
   for(const contribution of preview.candidates.find(row=>row.recording_id===recording.recording_id)?.source_contributions??[])
     sources.add(contribution.source_key);
   for(const row of incoming){
-    const exact=preview.unresolved.find(item=>appearanceKey(item)===appearanceKey(row)&&item.source_key===row.source_key&&
+    const conflicts=(preview.conflicts??[]).filter(item=>!!item.provider_track_id&&recording.appearances.some(a=>
+      a.source_key===item.source_key&&a.provider_track_id===item.provider_track_id));
+    const exact=[...preview.unresolved,...conflicts].find(item=>appearanceKey(item)===appearanceKey(row)&&item.source_key===row.source_key&&
       item.provider_track_id===row.provider_track_id&&item.title===row.title&&item.artist===row.artist);
     const receipt=preview.source_coverage.find(item=>item.source_key===row.source_key&&item.receipt_id===row.receipt_id&&item.original_sha256===row.original_sha256);
     if(!exact||!receipt)throw new Error("An appearance is no longer unresolved in the reviewed receipts. Reopen the review.");
-    if(sources.has(row.source_key))throw new Error("The saved recording already has a position from "+SOURCE_LABEL[row.source_key]+". Open that saved recording to review or replace its source position.");
+    if(receipts.has(row.receipt_id)||sources.has(row.source_key))throw new Error("The saved recording already has a position in this source receipt. Review the competing positions.");
+    receipts.add(row.receipt_id);
     if(row.reuse&&!row.provider_track_id)throw new Error("An appearance without a provider ID cannot be reused automatically.");
     sources.add(row.source_key);
   }
@@ -166,4 +171,9 @@ export function buildEligibilityChanges(rows:EvidenceRow[],preview:Preview,deter
     if(prior&&prior.appearance.original_sha256!==receipt.original_sha256)throw new Error("Eligibility receipt changed.");
     return {state:reopen?"reopened":"excluded",appearance:{receipt_id:row.receipt_id,rank:row.rank,original_sha256:receipt.original_sha256,reuse:false},expected_event_id:prior?.event_id??null,reason,review_note:`Reviewer checked the selected source appearance and determined: ${label}.${note.trim()?" "+note.trim():""}`,evidence_url:""};
   });
+}
+
+/** Historical appearances remain evidence but cannot contribute to today's points. */
+export function currentReviewAppearances<T extends Pick<ReviewedAppearance,"receipt_id"|"source_key">>(rows:T[],coverage:Pick<Coverage,"receipt_id"|"source_key">[]):T[]{
+  return rows.filter(row=>coverage.some(c=>c.receipt_id===row.receipt_id&&c.source_key===row.source_key));
 }

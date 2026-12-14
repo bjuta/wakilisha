@@ -24,7 +24,7 @@ import { type SourceKey, type Tab, type EvidenceRow, type ReviewedAppearance, ty
   type FieldAssertion, type Recording, type Determination, type DraftField, type DraftCredit,
   type EligibilityChange, type EligibilityReason, buildEligibilityChanges,
   type NativeReviewEntry, type StudioResponse, type RegistryTrack, type Probe, FIELD_LABELS, FIELD_KEYS,
-  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand,
+  appearanceKey, recordingDraftKey, planExistingRecordingAttachment, currentReviewAppearances, refFor, fieldValue, SOURCES, SOURCE_LABEL, DATE, shorthand,
   fieldClass } from "./studioModel";
 import { StudioChartMusicRow } from "@/components/admin/charts/StudioChartMusicRow";
 import { loadVerifiedAppleChartSongs, type VerifiedAppleChartSong } from "@/services/chartsPrivate/appleCatalogReview";
@@ -51,6 +51,7 @@ async function invokeStudio(mode:string,body:Record<string,unknown> = {}) {
         charts2_determination_stale_receipts:"The selected source receipts have changed. Review the current evidence before saving.",
         charts2_determination_evidence_required:"A specific HTTPS evidence link and valid review note are required.",
         charts2_determination_appearance_conflict:"An appearance is already assigned to another recording. Review the existing identity.",
+        charts2_determination_receipt_position_conflict:"A recording cannot have two positions in one receipt. Review the competing positions.",
         charts2_determination_provider_conflict:"A provider ID is already assigned to another recording. Review the existing identity.",
         charts2_determination_bad_field_evidence:"Check the source or reviewed reference for each edited field.",
         charts2_determination_field_value_not_observed:"An edited field no longer matches its source evidence. Re-review that field.",
@@ -367,7 +368,7 @@ export default function ChartsStudioPage() {
     if(!snapshot?.determination||!snapshot.preview||pendingBatch||busy||loading||choosingDraft.current)return;
     const available=rows.flatMap(row=>{
       const source=snapshot.preview?.source_coverage.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
-      return source?[{...row,original_sha256:source.original_sha256,reuse:false}]:[];
+      return source?[{...row,original_sha256:source.original_sha256,observed_at:source.observed_at,reuse:false}]:[];
     });
     if(!recording&&!available.length)return;
     let attached:ReviewedAppearance[]|undefined;
@@ -400,11 +401,12 @@ export default function ChartsStudioPage() {
     setDraftReceiptSet(snapshot.determination.expected_receipts);
     setEditing(recording);
     const proposed=(recording?crossSourceLeads.find(lead=>lead.recording_id===recording.recording_id)?.observations??[]:[]) as EvidenceRow[];
-    const combined=[...new Map([...suggestions,...proposed].map(row=>[appearanceKey(row),row])).values()].filter(row=>
+    const ownedConflicts=recording?(snapshot.preview.conflicts??[]).filter(row=>!!row.provider_track_id&&recording.appearances.some(a=>a.source_key===row.source_key&&a.provider_track_id===row.provider_track_id)):[];
+    const combined=[...new Map([...suggestions,...proposed,...ownedConflicts].map(row=>[appearanceKey(row),row])).values()].filter(row=>
       !(recording?.rejected_appearances??[]).some(a=>rejectedAppearanceMatches(row,a,snapshot.preview?.source_coverage??[])));
     setDraftSuggestions(combined.flatMap(row=>{
       const source=snapshot.preview?.source_coverage.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
-      return source?[{...row,original_sha256:source.original_sha256,reuse:false}]:[];
+      return source?[{...row,original_sha256:source.original_sha256,observed_at:source.observed_at,reuse:false}]:[];
     }));
     setDraftRows(attached??(recording?recording.appearances:anchor?[anchor]:[]));
     setSelected(anchor??null);
@@ -446,7 +448,7 @@ export default function ChartsStudioPage() {
     setReviewConsent(false);
   };
   const lookupApple=async()=>operate("apple-lookup",async()=>{
-    const row=draftRows.find(item=>item.source_key==="apple_ke"&&item.provider_track_id);
+    const row=currentReviewAppearances(draftRows,snapshot?.preview?.source_coverage??[]).find(item=>item.source_key==="apple_ke"&&item.provider_track_id);
     if(!row?.provider_track_id)throw new Error("Select an exact Apple Music chart appearance first.");
     const songs=await loadVerifiedAppleChartSongs([{id:row.provider_track_id,title:row.title}]);
     const song=songs[row.provider_track_id];
@@ -466,7 +468,7 @@ export default function ChartsStudioPage() {
     setNotice("Apple catalogue returned matching metadata. Review the filled fields before saving. No chart or Registry changes yet.");
   });
   const applyImportedApple=()=>{
-    const rows=draftRows.filter(row=>row.source_key==="apple_ke"&&row.provider_track_id);
+    const rows=currentReviewAppearances(draftRows,snapshot?.preview?.source_coverage??[]).filter(row=>row.source_key==="apple_ke"&&row.provider_track_id);
     const title=draftFields.find(f=>f.field==="title")?.value??"";
     const artist=draftFields.find(f=>f.field==="artist_display")?.value??"";
     const song=rows.length===1?matchImportedAppleSong(importedApple,rows[0],title,artist):null;
@@ -655,7 +657,7 @@ export default function ChartsStudioPage() {
   const batchKey=JSON.stringify([batchEpoch,batchCards]);
   const toReviewAppearance=(row:EvidenceRow):ReviewedAppearance|null=>{
     const source=preview?.source_coverage.find(x=>x.source_key===row.source_key&&x.receipt_id===row.receipt_id);
-    return source?{...row,original_sha256:source.original_sha256,reuse:false}:null;
+    return source?{...row,original_sha256:source.original_sha256,observed_at:source.observed_at,reuse:false}:null;
   };
   const coverage=preview?.source_coverage??[];
   const depthQualification=charts2SourceSetCoverage(coverage);
@@ -669,6 +671,11 @@ export default function ChartsStudioPage() {
       .sort((a,b)=>(reviewPriorityUnits([b],preview?.source_coverage??[])??-1)-
         (reviewPriorityUnits([a],preview?.source_coverage??[])??-1)||appearanceKey(a).localeCompare(appearanceKey(b)));
   },[preview,search,reviewFilter]);
+  const savedProviderOwner=(row:EvidenceRow)=>{
+    if(!row.provider_track_id)return undefined;
+    const owners=recordingList.filter(r=>r.appearances.some(a=>a.source_key===row.source_key&&a.provider_track_id===row.provider_track_id));
+    return owners.length===1?owners[0]:undefined;
+  };
   const displayPage=Math.min(page,Math.max(0,Math.ceil(unresolved.length/20)-1));
   const displayed=unresolved.slice(displayPage*20,(displayPage+1)*20);
   const queryMatches=(...values:(string|null|undefined)[])=>values.filter(Boolean).join(" ").toLocaleLowerCase("en").includes(search.trim().toLocaleLowerCase("en"));
@@ -932,7 +939,7 @@ export default function ChartsStudioPage() {
                 entry={{title:row.title,artist:row.artist,contributions:[{source_key:row.source_key,native_rank:row.rank,provider_track_id:row.provider_track_id}]}}
                 supporting={<p className="text-[11px] text-wk-warning">{row.reason.replaceAll("_"," ")}</p>}
                 action={<WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||!!pendingBatch||!admin.can("manage_charts")}
-                  onClick={()=>startDraft([row],null,(duplicateGroups.find(group=>group.observations.some(item=>appearanceKey(item)===appearanceKey(row)))?.observations??[row]) as EvidenceRow[])}>Review Recording</WkButton>}/>)}
+                  onClick={()=>startDraft([row],savedProviderOwner(row)??null,(duplicateGroups.find(group=>group.observations.some(item=>appearanceKey(item)===appearanceKey(row)))?.observations??[row]) as EvidenceRow[])}>{savedProviderOwner(row)?"Review Saved Recording":"Review Recording"}</WkButton>}/>)}
               {unresolved.length===0 && <p className="p-5 text-[13px] text-wk-text-muted">No unresolved observations in this filter.</p>}
             </div>
             <div className="flex items-center justify-between border-t border-wk-border p-3">
