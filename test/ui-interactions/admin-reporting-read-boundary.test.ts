@@ -48,3 +48,20 @@ describe("admin reporting read boundary", () => {
     expect(source).toContain("run: completedRun");
   });
 });
+
+
+describe("Search Console import bounds", () => {
+  it("keeps Pacific reporting dates, bounded query pages and durable success separate", () => {
+    const source = readFileSync("supabase/functions/search-console-sync/index.ts", "utf8");
+    const page = readFileSync("src/pages/admin/settings/seo/page.tsx", "utf8");
+    expect(source).toContain('timeZone: "America/Los_Angeles"');
+    expect(source).toContain("MAX_IMPORT_DAYS = 28");
+    expect(source).toContain("Math.min(GOOGLE_PAGE_SIZE, remaining || 1)");
+    expect(source).toContain("remaining === 0 && rows.length");
+    expect(source).toContain("await storeRows(rows.slice(offset, offset + DB_INSERT_SIZE))");
+    expect(source).not.toContain("allRows.push");
+    expect(source).toContain("Search Console imports must use the configured property.");
+    expect(page).toContain("not complete property-wide Search Console totals");
+    expect(page).toContain("This report has not been synchronized in the last 3 days.");
+  });
+});

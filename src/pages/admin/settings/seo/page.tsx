@@ -1044,8 +1044,16 @@ function SearchConsolePanel({
           </div>
 
           <p className="mt-3 text-[11px] text-[var(--wk-text-faint)]">
-            Latest sync: {run.site_url} · {run.start_date} to {run.end_date} · {formatDate(run.completed_at || run.started_at)}
+            Latest successful sync: {run.site_url} · Requested window (Pacific dates): {run.start_date} to {run.end_date} · {formatDate(run.completed_at || run.started_at)}
           </p>
+          <p className="mt-1 text-[11px] text-[var(--wk-text-muted)]">
+            Totals reflect imported query/page rows, not complete property-wide Search Console totals. Showing {rows.length.toLocaleString()} of {Number(run.row_count || 0).toLocaleString()} imported rows.
+          </p>
+          {Date.now() - Date.parse(run.completed_at || run.started_at) > 3 * 86400000 && (
+            <p role="status" className="mt-2 text-[12px] font-semibold text-[var(--wk-warning)]">
+              This report has not been synchronized in the last 3 days.
+            </p>
+          )}
 
           <GrowthQueuePanel
             items={growthQueue}

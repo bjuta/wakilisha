@@ -63,7 +63,7 @@ async function invokeSearchConsole(method: "GET" | "POST", body?: unknown): Prom
 
   const payload = await response.json().catch(() => null);
 
-  if (!response.ok) {
+  if (!response.ok || !payload || payload.ok !== true) {
     const message =
       payload?.error ||
       payload?.message ||
