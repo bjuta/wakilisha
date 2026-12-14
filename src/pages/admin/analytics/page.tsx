@@ -490,13 +490,13 @@ export default function AdminAnalyticsPage() {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <AdminChartsPageHeader
         eyebrow="Analytics"
         title="Audience Dashboard"
         description="First-party analytics across all WAKILISHA surfaces. Page views, search behavior, engagement, and conversion funnels."
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <button
             onClick={handleCleanAnalyticsToggle}
             className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer border ${
@@ -545,18 +545,19 @@ export default function AdminAnalyticsPage() {
             Compare
           </button>
           {/* Primary date picker */}
-          <DateRangePicker value={dateRange} onChange={handlePrimaryChange} />
+          <DateRangePicker value={dateRange} onChange={handlePrimaryChange} wrapControls />
         </div>
       </AdminChartsPageHeader>
 
       {/* Secondary comparison range — shown when compare is enabled */}
       {compareEnabled && (
-        <div className="flex items-center gap-2 -mt-2">
+        <div className="-mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <span className="text-[11px] font-semibold text-[var(--wk-text-faint)] uppercase tracking-wider">vs.</span>
           <DateRangePicker
             value={secondaryDateRange}
             onChange={setSecondaryDateRange}
             compact
+            wrapControls
           />
           {compareLoading && (
             <WkIcon name="Loader2" size={13} className="animate-spin text-[var(--wk-text-muted)]" />
@@ -636,7 +637,7 @@ export default function AdminAnalyticsPage() {
       </div>
 
       {/* Tab navigation */}
-      <div className="flex items-center gap-1 rounded-full border border-[var(--wk-border)] bg-[var(--wk-surface)] p-0.5 w-fit">
+      <div className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-0.5 xl:rounded-full">
         {tabButtons.map((t) => (
           <button
             key={t.key}
