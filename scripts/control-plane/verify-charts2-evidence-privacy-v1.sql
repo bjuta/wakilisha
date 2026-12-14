@@ -789,7 +789,7 @@ BEGIN
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(p->'entries') x(e) WHERE e->>'trackSlug'<>'' OR e->'canonicalTrackId' IS DISTINCT FROM 'null'::jsonb OR jsonb_array_length(e->'artistSlugs')<>0 OR e->'comparisonAvailable' IS DISTINCT FROM 'false'::jsonb)
  THEN RAISE EXCEPTION 'projection_first_public_read_invalid'; END IF;
  EXECUTE 'RESET ROLE';
- IF (SELECT coverage_status FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid AND source_name='mdundo_ke') IS DISTINCT FROM CASE WHEN mdundo_depth<100 THEN 'partial_depth' ELSE 'succeeded' END
+ IF (SELECT coverage_status FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid AND source_name='mdundo_ke') IS DISTINCT FROM (CASE WHEN mdundo_depth<100 THEN 'partial_depth' ELSE 'succeeded' END)
  OR (SELECT source_count FROM public.wk_chart_source_coverage_v2 WHERE edition_id=eid AND source_name='mdundo_ke') IS DISTINCT FROM mdundo_depth
  THEN RAISE EXCEPTION 'projection_qualified_coverage_persistence_invalid'; END IF;
  RAISE NOTICE 'WK_1472_GUARDED_PUBLIC_PROJECTION_DEPTH=% PASS',mdundo_depth;
