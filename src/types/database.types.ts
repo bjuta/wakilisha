@@ -5885,38 +5885,6 @@ export type Database = {
   }
   public: {
     Tables: {
-      signal_os_refresh_runs_v1: {
-          Row: {
-              completed_at: string | null;
-              error_code: string | null;
-              id: string;
-              metric_date: string;
-              result: Json | null;
-              started_at: string;
-              status: string;
-          };
-          Insert: {
-              completed_at?: string | null;
-              error_code?: string | null;
-              id?: string;
-              metric_date: string;
-              result?: Json | null;
-              started_at?: string;
-              status: string;
-          };
-          Update: {
-              completed_at?: string | null;
-              error_code?: string | null;
-              id?: string;
-              metric_date?: string;
-              result?: Json | null;
-              started_at?: string;
-              status?: string;
-          };
-          Relationships: [
-          ];
-      };
-
       admin_account_recovery_events: {
         Row: {
           created_at: string
@@ -17480,6 +17448,37 @@ export type Database = {
         }
         Relationships: []
       }
+      signal_os_refresh_runs_v1: {
+        Row: {
+          completed_at: string | null
+          error_code: string | null
+          id: string
+          metric_date: string
+          result: Json | null
+          started_at: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          completed_at?: string | null
+          error_code?: string | null
+          id?: string
+          metric_date: string
+          result?: Json | null
+          started_at?: string
+          status: string
+        }
+        Update: {
+          completed_at?: string | null
+          error_code?: string | null
+          id?: string
+          metric_date?: string
+          result?: Json | null
+          started_at?: string
+          status?: string
+        }
+        Relationships: []
+      }
       signal_os_search_demand_gaps: {
         Row: {
           matched_entity_slug: string | null
@@ -20389,58 +20388,6 @@ export type Database = {
       }
     }
     Functions: {
-      admin_reporting_period_aggregation_v1: {
-          Args: {
-              p_clean: boolean;
-              p_end_date: string;
-              p_start_date: string;
-          };
-          Returns: Json;
-      };
-      admin_reporting_export_page_v1: {
-          Args: {
-              p_after_id: number;
-              p_clean: boolean;
-              p_end_date: string;
-              p_limit: number;
-              p_start_date: string;
-              p_watermark: number;
-          };
-          Returns: Json;
-      };
-      admin_gsc_claim_import_v1: {
-          Args: {
-              p_actor: string;
-              p_end_date: string;
-              p_scheduled: boolean;
-              p_site_url: string;
-              p_start_date: string;
-          };
-          Returns: Json;
-      };
-      admin_gsc_complete_import_v1: {
-          Args: {
-              p_expected_rows: number;
-              p_run_id: string;
-          };
-          Returns: Json;
-      };
-      admin_gsc_prune_failed_rows_v1: {
-          Args: never;
-          Returns: number;
-      };
-      admin_signal_os_coverage_v1: {
-          Args: {
-              p_end_date: string;
-              p_start_date: string;
-          };
-          Returns: Json;
-      };
-      admin_signal_os_refresh_due_v1: {
-          Args: never;
-          Returns: Json;
-      };
-
       accept_article_suggestion: {
         Args: {
           p_expected_draft_version: number
@@ -20964,6 +20911,24 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_gsc_claim_import_v1: {
+        Args: {
+          p_actor: string
+          p_end_date: string
+          p_scheduled: boolean
+          p_site_url: string
+          p_start_date: string
+        }
+        Returns: Json
+      }
+      admin_gsc_complete_import_v1: {
+        Args: { p_expected_rows: number; p_run_id: string }
+        Returns: Json
+      }
+      admin_gsc_prune_failed_rows_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       admin_issue_mizizi_artist_origin_capability_grant: {
         Args: { p_expires_at: string; p_reason: string }
         Returns: string
@@ -21253,6 +21218,21 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_reporting_export_page_v1: {
+        Args: {
+          p_after_id: number
+          p_clean: boolean
+          p_end_date: string
+          p_limit: number
+          p_start_date: string
+          p_watermark: number
+        }
+        Returns: Json
+      }
+      admin_reporting_period_aggregation_v1: {
+        Args: { p_clean: boolean; p_end_date: string; p_start_date: string }
+        Returns: Json
+      }
       admin_resolve_chart_artist_alias: {
         Args: {
           p_alias_display_name?: string
@@ -21350,6 +21330,14 @@ export type Database = {
       admin_set_registry_artist_origin_operation_enabled: {
         Args: { p_enabled: boolean; p_reason: string }
         Returns: boolean
+      }
+      admin_signal_os_coverage_v1: {
+        Args: { p_end_date: string; p_start_date: string }
+        Returns: Json
+      }
+      admin_signal_os_refresh_due_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
       admin_update_registry_track_intake_artist_credit: {
         Args: {
