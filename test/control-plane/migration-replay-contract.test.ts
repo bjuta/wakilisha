@@ -198,6 +198,17 @@ describe(
       expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
       for(const drift of [{proof_profile:"other"},{replay_candidate_head_sha:"0".repeat(40)},{runner_sha256:"0".repeat(64)},{schema_migration_count:296},{github_ci_claimed:true},{workflow_run_id:1},{generated_public_editorial_schema_unchanged:false},{operator_reported_markers:author.operator_reported_markers.slice(1)}])
         expect(validateOfflineOperatorReplayProof({...args,proof:{...author,...drift}})).not.toEqual([]);
+      const charts=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261214091404_charts2_qualified_source_depth_v1.sql.json","utf8"));
+      const chartsArgs={proof:charts,migrationFile:charts.migration_file,migrationSha256:charts.migration_sha256,baseMainSha:charts.base_main_sha};
+      expect(validateOfflineOperatorReplayProof(chartsArgs)).toEqual([]);
+      for(const drift of [
+        {proof_profile:"other"},{replay_candidate_head_sha:"0".repeat(40)},
+        {migration_sha256:"0".repeat(64)},{schema_migration_count:297},
+        {github_ci_claimed:true},{workflow_run_id:1},{hosted_preview_used:true},
+        {hosted_browser_execution:true},{generated_candidate_types_sha256:"0".repeat(64)},
+        {acceptance_file_git_blobs:{}},{local_acceptance_seal_sha256:"0".repeat(64)},
+        {operator_reported_markers:charts.operator_reported_markers.slice(1)},
+      ]) expect(validateOfflineOperatorReplayProof({...chartsArgs,proof:{...charts,...drift}})).not.toEqual([]);
       const entries=[{path:"245.sql"},{path:"246.sql"}];
       const offline={proof_mode:"offline_operator_clean_replay_v1"};
       const ci={proof_mode:"disposable_ci_clean_replay_v1"};
