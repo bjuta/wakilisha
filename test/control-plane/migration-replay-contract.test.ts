@@ -44,11 +44,31 @@ import {
   isOfflineOperatorReplayProof,
   validateOfflineOperatorReplayProof,
   OFFLINE_REQUIRED_MARKERS,
+  validateReporting1471OfflinePair,
 } from "../../scripts/control-plane/verify-offline-operator-replay-proof.mjs";
 
 describe(
   "migration replay contract",
   () => {
+    it("binds both reporting migrations to the exact offline replay without accepting a partial pair or hosted claims", () => {
+      const paths=["docs/engineering/replay-proofs/20261214173714_admin_reporting_period_aggregation_v1.sql.json","docs/engineering/replay-proofs/20261214183830_admin_reporting_refresh_authority_v1.sql.json"];
+      const pair=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
+      const changed=pair.map(p=>({status:"A",path:p.migration_file}));
+      const proofs=new Map(pair.map(p=>[p.migration_file,p]));
+      expect(validateReporting1471OfflinePair(changed,proofs)).toEqual([]);
+      for(const proof of pair){
+        const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+        expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,migrationSha256:"0".repeat(64)})).not.toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,workflow_run_id:123}})).not.toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,hosted_schema_generator_format_parity:"PASS"}})).not.toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,operator_reported_markers:proof.operator_reported_markers.slice(0,-1)}})).not.toEqual([]);
+      }
+      expect(validateReporting1471OfflinePair(changed.slice(1),proofs)).not.toEqual([]);
+      expect(validateReporting1471OfflinePair([...changed].reverse(),proofs)).not.toEqual([]);
+      expect(validateReporting1471OfflinePair(changed,new Map([[changed[1].path,pair[1]]]))).not.toEqual([]);
+      expect(validateReporting1471OfflinePair(changed,new Map([[changed[0].path,{...pair[0],replay_candidate_head_sha:"0".repeat(40)}],[changed[1].path,pair[1]]]))).not.toEqual([]);
+    });
     it("requires a real unlinked CI replay and independent Auth/Storage/cleanup markers", () => {
       const proof=JSON.parse(readFileSync(
         "docs/engineering/replay-proofs/20261104084956_wk100_spotify_offered_export_method_admission.sql.json",

@@ -1,17 +1,18 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-14T10:56:56.058578+00:00",
-  "typesSha256": "bb16661a6cb437936653e079db7f1a2a1a04de8c8669574188c95a8175d75dc1",
+  "generatedAt": "2026-12-14T20:56:44Z",
+  "typesSha256": "eae15ced83e68a69158a02999cd37db1b2182c70813fdc86435cecaa96485170",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 299,
-  "latestMigration": "20261214151528_charts2_recording_evidence_retention_v1.sql",
+  "migrationCount": 301,
+  "latestMigration": "20261214183830_admin_reporting_refresh_authority_v1.sql",
   "schemaSeal": {
-    "mode": "disposable_ci",
-    "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "9f9548a0938d81a477fefdbbf89bbf000a35fe31",
-    "replayCandidateHeadSha": "a719121cf228c365383501d58bd953f56098fff3",
-    "workflowRunId": 49319477504,
-    "migrationHead": "20261214151528"
+    "mode": "offline_operator",
+    "sourceProjectRef": "unlinked-local-operator",
+    "baseMainSha": "35e869241b56c44913b8372c890dc4e859f7c198",
+    "replayCandidateHeadSha": "0dc5a74efec1540bccddda709d36028ae63ed2d3",
+    "operatorReceiptUrl": "https://github.com/bjuta/wakilisha/pull/1476#issuecomment-7713640182",
+    "migrationHead": "20261214183830",
+    "generatorFormatParity": "UNVERIFIED_LOCAL_DELTA_ONLY"
   }
 }

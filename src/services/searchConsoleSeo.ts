@@ -33,14 +33,17 @@ export type SearchConsoleRow = {
 export type SearchConsolePayload = {
   run: SearchConsoleRun | null;
   rows: SearchConsoleRow[];
+  latestAttempt?: Pick<SearchConsoleRun, "id" | "status" | "site_url" | "start_date" | "end_date" | "started_at" | "completed_at"> | null;
 };
 
 function unwrap(payload: unknown): SearchConsolePayload {
-  const root = payload as { data?: SearchConsolePayload };
-  return {
-    run: root?.data?.run ?? null,
-    rows: root?.data?.rows ?? [],
-  };
+  const data = (payload as { data?: SearchConsolePayload })?.data;
+  if (!data || !Object.hasOwn(data, "run") || !Array.isArray(data.rows) ||
+      (data.run !== null && data.run?.status !== "succeeded") ||
+      (data.run === null && data.rows.length !== 0)) {
+    throw new Error("Search Console returned an invalid report.");
+  }
+  return { run: data.run, rows: data.rows, latestAttempt: data.latestAttempt ?? null };
 }
 
 async function invokeSearchConsole(method: "GET" | "POST", body?: unknown): Promise<SearchConsolePayload> {
@@ -63,7 +66,7 @@ async function invokeSearchConsole(method: "GET" | "POST", body?: unknown): Prom
 
   const payload = await response.json().catch(() => null);
 
-  if (!response.ok) {
+  if (!response.ok || !payload || payload.ok !== true) {
     const message =
       payload?.error ||
       payload?.message ||

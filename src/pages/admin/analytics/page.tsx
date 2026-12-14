@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -12,20 +12,8 @@ import { AdminChartsLoadingState } from "@/pages/admin/charts/components/AdminCh
 import DateRangePicker from "@/components/base/DateRangePicker";
 import type { DateRangeValue } from "@/components/base/DateRangePicker";
 import {
+  fetchAnalyticsSnapshot,
   fetchTodayKpis,
-  fetchDashboardKpis,
-  fetchPageViewsTimeline,
-  fetchTopPages,
-  fetchTopEntities,
-  fetchEventDistribution,
-  fetchPageTypeDistribution,
-  fetchSearchQueries,
-  fetchNewsletterSources,
-  fetchScrollDepth,
-  fetchVideoEngagement,
-  fetchReferrerBreakdown,
-  fetchAttributionSummary,
-  fetchConversionFunnel,
   fetchExportEvents,
   fetchRealtimeAnalytics,
   fetchSignalBoard,
@@ -197,6 +185,7 @@ function getPreviousPeriod(primary: DateRangeValue): DateRangeValue {
 
 export default function AdminAnalyticsPage() {
   const [loading, setLoading] = useState(true);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<DateRangeValue>({ mode: "preset", days: 30 });
   const [tab, setTab] = useState<"signals" | "realtime" | "overview" | "search" | "engagement" | "attribution" | "shares" | "funnel">("signals");
   const [cleanAnalytics, setCleanAnalytics] = useState(true);
@@ -228,7 +217,9 @@ export default function AdminAnalyticsPage() {
   const [signalLoading, setSignalLoading] = useState(false);
   const [signalRefreshing, setSignalRefreshing] = useState(false);
   const [signalError, setSignalError] = useState<string | null>(null);
+  const signalRequest = useRef(0);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Realtime analytics data
   const [realtime, setRealtime] = useState<RealtimeAnalyticsSnapshot | null>(null);
@@ -257,74 +248,72 @@ export default function AdminAnalyticsPage() {
       .map(([key]) => key);
   }, [timeline]);
 
-  // Load data
-  const loadData = useCallback(async (dr: DateRangeValue) => {
+  // One period snapshot supplies all widgets. Today's report is independent of
+  // the selected period; a one-day preset can use the same response.
+  useEffect(() => {
+    let cancelled = false;
+    const range = toRange(dateRange);
+    const options = { clean: cleanAnalytics };
     setLoading(true);
-    const range = toRange(dr);
-    const analyticsOptions = { clean: cleanAnalytics };
-    try {
-        const [today, period, tl, tp, te, ed, ptd, sq, ns, sd, ve, rb, attr, f] = await Promise.all([
-        fetchTodayKpis(analyticsOptions),
-        fetchDashboardKpis(range, analyticsOptions),
-        fetchPageViewsTimeline(range, analyticsOptions),
-        fetchTopPages(range, 20, analyticsOptions),
-        fetchTopEntities(range, 20, analyticsOptions),
-        fetchEventDistribution(range, analyticsOptions),
-        fetchPageTypeDistribution(range, analyticsOptions),
-        fetchSearchQueries(range, 20, analyticsOptions),
-        fetchNewsletterSources(range, analyticsOptions),
-        fetchScrollDepth(range, analyticsOptions),
-        fetchVideoEngagement(range, analyticsOptions),
-        fetchReferrerBreakdown(range, analyticsOptions),
-        fetchAttributionSummary(range, analyticsOptions),
-        fetchConversionFunnel(range, analyticsOptions),
-      ]);
-      setTodayKpis(today);
-      setKpis(period);
-      setTimeline(tl);
-      setTopPages(tp);
-      setTopEntities(te);
-      setEventDist(ed);
-      setPageTypeDist(ptd);
-      setSearchQueries(sq);
-      setNewsletterSources(ns);
-      setScrollDepth(sd);
-      setVideoEngagement(ve);
-      setReferrerBreakdown(rb);
-      setAttribution(attr);
-      setFunnel(f);
-    } catch {
-      // silent
-    } finally {
-      setLoading(false);
-    }
-  }, [cleanAnalytics]);
-
-  useEffect(() => { loadData(dateRange); }, [dateRange, loadData]);
+    setReportError(null);
+    const period = fetchAnalyticsSnapshot(range, options);
+    const today = range === 1 ? period.then((value) => value.today) : fetchTodayKpis(options);
+    Promise.allSettled([period, today]).then(([report, daily]) => {
+      if (cancelled) return;
+      const data = report.status === "fulfilled" ? report.value : null;
+      setTodayKpis(daily.status === "fulfilled" ? daily.value : null);
+      setKpis(data?.kpis ?? null);
+      setTimeline(data?.timeline ?? []);
+      setTopPages(data?.topPages.slice(0, 20) ?? []);
+      setTopEntities(data?.topEntities.slice(0, 20) ?? []);
+      setEventDist(data?.eventDistribution ?? []);
+      setPageTypeDist(data?.pageTypeDistribution ?? []);
+      setSearchQueries(data?.searchQueries.slice(0, 20) ?? []);
+      setNewsletterSources(data?.newsletterSources ?? []);
+      setScrollDepth(data?.scrollDepth ?? []);
+      setVideoEngagement(data?.videoEngagement ?? []);
+      setReferrerBreakdown(data?.referrerBreakdown ?? []);
+      setAttribution(data?.attribution ?? null);
+      setFunnel(data?.funnel ?? []);
+      if (report.status === "rejected" || daily.status === "rejected") {
+        setReportError(report.status === "rejected" && daily.status === "rejected"
+          ? "Analytics reports could not load."
+          : report.status === "rejected" ? "The selected period could not load." : "Today's analytics could not load.");
+      }
+    }).finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [dateRange, cleanAnalytics]);
 
   const loadSignalBoard = useCallback(async (options?: { refresh?: boolean }) => {
+    const request = ++signalRequest.current;
     setSignalLoading(true);
     setSignalError(null);
-    if (options?.refresh) setSignalRefreshing(true);
+    setSignalBoard(null);
+    setSignalRefreshing(Boolean(options?.refresh));
 
     try {
       const range = toRange(dateRange);
       const analyticsOptions = { clean: cleanAnalytics };
-      if (options?.refresh) {
-        const refreshed = await refreshSignalOsRollups(range, analyticsOptions);
-        setSignalBoard(refreshed.board);
-      } else {
-        setSignalBoard(await fetchSignalBoard(range, analyticsOptions));
-      }
+      const board = options?.refresh
+        ? (await refreshSignalOsRollups(range, analyticsOptions)).board
+        : await fetchSignalBoard(range, analyticsOptions);
+      if (request === signalRequest.current) setSignalBoard(board);
     } catch (error) {
+      if (request !== signalRequest.current) return;
+      setSignalBoard(null);
       setSignalError(error instanceof Error ? error.message : "Signal Board failed.");
     } finally {
-      setSignalLoading(false);
-      setSignalRefreshing(false);
+      if (request === signalRequest.current) {
+        setSignalLoading(false);
+        setSignalRefreshing(false);
+      }
     }
   }, [dateRange, cleanAnalytics]);
 
-  useEffect(() => { loadSignalBoard(); }, [loadSignalBoard]);
+  useEffect(() => {
+    void loadSignalBoard();
+    return () => { signalRequest.current += 1; };
+  }, [loadSignalBoard]);
 
   const loadRealtime = useCallback(async () => {
     setRealtimeLoading(true);
@@ -355,13 +344,12 @@ export default function AdminAnalyticsPage() {
     setCompareLoading(true);
     const range = toRange(secondaryDateRange);
     const analyticsOptions = { clean: cleanAnalytics };
-    Promise.all([
-      fetchDashboardKpis(range, analyticsOptions),
-      fetchPageViewsTimeline(range, analyticsOptions),
-    ]).then(([k, tl]) => {
+    setCompareKpis(null);
+    setCompareTimeline([]);
+    fetchAnalyticsSnapshot(range, analyticsOptions).then((snapshot) => {
       if (cancelled) return;
-      setCompareKpis(k);
-      setCompareTimeline(tl);
+      setCompareKpis(snapshot.kpis);
+      setCompareTimeline(snapshot.timeline);
     }).catch(() => {}).finally(() => {
       if (!cancelled) setCompareLoading(false);
     });
@@ -403,11 +391,14 @@ export default function AdminAnalyticsPage() {
 
   const handleExport = async () => {
     setExporting(true);
+    setExportError(null);
     try {
       const range = toRange(dateRange);
-      const rows = await fetchExportEvents(range, { clean: cleanAnalytics });
       const csv = ["event_name,page_url,page_type,entity_slug,entity_type,session_id,referrer,created_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term,first_utm_source,first_utm_medium,first_utm_campaign,referrer_domain,raw_page_url,context_json"];
-      rows.forEach((r: any) => {
+      let bytes = new TextEncoder().encode(csv[0]).byteLength;
+      const encoder = new TextEncoder();
+      for await (const rows of fetchExportEvents(range, { clean: cleanAnalytics })) {
+        for (const r of rows as any[]) {
         const ctx = (r.context || {}) as Record<string, any>;
         const attr = (ctx.attribution || {}) as Record<string, any>;
         const current = (attr.current || {}) as Record<string, any>;
@@ -433,8 +424,12 @@ export default function AdminAnalyticsPage() {
           ctx.raw_page_url || current.landing_url || "",
           JSON.stringify(ctx),
         ];
-        csv.push(cells.map(csvCell).join(","));
-      });
+        const line = cells.map(csvCell).join(",");
+        bytes += encoder.encode(line).byteLength + 1;
+        if (bytes > 128 * 1024 * 1024) throw new Error("This export is too large. Select a shorter date range.");
+        csv.push(line);
+        }
+      }
       const blob = new Blob([csv.join("\n")], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -443,8 +438,11 @@ export default function AdminAnalyticsPage() {
       a.download = `analytics-export-${label}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch { /* silent */ }
-    setExporting(false);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : "Export failed. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleCompareToggle = () => {
@@ -492,13 +490,13 @@ export default function AdminAnalyticsPage() {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <AdminChartsPageHeader
         eyebrow="Analytics"
         title="Audience Dashboard"
         description="First-party analytics across all WAKILISHA surfaces. Page views, search behavior, engagement, and conversion funnels."
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <button
             onClick={handleCleanAnalyticsToggle}
             className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer border ${
@@ -547,23 +545,36 @@ export default function AdminAnalyticsPage() {
             Compare
           </button>
           {/* Primary date picker */}
-          <DateRangePicker value={dateRange} onChange={handlePrimaryChange} />
+          <DateRangePicker value={dateRange} onChange={handlePrimaryChange} wrapControls />
         </div>
       </AdminChartsPageHeader>
 
       {/* Secondary comparison range — shown when compare is enabled */}
       {compareEnabled && (
-        <div className="flex items-center gap-2 -mt-2">
+        <div className="-mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <span className="text-[11px] font-semibold text-[var(--wk-text-faint)] uppercase tracking-wider">vs.</span>
           <DateRangePicker
             value={secondaryDateRange}
             onChange={setSecondaryDateRange}
             compact
+            wrapControls
           />
           {compareLoading && (
             <WkIcon name="Loader2" size={13} className="animate-spin text-[var(--wk-text-muted)]" />
           )}
         </div>
+      )}
+
+      {exportError && (
+        <WkSurface className="p-4">
+          <p role="alert" className="text-[12px] text-[var(--wk-danger)]">{exportError}</p>
+        </WkSurface>
+      )}
+
+      {reportError && (
+        <WkSurface className="p-4">
+          <p role="alert" className="text-[12px] text-[var(--wk-danger)]">{reportError} Unavailable metrics are shown as a dash, not zero.</p>
+        </WkSurface>
       )}
 
       {/* Today's KPIs */}
@@ -601,14 +612,14 @@ export default function AdminAnalyticsPage() {
           label={`Total Page Views — ${rangeDayLabel(dateRange)}`}
           icon="BarChart3"
           accent="brand"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.totalPageViews ?? 0, compareKpis.totalPageViews) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.totalPageViews, compareKpis.totalPageViews) : null}
         />
         <AdminChartsKpiCard
           value={kpis?.avgDailyViews?.toLocaleString() ?? "—"}
           label="Avg. Daily Views"
           icon="TrendingUp"
           accent="muted"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.avgDailyViews ?? 0, compareKpis.avgDailyViews) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.avgDailyViews, compareKpis.avgDailyViews) : null}
         />
         <AdminChartsKpiCard
           value={kpis?.topPageType ? formatPageType(kpis.topPageType) : "—"}
@@ -621,12 +632,12 @@ export default function AdminAnalyticsPage() {
           label={`Video Plays — ${rangeDayLabel(dateRange)}`}
           icon="Play"
           accent="warning"
-          compareDelta={compareEnabled && compareKpis ? calcDelta(kpis?.totalVideoPlays ?? 0, compareKpis.totalVideoPlays) : null}
+          compareDelta={compareEnabled && compareKpis && kpis ? calcDelta(kpis.totalVideoPlays, compareKpis.totalVideoPlays) : null}
         />
       </div>
 
       {/* Tab navigation */}
-      <div className="flex items-center gap-1 rounded-full border border-[var(--wk-border)] bg-[var(--wk-surface)] p-0.5 w-fit">
+      <div className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-0.5 xl:rounded-full">
         {tabButtons.map((t) => (
           <button
             key={t.key}
@@ -758,6 +769,9 @@ function SignalsTab({
     ? new Date(board.generatedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
     : "—";
 
+  const coverage = board?.coverage;
+  const hasCoverage = Boolean(coverage && coverage.verifiedDays > 0);
+  const emptySignal = !hasCoverage ? "Signal data is unavailable for the selected period." : "No matching signals in the verified days.";
   const risingRows = (board?.risingEntities ?? []).map((row) => ({
     id: row.id,
     label: row.label,
@@ -791,7 +805,7 @@ function SignalsTab({
   const journeyRows = (board?.highIntentJourneys ?? []).map((row) => ({
     id: row.id,
     label: row.path,
-    meta: `${row.sessions.toLocaleString()} sessions`,
+    meta: `${row.sessions.toLocaleString()} daily sessions`,
     score: row.score,
     evidence: row.evidence,
     recommendedAction: row.recommendedAction,
@@ -820,7 +834,21 @@ function SignalsTab({
             <p className="mt-1 max-w-3xl text-[12px] leading-relaxed text-[var(--wk-text-muted)]">
               What is moving, why it matters, and what to do next. Built from first-party WAKILISHA events, search behavior, shares, journeys, and page outcomes.
             </p>
-            <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Last generated: {generatedAt}</p>
+            <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Report read at: {generatedAt}</p>
+            <p className="mt-1 text-[11px] text-[var(--wk-text-muted)]">Signal Board uses clean traffic. Counts describe ranked daily candidates, not complete period totals. Session counts sum daily sessions and can include repeat sessions.</p>
+            {coverage && (
+              <div role="status" className="mt-1 text-[12px] text-[var(--wk-text-muted)]">
+                <p className={coverage.status !== "complete" ? "text-[var(--wk-warning)]" : ""}>
+                  {coverage.verifiedDays} of {coverage.expectedDays} selected Nairobi days verified.
+                  {coverage.status === "unavailable" ? " No completed refresh is available." : coverage.status === "partial" ? " Partial coverage." : ""}
+                  {coverage.includesToday ? " Today's data is provisional." : ""}
+                </p>
+                {coverage.lastSuccessAt && (
+                  <p>Latest data day: {coverage.latestDataDate}. Last successful refresh: {new Date(coverage.lastSuccessAt).toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })} EAT.</p>
+                )}
+                {coverage.latestAttempt?.status === "failed" && <p className="text-[var(--wk-warning)]">The latest refresh failed. Previously completed days are preserved.</p>}
+              </div>
+            )}
           </div>
           <button
             onClick={onRefresh}
@@ -828,7 +856,7 @@ function SignalsTab({
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--wk-border)] px-3 py-1.5 text-[11px] font-bold text-[var(--wk-text-muted)] hover:text-[var(--wk-text)] disabled:opacity-50"
           >
             <WkIcon name={refreshing || loading ? "Loader2" : "RefreshCw"} size={13} className={refreshing || loading ? "animate-spin" : ""} />
-            {refreshing ? "Rebuilding signals..." : "Refresh Signals"}
+            {refreshing ? "Refreshing day..." : "Refresh Latest Selected Day"}
           </button>
         </div>
 
@@ -840,11 +868,11 @@ function SignalsTab({
       </WkSurface>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <AdminChartsKpiCard value={(board?.summary.signalCount ?? 0).toLocaleString()} label="Active Signals" icon="Activity" accent="brand" />
-        <AdminChartsKpiCard value={(board?.summary.opportunityCount ?? 0).toLocaleString()} label="Recommended Actions" icon="ListChecks" accent="warning" />
-        <AdminChartsKpiCard value={(board?.summary.risingEntityCount ?? 0).toLocaleString()} label="Rising Entities" icon="TrendingUp" accent="success" />
-        <AdminChartsKpiCard value={(board?.summary.searchGapCount ?? 0).toLocaleString()} label="Search Gaps" icon="Search" accent="danger" />
-        <AdminChartsKpiCard value={(board?.summary.pageFixCount ?? 0).toLocaleString()} label="Pages To Fix" icon="Wrench" accent="muted" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.signalCount.toLocaleString() ?? "—" : "—"} label="Active Signals" icon="Activity" accent="brand" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.opportunityCount.toLocaleString() ?? "—" : "—"} label="Recommended Actions" icon="ListChecks" accent="warning" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.risingEntityCount.toLocaleString() ?? "—" : "—"} label="Rising Entities" icon="TrendingUp" accent="success" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.searchGapCount.toLocaleString() ?? "—" : "—"} label="Search Gaps" icon="Search" accent="danger" />
+        <AdminChartsKpiCard value={coverage?.pageFixMeasured && hasCoverage ? board?.summary.pageFixCount.toLocaleString() ?? "—" : "—"} label="Pages To Fix" icon="Wrench" accent="muted" />
       </div>
 
       <WkSurface className="p-5">
@@ -855,7 +883,7 @@ function SignalsTab({
         </div>
 
         {!board || board.recommendedActions.length === 0 ? (
-          <EmptyChart message="No recommended actions yet. More traffic will make this sharper." compact />
+          <EmptyChart message={loading ? "Loading signals..." : emptySignal} compact />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {board.recommendedActions.slice(0, 8).map((action) => (
@@ -893,13 +921,13 @@ function SignalsTab({
       </WkSurface>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <SignalList title="Rising Entities" icon="TrendingUp" rows={risingRows} emptyMessage="No rising entities yet." />
-        <SignalList title="Search Demand Gaps" icon="Search" rows={searchRows} emptyMessage="No search gaps yet." />
-        <SignalList title="Share Velocity" icon="Share2" rows={shareRows} emptyMessage="No share velocity yet." />
-        <SignalList title="High-Intent Journeys" icon="GitBranch" rows={journeyRows} emptyMessage="No journey signals yet." />
+        <SignalList title="Rising Entities" icon="TrendingUp" rows={risingRows} emptyMessage={emptySignal} />
+        <SignalList title="Search Demand Gaps" icon="Search" rows={searchRows} emptyMessage={emptySignal} />
+        <SignalList title="Share Velocity" icon="Share2" rows={shareRows} emptyMessage={emptySignal} />
+        <SignalList title="High-Intent Journeys" icon="GitBranch" rows={journeyRows} emptyMessage={emptySignal} />
       </div>
 
-      <SignalList title="Pages To Fix" icon="Wrench" rows={pageRows} emptyMessage="No page fixes detected yet." wide />
+      <SignalList title="Pages To Fix" icon="Wrench" rows={pageRows} emptyMessage={coverage?.pageFixMeasured ? emptySignal : "Page-fix signals have not been measured by this refresh."} wide />
     </div>
   );
 }

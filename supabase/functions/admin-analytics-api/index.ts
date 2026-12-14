@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { nairobiDateString, utcFromNairobiDate, shiftNairobiDate, filterInternalEvents, analyticsAuthority, reportingPeriod, validExportId } from "../_shared/admin-analytics-measurement.mjs";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -42,27 +43,6 @@ function fail(code: string, message: string, headers: Record<string, string>, st
   return json({ ok: false, error: { code, message }, meta: { servedAt: new Date().toISOString() } }, headers, status);
 }
 
-const ANALYTICS_TIME_ZONE = "Africa/Nairobi";
-
-function nairobiDateString(date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: ANALYTICS_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-function utcFromNairobiDate(dateString: string): Date {
-  return new Date(`${dateString}T00:00:00+03:00`);
-}
-
-function shiftNairobiDate(dateString: string, days: number): string {
-  const date = utcFromNairobiDate(dateString);
-  date.setUTCDate(date.getUTCDate() + days);
-  return nairobiDateString(date);
-}
-
 function sinceFromRange(range: RangeInput = 30): string {
   if (typeof range === "number") {
     if (range <= 0) return new Date(0).toISOString();
@@ -88,14 +68,6 @@ function untilFromRange(range: RangeInput = 30): string {
   return new Date(utcFromNairobiDate(nextDay).getTime() - 1).toISOString();
 }
 
-function dayCount(range: RangeInput = 30): number {
-  if (typeof range === "number") return range <= 0 ? 365 : range;
-
-  const start = utcFromNairobiDate(range.start);
-  const end = utcFromNairobiDate(range.end);
-  return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
-}
-
 function todayStart(): string {
   return utcFromNairobiDate(nairobiDateString()).toISOString();
 }
@@ -116,67 +88,6 @@ function readString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function hostnameFromUrl(raw: unknown): string {
-  const value = readString(raw);
-  if (!value) return "";
-
-  try {
-    return new URL(value).hostname.replace(/^www\./, "").toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function isInternalHostname(hostname: string): boolean {
-  const host = hostname.replace(/^www\./, "").toLowerCase();
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host.endsWith(".local") ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-  );
-}
-
-function isInternalAnalyticsEvent(row: any): boolean {
-  const ctx = (row?.context || {}) as Record<string, any>;
-
-  if (ctx.analytics_is_internal === true) return true;
-  if (readString(ctx.analytics_traffic_type).toLowerCase() === "internal") return true;
-  if (isInternalHostname(readString(ctx.analytics_hostname))) return true;
-
-  const pageHost = hostnameFromUrl(row?.page_url);
-  if (pageHost && isInternalHostname(pageHost)) return true;
-
-  const rawHost = hostnameFromUrl(ctx.raw_page_url);
-  if (rawHost && isInternalHostname(rawHost)) return true;
-
-  const canonicalHost = hostnameFromUrl(ctx.canonical_page_url);
-  if (canonicalHost && isInternalHostname(canonicalHost)) return true;
-
-  return false;
-}
-
-function filterInternalEvents<T extends any[]>(events: T, clean = true): T {
-  if (!clean) return events;
-
-  const filtered = events.filter((row) => !isInternalAnalyticsEvent(row)) as T;
-
-  // Safety guard: clean mode should remove internal noise, not erase the dashboard.
-  // If raw analytics has rows but the clean filter removes everything, return raw rows
-  // and log loudly so we can tighten the classifier without breaking reporting.
-  if (events.length > 0 && filtered.length === 0) {
-    console.warn("[admin-analytics-api] clean filter removed all events; returning raw events as safety fallback", {
-      rawCount: events.length,
-    });
-    return events;
-  }
-
-  return filtered;
-}
-
 function domainFromReferrer(raw: unknown): string {
   const ref = readString(raw);
   if (!ref) return "";
@@ -185,30 +96,6 @@ function domainFromReferrer(raw: unknown): string {
   } catch {
     return ref;
   }
-}
-
-function getAttribution(row: any) {
-  const ctx = (row.context || {}) as Record<string, any>;
-  const attr = (ctx.attribution || {}) as Record<string, any>;
-  const current = (attr.current || {}) as Record<string, any>;
-  const first = (attr.first_touch || {}) as Record<string, any>;
-
-  return {
-    source: readString(current.utm_source) || readString(first.utm_source),
-    medium: readString(current.utm_medium) || readString(first.utm_medium),
-    campaign: readString(current.utm_campaign) || readString(first.utm_campaign),
-    content: readString(current.utm_content) || readString(first.utm_content),
-    term: readString(current.utm_term) || readString(first.utm_term),
-    referrerDomain:
-      readString(current.referrer_domain) ||
-      readString(first.referrer_domain) ||
-      domainFromReferrer(row.referrer),
-    landingUrl:
-      readString(current.landing_url) ||
-      readString(first.landing_url) ||
-      readString(ctx.raw_page_url) ||
-      readString(row.page_url),
-  };
 }
 
 async function verifyUser(req: Request, db: ReturnType<typeof createClient>) {
@@ -222,24 +109,14 @@ async function verifyUser(req: Request, db: ReturnType<typeof createClient>) {
   return user;
 }
 
-async function requireAdminRead(userId: string, db: ReturnType<typeof createClient>): Promise<boolean> {
+async function readAnalyticsAuthority(userId: string, db: ReturnType<typeof createClient>) {
   const { data: roles, error } = await db
     .from("user_role_assignments")
     .select("role_key, role_definitions!inner(role_capabilities(capability_key))")
     .eq("user_id", userId)
     .eq("status", "active")
     .or("expires_at.is.null,expires_at.gt.now()");
-
-  if (error || !roles) return false;
-  if (roles.some((r: any) => r.role_key === "administrator")) return true;
-
-  const caps = new Set<string>();
-  for (const role of roles as any[]) {
-    const roleCaps = role.role_definitions?.role_capabilities ?? [];
-    for (const cap of roleCaps) caps.add(cap.capability_key);
-  }
-
-  return caps.has("view_analytics") || caps.has("view_community") || caps.has("manage_registry");
+  return analyticsAuthority(error ? null : roles);
 }
 
 async function getAnalyticsEvents(db: ReturnType<typeof createClient>, range: RangeInput, limit = 50000, clean = true) {
@@ -267,238 +144,6 @@ async function getAnalyticsEvents(db: ReturnType<typeof createClient>, range: Ra
 
   return filterInternalEvents(rows, clean);
 }
-
-function buildTimeline(events: any[], range: RangeInput) {
-  const pageViews = events.filter((e) => e.event_name === "page_view");
-  if (pageViews.length === 0) return [];
-
-  const pageTypes = [
-    "home", "article", "artist_detail", "artist_listing", "release_detail",
-    "genre_detail", "label_detail", "track_detail", "charts_edition", "charts_directory",
-    "guide_detail", "guides_listing", "search", "magazine_issue", "category_detail",
-    "tag_detail", "author_detail", "other",
-  ];
-
-  let startDate: Date;
-  let endDate: Date;
-
-  if (typeof range === "number") {
-    startDate = range > 0 ? new Date(Date.now() - range * 86400000) : new Date(pageViews[0].created_at);
-    endDate = new Date();
-  } else {
-    startDate = new Date(`${range.start}T00:00:00`);
-    endDate = new Date(`${range.end}T00:00:00`);
-  }
-
-  const dateMap = new Map<string, Record<string, number | string>>();
-  for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-    const date = d.toISOString().split("T")[0];
-    const entry: Record<string, number | string> = { date };
-    for (const pt of pageTypes) entry[pt] = 0;
-    dateMap.set(date, entry);
-  }
-
-  for (const row of pageViews) {
-    const date = row.created_at.split("T")[0];
-    const entry = dateMap.get(date);
-    if (!entry) continue;
-    const pt = pageTypes.includes(row.page_type) ? row.page_type : "other";
-    entry[pt] = Number(entry[pt] || 0) + 1;
-  }
-
-  return Array.from(dateMap.values());
-}
-
-function buildSnapshot(events: any[], range: RangeInput) {
-  const pageViews = events.filter((e) => e.event_name === "page_view");
-  const today = todayStart();
-  const todayPageViews = pageViews.filter((e) => e.created_at >= today);
-  const sessions = new Set(pageViews.map((e) => e.session_id).filter(Boolean));
-  const todaySessions = new Set(todayPageViews.map((e) => e.session_id).filter(Boolean));
-  const searchEvents = events.filter((e) => e.event_name === "search_query");
-  const signups = events.filter((e) => e.event_name === "newsletter_signup" || e.event_name === "briefing_subscribe");
-  const videos = events.filter((e) => e.event_name === "video_play" || e.event_name === "player_play");
-  const scrolls = events.filter((e) => e.event_name === "scroll_depth");
-
-  const topPageTypeRow = countBy(pageViews, (e) => e.page_type || "unknown", 1)[0];
-
-  const topPages = countBy(pageViews, (e) => e.page_url || "unknown", 20).map((row) => {
-    const sample = pageViews.find((e) => (e.page_url || "unknown") === row.label);
-    return { page_url: row.label, page_type: sample?.page_type || "unknown", views: row.count };
-  });
-
-  const topEntities = countBy(
-    pageViews.filter((e) => e.entity_slug && e.entity_type),
-    (e) => `${e.entity_type}::${e.entity_slug}`,
-    20,
-  ).map((row) => {
-    const [entity_type, entity_slug] = row.label.split("::");
-    return { entity_type, entity_slug, views: row.count };
-  });
-
-  const eventDistribution = countBy(events, (e) => e.event_name || "unknown", 100)
-    .map((row) => ({ event_name: row.label, count: row.count }));
-
-  const pageTypeDistribution = countBy(pageViews, (e) => e.page_type || "unknown", 100)
-    .map((row) => ({ page_type: row.label, count: row.count }));
-
-  const searchMap = new Map<string, { count: number; zero_results: boolean }>();
-  for (const row of searchEvents) {
-    const ctx = row.context || {};
-    const query = String(ctx.search_query || "").trim().toLowerCase();
-    if (!query) continue;
-    const existing = searchMap.get(query) || { count: 0, zero_results: false };
-    existing.count += 1;
-    existing.zero_results = existing.zero_results || ctx.results_count === 0;
-    searchMap.set(query, existing);
-  }
-
-  const searchQueries = Array.from(searchMap.entries())
-    .map(([query, value]) => ({ query, count: value.count, zero_results: value.zero_results }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 20);
-
-  const newsletterSourceMap = new Map<string, { page_type: string; source_section: string; count: number }>();
-  for (const row of signups) {
-    const source = row.context?.source_section || row.context?.source || "unknown";
-    const key = `${row.page_type || "unknown"}::${source}`;
-    const existing = newsletterSourceMap.get(key) || { page_type: row.page_type || "unknown", source_section: source, count: 0 };
-    existing.count += 1;
-    newsletterSourceMap.set(key, existing);
-  }
-
-  const scrollDepth = countBy(scrolls, (e) => String(e.context?.scroll_percent ?? e.context?.depth ?? "unknown"), 20)
-    .map((row) => ({ scroll_percent: Number(row.label) || 0, count: row.count }))
-    .sort((a, b) => a.scroll_percent - b.scroll_percent);
-
-  const videoEngagement = countBy(videos, (e) => e.context?.platform || e.context?.provider || "unknown", 20)
-    .map((row) => ({ platform: row.label, count: row.count }));
-
-  const referrerBreakdown = countBy(pageViews, (e) => domainFromReferrer(e.referrer) || "direct", 20)
-    .map((row) => ({ referrer: row.label, count: row.count }));
-
-  const sourceBuckets = new Map<string, any>();
-  const mediumBuckets = new Map<string, any>();
-  const campaignBuckets = new Map<string, any>();
-  const contentBuckets = new Map<string, any>();
-  const referrerBuckets = new Map<string, any>();
-
-  function addBucket(map: Map<string, any>, label: string, row: any) {
-    const key = label || "unknown";
-    const existing = map.get(key) || { label: key, events: 0, pageViews: 0, signups: 0, shareEvents: 0, sessions: new Set<string>() };
-    existing.events += 1;
-    if (row.event_name === "page_view") existing.pageViews += 1;
-    if (row.event_name === "newsletter_signup" || row.event_name === "briefing_subscribe") existing.signups += 1;
-    if (row.event_name === "share_click" || row.event_name === "share_copy") existing.shareEvents += 1;
-    if (row.session_id) existing.sessions.add(row.session_id);
-    map.set(key, existing);
-  }
-
-  for (const row of events) {
-    const attr = getAttribution(row);
-    addBucket(sourceBuckets, attr.source, row);
-    addBucket(mediumBuckets, attr.medium, row);
-    addBucket(campaignBuckets, attr.campaign, row);
-    addBucket(contentBuckets, attr.content, row);
-    addBucket(referrerBuckets, attr.referrerDomain || "direct", row);
-  }
-
-  function finalize(map: Map<string, any>, limit = 20) {
-    return Array.from(map.values())
-      .map((b) => ({
-        label: b.label,
-        events: b.events,
-        pageViews: b.pageViews,
-        signups: b.signups,
-        shareEvents: b.shareEvents,
-        sessions: b.sessions.size,
-        percentage: events.length > 0 ? Math.round((b.events / events.length) * 100) : 0,
-      }))
-      .sort((a, b) => b.events - a.events)
-      .slice(0, limit);
-  }
-
-  const landingPages = countBy(pageViews, (e) => getAttribution(e).landingUrl || e.page_url || "unknown", 20)
-    .map((row) => {
-      const sample = pageViews.find((e) => (getAttribution(e).landingUrl || e.page_url || "unknown") === row.label);
-      const attr = sample ? getAttribution(sample) : { source: "", campaign: "" };
-      const sessionSet = new Set(pageViews.filter((e) => (getAttribution(e).landingUrl || e.page_url || "unknown") === row.label).map((e) => e.session_id).filter(Boolean));
-      return {
-        page_url: row.label,
-        source: attr.source || "unknown",
-        campaign: attr.campaign || "unknown",
-        pageViews: row.count,
-        sessions: sessionSet.size,
-      };
-    });
-
-  const funnel = [
-    { step: "Page Views", count: pageViews.length },
-    { step: "Search Queries", count: searchEvents.length },
-    { step: "Share Events", count: events.filter((e) => e.event_name === "share_click" || e.event_name === "share_copy").length },
-    { step: "Newsletter Signups", count: signups.length },
-  ];
-
-  return {
-    today: {
-      pageViews: todayPageViews.length,
-      newsletterSignups: signups.filter((e) => e.created_at >= today).length,
-      uniqueSessions: todaySessions.size,
-      searchQueries: searchEvents.filter((e) => e.created_at >= today).length,
-      videoPlays: videos.filter((e) => e.created_at >= today).length,
-    },
-    kpis: {
-      totalPageViews: pageViews.length,
-      uniqueSessions: sessions.size,
-      newsletterSignups: signups.length,
-      searchQueries: searchEvents.length,
-      avgDailyViews: Math.ceil(pageViews.length / Math.max(dayCount(range), 1)),
-      topPageType: topPageTypeRow?.label || "—",
-      totalVideoPlays: videos.length,
-      totalScrollEvents: scrolls.length,
-    },
-    timeline: buildTimeline(events, range),
-    topPages,
-    topEntities,
-    eventDistribution,
-    pageTypeDistribution,
-    searchQueries,
-    newsletterSources: Array.from(newsletterSourceMap.values()).sort((a, b) => b.count - a.count),
-    scrollDepth,
-    videoEngagement,
-    referrerBreakdown,
-    attribution: {
-      totalEvents: events.length,
-      totalPageViews: pageViews.length,
-      attributedEvents: events.filter((e) => {
-        const a = getAttribution(e);
-        return Boolean(a.source || a.medium || a.campaign || a.referrerDomain);
-      }).length,
-      attributedPageViews: pageViews.filter((e) => {
-        const a = getAttribution(e);
-        return Boolean(a.source || a.medium || a.campaign || a.referrerDomain);
-      }).length,
-      unattributedPageViews: pageViews.filter((e) => {
-        const a = getAttribution(e);
-        return !Boolean(a.source || a.medium || a.campaign || a.referrerDomain);
-      }).length,
-      attributedSessions: new Set(events.filter((e) => {
-        const a = getAttribution(e);
-        return Boolean(a.source || a.medium || a.campaign || a.referrerDomain);
-      }).map((e) => e.session_id).filter(Boolean)).size,
-      sources: finalize(sourceBuckets),
-      mediums: finalize(mediumBuckets),
-      campaigns: finalize(campaignBuckets),
-      contents: finalize(contentBuckets),
-      referrers: finalize(referrerBuckets),
-      landingPages,
-      shareOutbounds: [],
-    },
-    funnel,
-    exportRows: events.slice(-5000),
-  };
-}
-
 
 function pathFromUrl(raw: unknown): string {
   const value = readString(raw);
@@ -1786,37 +1431,41 @@ function buildBrokenPages(events: any[], range: RangeInput) {
 async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, range: RangeInput) {
   const { startDate, endDate } = dateRangeForRollups(range);
 
-  const [scoresResult, opportunitiesResult, searchResult, journeyResult, shareResult] = await Promise.all([
+  const { data: coverage, error: coverageError } = await db.rpc("admin_signal_os_coverage_v1", {
+    p_start_date: startDate, p_end_date: endDate,
+  });
+  if (coverageError || !coverage || !Array.isArray(coverage.days)) throw new Error("Signal coverage could not be read.");
+  const verifiedDays: string[] = coverage.days;
+  const expectedDays = (utcFromNairobiDate(endDate).getTime() - utcFromNairobiDate(startDate).getTime()) / 86400000 + 1;
+  const empty = { data: [], error: null };
+  const [scoresResult, opportunitiesResult, searchResult, journeyResult, shareResult] = verifiedDays.length ? await Promise.all([
     db
       .from("signal_os_entity_signal_scores")
       .select("score_date,entity_type,entity_slug,entity_title,page_path,signal_score,signal_label,page_views,unique_sessions,share_events,search_mentions,newsletter_events,playback_events,referrer_domains,explanation,recommended_action,evidence")
-      .gte("score_date", startDate)
-      .lte("score_date", endDate)
+      .in("score_date", verifiedDays)
       .order("signal_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_content_opportunities")
       .select("id,opportunity_date,opportunity_type,entity_type,entity_slug,entity_title,query,page_path,opportunity_score,title,reason,recommended_action,evidence,status")
-      .gte("opportunity_date", startDate)
-      .lte("opportunity_date", endDate)
+      .in("opportunity_date", verifiedDays)
       .eq("status", "open")
+      .in("opportunity_type", ["rising_entity", "search_gap"])
       .order("opportunity_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_search_demand_gaps")
       .select("metric_date,query,searches,unique_sessions,zero_result_events,matched_entity_type,matched_entity_slug,opportunity_score,recommended_action,sample_context")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .order("opportunity_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_journey_edges_daily")
       .select("metric_date,from_type,from_slug,from_title,from_path,to_type,to_slug,to_title,to_path,sessions,transitions")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .order("sessions", { ascending: false })
       .order("transitions", { ascending: false })
       .limit(200),
@@ -1824,12 +1473,11 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     db
       .from("signal_os_entity_daily_metrics")
       .select("metric_date,entity_type,entity_slug,entity_title,page_path,share_events,unique_sessions,sample_context")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .gt("share_events", 0)
       .order("share_events", { ascending: false })
       .limit(200),
-  ]);
+  ]) : [empty, empty, empty, empty, empty];
 
   const firstError =
     scoresResult.error ||
@@ -1839,8 +1487,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     shareResult.error;
 
   if (firstError) {
-    console.warn("[analytics_signal_board] rollup fallback:", firstError.message);
-    return null;
+    throw new Error("Signal rollups could not be read.");
   }
 
   const scoreRows = dedupeScoreRows(scoresResult.data ?? []).slice(0, 12);
@@ -1848,16 +1495,6 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
   const searchRows = dedupeSearchRows(searchResult.data ?? []).slice(0, 12);
   const journeyRows = dedupeJourneyRows(journeyResult.data ?? []).slice(0, 12);
   const shareRows = dedupeShareRows(shareResult.data ?? []).slice(0, 10);
-
-  if (
-    scoreRows.length === 0 &&
-    opportunityRows.length === 0 &&
-    searchRows.length === 0 &&
-    journeyRows.length === 0 &&
-    shareRows.length === 0
-  ) {
-    return null;
-  }
 
   const risingEntities = scoreRows.map((row: any) => {
     const evidence = evidenceFromRollup(row.evidence);
@@ -1889,7 +1526,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
       score: Number(row.opportunity_score || 0),
       evidence: [
         `${Number(row.searches || 0)} searches`,
-        `${Number(row.unique_sessions || 0)} sessions`,
+        `${Number(row.unique_sessions || 0)} daily sessions`,
         zeroResults ? `${Number(row.zero_result_events || 0)} zero-result events` : "existing demand",
       ],
       recommendedAction:
@@ -1934,7 +1571,7 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
       sessions: Number(row.sessions || 0),
       score: scoreCap(Number(row.sessions || 0) * 18 + Number(row.transitions || 0) * 6),
       evidence: [
-        `${Number(row.sessions || 0)} sessions followed this path`,
+        `${Number(row.sessions || 0)} daily sessions followed this path`,
         `${Number(row.transitions || 0)} transitions`,
       ],
       recommendedAction: "Strengthen this journey with internal links, embeds, and a clearer next step.",
@@ -1990,6 +1627,13 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     generatedAt: new Date().toISOString(),
     range,
     source: "signal_os_rollups",
+    coverage: {
+      status: verifiedDays.length === 0 ? "unavailable" : verifiedDays.length === expectedDays ? "complete" : "partial",
+      startDate, endDate, trafficMode: "clean", verifiedDays: verifiedDays.length, expectedDays,
+      lastSuccessAt: coverage.lastSuccessAt ?? null, latestAttempt: coverage.latestAttempt ?? null,
+      latestDataDate: verifiedDays.at(-1) ?? null,
+      includesToday: verifiedDays.includes(nairobiDateString()), pageFixMeasured: false,
+    },
     summary: {
       signalCount: risingEntities.length + shareVelocity.length + highIntentJourneys.length,
       opportunityCount: recommendedActions.length,
@@ -2210,8 +1854,8 @@ Deno.serve(async (req) => {
   const user = await verifyUser(req, db);
   if (!user) return fail("not_authenticated", "Missing or invalid Authorization header.", headers, 401);
 
-  const allowed = await requireAdminRead(user.id, db);
-  if (!allowed) return fail("permission_denied", "Requires admin analytics/community access.", headers, 403);
+  const authority = await readAnalyticsAuthority(user.id, db);
+  if (!authority.read) return fail("permission_denied", "Requires admin analytics/community access.", headers, 403);
 
   let body: any;
   try {
@@ -2223,61 +1867,41 @@ Deno.serve(async (req) => {
   const action = String(body.action || "");
 
   try {
-    if (action === "analytics_snapshot") {
-      const range = body.range ?? 30;
-
-      const clean = body.clean !== false;
-
-      if (!clean) {
-        const rawEvents = await getAnalyticsEvents(db, range, 10000, false);
-        return ok(buildSnapshot(rawEvents, range), headers);
+    if (action === "analytics_snapshot" || action === "analytics_export_page") {
+      const period = reportingPeriod(body.range ?? 30);
+      if (!period) return fail("invalid_range", "Select a valid reporting period of 366 days or fewer.", headers, 400);
+      const args = { p_start_date: period.start, p_end_date: period.end, p_clean: body.clean !== false };
+      if (action === "analytics_snapshot") {
+        const { data, error } = await db.rpc("admin_reporting_period_aggregation_v1", args);
+        if (error) {
+          if (error.code === "22023") return fail("invalid_range", "Select a reporting period of 366 days or fewer.", headers, 400);
+          throw error;
+        }
+        if (!data || typeof data !== "object") throw new Error("Reporting response unavailable.");
+        return ok(data, headers);
       }
-
-      const rawEvents = await getAnalyticsEvents(db, range, 10000, false);
-      const cleanEvents = filterInternalEvents(rawEvents, true);
-
-      const rawSnapshot = buildSnapshot(rawEvents, range);
-      const cleanSnapshot = buildSnapshot(cleanEvents, range);
-
-      const cleanLooksEmpty =
-        cleanSnapshot.today.pageViews === 0 &&
-        cleanSnapshot.today.uniqueSessions === 0 &&
-        cleanSnapshot.kpis.totalPageViews === 0;
-
-      const rawHasTraffic =
-        rawSnapshot.today.pageViews > 0 ||
-        rawSnapshot.today.uniqueSessions > 0 ||
-        rawSnapshot.kpis.totalPageViews > 0;
-
-      const cleanLooksOverFiltered =
-        rawSnapshot.kpis.totalPageViews >= 100 &&
-        cleanSnapshot.kpis.totalPageViews < Math.floor(rawSnapshot.kpis.totalPageViews * 0.6);
-
-      if ((cleanLooksEmpty && rawHasTraffic) || cleanLooksOverFiltered) {
-        console.warn("[admin-analytics-api] clean snapshot looked untrustworthy; returning raw snapshot", {
-          rawEvents: rawEvents.length,
-          cleanEvents: cleanEvents.length,
-          rawTodayPageViews: rawSnapshot.today.pageViews,
-          cleanTodayPageViews: cleanSnapshot.today.pageViews,
-          rawTotalPageViews: rawSnapshot.kpis.totalPageViews,
-          cleanTotalPageViews: cleanSnapshot.kpis.totalPageViews,
-          reason: cleanLooksEmpty ? "clean_empty" : "clean_over_filtered",
-        });
-
-        return ok(rawSnapshot, headers);
+      const afterId = body.afterId ?? "0";
+      const watermark = body.watermark ?? null;
+      if (!validExportId(afterId) || (watermark !== null && !validExportId(watermark))) {
+        return fail("invalid_cursor", "Invalid export cursor.", headers, 400);
       }
-
-      return ok(cleanSnapshot, headers);
+      const { data, error } = await db.rpc("admin_reporting_export_page_v1", {
+        ...args, p_after_id: afterId, p_watermark: watermark, p_limit: 500,
+      });
+      if (error) {
+        if (error.code === "22023") return fail("invalid_export", "Select a valid export period and cursor.", headers, 400);
+        throw error;
+      }
+      if (!data || !Array.isArray(data.rows)) throw new Error("Export response unavailable.");
+      return ok(data, headers);
     }
 
     if (action === "analytics_signal_board") {
       const range = body.range ?? 30;
-      const clean = body.clean !== false;
-      const rollupBoard = await buildSignalBoardFromRollups(db, range);
-      if (rollupBoard) return ok(rollupBoard, headers);
-
-      const events = await getAnalyticsEvents(db, range, 10000, clean);
-      return ok({ ...buildSignalBoard(events, range), source: "live_events_fallback" }, headers);
+      const period = reportingPeriod(range);
+      if (!period?.start) return fail("invalid_range", "Select a bounded Signal Board date range.", headers, 400);
+      const rollupBoard = await buildSignalBoardFromRollups(db, { start: period.start, end: period.end });
+      return ok(rollupBoard, headers);
     }
 
     if (action === "analytics_broken_pages") {
@@ -2306,9 +1930,13 @@ Deno.serve(async (req) => {
     }
 
     if (action === "analytics_refresh_signal_os_rollups") {
+      if (!authority.refresh) return fail("permission_denied", "Requires analytics or registry management access.", headers, 403);
       const range = body.range ?? 30;
-      const clean = body.clean !== false;
-      const { startDate, endDate } = dateRangeForRollups(range);
+      const period = reportingPeriod(range);
+      if (!period?.start) return fail("invalid_range", "Select a bounded Signal Board date range.", headers, 400);
+      // A manual refresh rebuilds only the latest selected day.
+      const startDate = period.end;
+      const endDate = period.end;
 
       const { data: refreshResult, error: refreshError } = await db.rpc("admin_refresh_signal_os_rollups", {
         p_start_date: startDate,
@@ -2316,17 +1944,10 @@ Deno.serve(async (req) => {
       });
 
       if (refreshError) throw refreshError;
+      if (!refreshResult?.ok) return fail("signal_refresh_failed", refreshResult?.code === "refresh_busy" ? "A signal refresh is already running." : "Signal refresh failed. Previous completed data was preserved.", headers, refreshResult?.code === "refresh_busy" ? 409 : 503);
 
-      const rollupBoard = await buildSignalBoardFromRollups(db, range);
-      if (rollupBoard) {
-        return ok({ refresh: refreshResult, board: rollupBoard }, headers);
-      }
-
-      const events = await getAnalyticsEvents(db, range, 10000, clean);
-      return ok({
-        refresh: refreshResult,
-        board: { ...buildSignalBoard(events, range), source: "live_events_fallback" },
-      }, headers);
+      const rollupBoard = await buildSignalBoardFromRollups(db, { start: period.start, end: period.end });
+      return ok({ refresh: refreshResult, board: rollupBoard }, headers);
     }
 
     if (action === "analytics_realtime") {

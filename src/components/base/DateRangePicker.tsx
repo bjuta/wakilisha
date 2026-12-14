@@ -12,6 +12,7 @@ interface DateRangePickerProps {
   onChange: (range: DateRangeValue) => void;
   presets?: { days: number; label: string }[];
   compact?: boolean;
+  wrapControls?: boolean;
 }
 
 const DEFAULT_PRESETS: { days: number; label: string }[] = [
@@ -29,6 +30,7 @@ export default function DateRangePicker({
   onChange,
   presets = DEFAULT_PRESETS,
   compact = false,
+  wrapControls = false,
 }: DateRangePickerProps) {
   const [open, setOpen] = useState(false);
   const [draftStart, setDraftStart] = useState(() => {
@@ -105,9 +107,9 @@ export default function DateRangePicker({
   const todayStr = new Date().toISOString().split("T")[0];
 
   return (
-    <div className="relative flex items-center gap-0" ref={ref}>
+    <div className={`relative flex items-center gap-0 ${wrapControls ? "w-full min-w-0 max-w-full sm:w-fit" : ""}`} ref={ref}>
       {/* Pill selector */}
-      <div className={`flex items-center gap-1 rounded-full border border-[var(--wk-border)] bg-[var(--wk-surface)] ${compact ? "p-0" : "p-0.5"}`}>
+      <div className={`flex items-center gap-1 border border-[var(--wk-border)] bg-[var(--wk-surface)] ${wrapControls ? "min-w-0 max-w-full flex-wrap rounded-2xl" : "rounded-full"} ${compact ? "p-0" : "p-0.5"}`}>
         {presets.map((p) => (
           <button
             key={p.days}
@@ -128,7 +130,7 @@ export default function DateRangePicker({
         {/* Custom pill */}
         <button
           onClick={handleCustomToggle}
-          className={`rounded-full font-bold transition-all whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+          className={`rounded-full font-bold transition-all cursor-pointer flex items-center gap-1 ${wrapControls ? "max-w-full whitespace-normal text-left" : "whitespace-nowrap"} ${
             compact ? "px-2 py-1 text-[10px]" : "px-3 py-1.5 text-[11px]"
           } ${
             isCustom
@@ -154,7 +156,7 @@ export default function DateRangePicker({
 
       {/* Custom date popover */}
       {isCustom && open && (
-        <div className="absolute top-full right-0 mt-2 z-50 w-[320px] rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 shadow-lg">
+        <div className={`absolute top-full right-0 mt-2 z-50 w-[320px] rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 shadow-lg ${wrapControls ? "max-w-full" : ""}`}>
           <div className="mb-3 flex items-center justify-between">
             <span className="text-[12px] font-bold text-[var(--wk-text)]">Custom date range</span>
             <button
