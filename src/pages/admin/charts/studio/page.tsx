@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { charts2SourceSetCoverage } from "../../../../../supabase/functions/_shared/charts2-source-depth-policy.mjs";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { useAdminUser } from "@/hooks/useAdminUser";
@@ -41,6 +42,8 @@ async function invokeStudio(mode:string,body:Record<string,unknown> = {}) {
     }
     if(/^charts2_[a-z_]+$/.test(code)){
       const messages:Record<string,string>={
+        charts2_freeze_receipt_unqualified:"A source receipt does not meet the edition evidence requirements. Check the verified source coverage.",
+        charts2_freeze_recording_authority_invalid:"The candidate has not passed recording and editorial closure checks. Review the current evidence.",
         charts2_determination_stale_eligibility:"The eligibility decision changed. Refresh before approving again.",
         charts2_determination_eligibility_conflict:"This appearance is already associated with a saved recording or excluded. Review that decision first.",
         charts2_determination_bad_credit:"Check the Artist credit names and roles.",
@@ -655,6 +658,8 @@ export default function ChartsStudioPage() {
     return source?{...row,original_sha256:source.original_sha256,reuse:false}:null;
   };
   const coverage=preview?.source_coverage??[];
+  const depthQualification=charts2SourceSetCoverage(coverage);
+  const partialMdundo=depthQualification.state==="qualified_partial"?coverage.find(row=>row.source_key==="mdundo_ke"):undefined;
   const methods=snapshot?.source_methods??[];
   const unresolved=useMemo(()=>{
     const q=search.trim().toLocaleLowerCase("en");
@@ -692,11 +697,17 @@ export default function ChartsStudioPage() {
         <WkButton onClick={()=>setReviewOpen(true)}>Resume Review</WkButton>
       </WkSurface>}
       <div className="flex flex-wrap items-center gap-2" role="status" aria-live="polite">
-        <WkStateBadge tone={loading?"neutral":preview?"success":"warning"}>{loading?"Checking sources":preview?"Sources ready":"Sources unavailable"}</WkStateBadge>
+        <WkStateBadge tone={loading?"neutral":depthQualification.state==="complete"?"success":"warning"}>{loading?"Checking sources":depthQualification.state==="complete"?"Source coverage complete":partialMdundo?"Qualified partial coverage":preview?"Source coverage held":"Sources unavailable"}</WkStateBadge>
         <span className="text-[12px] text-wk-text-muted">
           A private review or freeze does not publish. Public release requires separate approval. {eligibilityReady?`${preview?.excluded?.length??0} excluded source appearances.`:""}
         </span>
       </div>
+      {!loading&&partialMdundo&&<WkSurface role="status" className="p-3 text-[12px] text-wk-text-muted">
+        Mdundo: {partialMdundo.observed_depth}/{partialMdundo.expected_depth} verified positions. The final {partialMdundo.expected_depth-partialMdundo.observed_depth} positions are unavailable. No rankings or scores are invented. Source coverage qualification is not freeze or publication approval.
+      </WkSurface>}
+      {!loading&&preview&&depthQualification.state==="hold"&&<WkSurface role="status" className="p-3 text-[12px] text-wk-warning">
+        Source coverage is incomplete or unqualified for a new private freeze. Check the Sources tab.
+      </WkSurface>}
       {error && !reviewOpen && <WkSurface role="alert" className="border border-wk-danger p-4 text-[13px] text-wk-danger">{error}</WkSurface>}
       {notice && <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-wk-border px-3 py-1.5 text-[12px] text-wk-text"><span className="min-w-0 break-words">{notice}</span><WkButton variant="ghost" className="wk-button-sm shrink-0" onClick={()=>setNotice("")}>Dismiss</WkButton></div>}
       {!loading && snapshot?.state==="incomplete_source_set" &&
@@ -706,7 +717,7 @@ export default function ChartsStudioPage() {
       <div className={tab==="review"?"grid grid-cols-2 gap-2 sm:grid-cols-4":"grid grid-cols-2 gap-3 lg:grid-cols-4"}>
         {[
           ["Music Sources",coverage.length+" / 5"],
-          ["Chart Positions",String(coverage.reduce((n,x)=>n+x.observed_depth,0))],
+          ["Chart Positions",coverage.reduce((n,x)=>n+x.observed_depth,0)+" / 600"],
           ["Confirmed Recordings",String(preview?.candidates.length??0)],
           ["Songs to Check",String((preview?.unresolved.length??0)+(preview?.conflicts.length??0))],
         ].map(([label,value])=><AdminChartsKpiCard key={label} label={label} value={loading?"…":value} compact={tab==="review"}/>)}
