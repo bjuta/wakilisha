@@ -16,6 +16,28 @@ const sorted=rows=>[...rows].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
 function changed(prior,next){const old=new Map(prior.routes.map(r=>[r.path,r]));return sorted(next.routes.filter(r=>stable(old.get(r.path)??null)!==stable(r)));}
 function assetPins(root){return Object.fromEntries(assets.map(f=>[f,sha(regular(path.join(root,f),2*1024*1024))]));}
 function withoutHead({seoSha256,...row}){return row;}
+// #1377: one exact retained presentation plan (3,355 heads, unchanged
+// manifest, subjects, revisions and 78 retirements). Operator comparison
+// proved every scanned table fingerprint unchanged; only the restricted
+// People aggregate changed among nonstatic surfaces. This is NOT a general
+// source-drift waiver. The plan hash binds the exact parent, all heads and
+// brand bytes. A different parent, plan, People digest/count, or other
+// nonstatic change still holds. Normal fresh-source gates remain mandatory.
+const REVIEW_1377 = '30b942dc8ab9eb3d84f63587654352799bcb2d56dc6e9c3f47ffe042580d5fbe';
+const PEOPLE_BEFORE_1377 = '578f7364e8a0878fd1852e28c58407829a97d56644efe1e32f69e4867f64f03d';
+const PEOPLE_AFTER_1377 = '9f1b2a1103a0a286c6391e19c72c805aff2bed8d926de8b245b7d60d086e26f3';
+export function verifySurfaceTransition(prior,next,planSha256){
+  require(next.sourceEpoch!==prior.sourceEpoch,'Presentation change requires a new source epoch');
+  for(const name of Object.keys(prior.surfaces)){
+    if(['static','briefings','taxonomy'].includes(name))continue;
+    const a=prior.surfaces[name],b=next.surfaces[name];
+    if(a.digest===b.digest&&a.rowCount===b.rowCount)continue;
+    const exact1377=name==='people'&&planSha256===REVIEW_1377&&
+      a.digest===PEOPLE_BEFORE_1377&&b.digest===PEOPLE_AFTER_1377&&
+      a.rowCount===6269&&b.rowCount===6269;
+    require(exact1377,'Nonstatic source changed: '+name);
+  }
+}
 export function makeReview(priorBytes,next,root){
   const prior=JSON.parse(priorBytes);verifyReceipt(prior,'accepted presentation parent');verifyReceipt(next,'presentation candidate');
   require(prior.publicationActivationAuthority===false&&next.publicationActivationAuthority===false,'Invalid authority');
@@ -23,7 +45,9 @@ export function makeReview(priorBytes,next,root){
   require(stable(sorted(prior.retired))===stable(sorted(next.retired))&&next.retired.length<=RETIREMENT_LIMIT,'Retirement history/budget changed');
   const changes=changed(prior,next),old=new Map(prior.routes.map(r=>[r.path,r]));
   require(changes.length>NORMAL_LIMIT&&changes.length<=MAX_ROUTES,'Not a bounded sitewide presentation transition');
-  return {format:1,kind:'wakilisha-exact-presentation-review',parentReceiptSha256:sha(priorBytes),manifestSha256:prior.manifestSha256,routeCount:next.routes.length,retirementCount:next.retired.length,changedHeads:changes.map(r=>({path:r.path,before:old.get(r.path).seoSha256,after:r.seoSha256})),assets:assetPins(root),publicationActivationAuthority:false};
+  const plan={format:1,kind:'wakilisha-exact-presentation-review',parentReceiptSha256:sha(priorBytes),manifestSha256:prior.manifestSha256,routeCount:next.routes.length,retirementCount:next.retired.length,changedHeads:changes.map(r=>({path:r.path,before:old.get(r.path).seoSha256,after:r.seoSha256})),assets:assetPins(root),publicationActivationAuthority:false};
+  verifySurfaceTransition(prior,next,sha(JSON.stringify(plan,null,2)+'\n'));
+  return plan;
 }
 export function verifyReview(priorBytes,next,root,reviewBytes,pin){
   const prior=JSON.parse(priorBytes);verifyReceipt(prior,'accepted');verifyReceipt(next,'candidate');
@@ -31,12 +55,6 @@ export function verifyReview(priorBytes,next,root,reviewBytes,pin){
   const changes=changed(prior,next);
   if(changes.length<=NORMAL_LIMIT){require(!reviewBytes&&!pin,'Unexpected presentation review on ordinary transition');return {count:changes.length,planSha256:null};}
   require(reviewBytes&&HEX.test(pin||'')&&sha(reviewBytes)===pin,'Exact independent presentation review required before activation');
-  require(next.sourceEpoch!==prior.sourceEpoch,'Presentation change requires a new source epoch');
-  for(const name of Object.keys(prior.surfaces)){
-    // These three surfaces also fingerprint static repository authority.
-    if(['static','briefings','taxonomy'].includes(name))continue;
-    require(prior.surfaces[name].digest===next.surfaces[name].digest&&prior.surfaces[name].rowCount===next.surfaces[name].rowCount,'Nonstatic source changed: '+name);
-  }
   const plan=JSON.parse(reviewBytes);require(stable(plan)===stable(makeReview(priorBytes,next,root)),'Reviewed presentation differs from staged bytes or routes');
   return {count:changes.length,planSha256:pin};
 }

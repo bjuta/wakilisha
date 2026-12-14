@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { SURFACES, verifyReceipt, differences, extractSeo, auditArtifact } from "../../scripts/seo/verify-governed-publication.mjs";
+import { makeReview, verifyReview, verifySurfaceTransition } from "../../scripts/seo/governed-presentation-review.mjs";
 import { readGovernedOfflineProjection, assertFreshGovernedViteShell, activateGovernedOfflineProjection, seoBlockForPath, htmlForPath } from "../../scripts/seo/prerender-metadata.mjs";
 import { assemble as assembleGovernedProjection, managedMagazineSql, verifyManagedMagazineEvidence } from "../../scripts/seo/assemble-governed-publication-projection.mjs";
 import { sql as magazinePublicationSql, validateCapture as validateMagazinePublicationCapture, verifySourcePair as verifyMagazinePublicationReplay, makeArticleMetadata as makeMagazinePublicationMetadata } from "../../scripts/seo/publish-magazine-snapshots.mjs";
@@ -2098,5 +2099,47 @@ describe("governed public head ownership", () => {
     expect(doc.querySelector('meta[name="wk-semantic-sha256"]')).toBeNull();
     clearGovernedMetadata(doc);
     expect(doc.querySelector('meta[name="robots"]')).toBeNull();
+  });
+});
+
+
+describe("exact sitewide presentation transition",()=>{
+  const pin="30b942dc8ab9eb3d84f63587654352799bcb2d56dc6e9c3f47ffe042580d5fbe";
+  const before="578f7364e8a0878fd1852e28c58407829a97d56644efe1e32f69e4867f64f03d",after="9f1b2a1103a0a286c6391e19c72c805aff2bed8d926de8b245b7d60d086e26f3";
+  const fixture=()=>{
+    const a={sourceEpoch:"a".repeat(64),surfaces:Object.fromEntries(SURFACES.map(s=>[s,{digest:"b".repeat(64),rowCount:1}]))};
+    a.surfaces.people={digest:before,rowCount:6269};
+    const b=structuredClone(a);b.sourceEpoch="c".repeat(64);b.surfaces.people.digest=after;
+    return [a,b];
+  };
+  it("admits only the retained exact People transition, never arbitrary source drift",()=>{
+    const [a,b]=fixture();
+    expect(()=>verifySurfaceTransition(a,b,pin)).not.toThrow();
+    expect(()=>verifySurfaceTransition(a,b,"0".repeat(64))).toThrow("Nonstatic source changed: people");
+    for(const variant of [
+      {digest:"0".repeat(64),rowCount:6269},
+      {digest:after,rowCount:6270},
+    ]){const x=structuredClone(b);x.surfaces.people=variant;expect(()=>verifySurfaceTransition(a,x,pin)).toThrow("Nonstatic source changed: people");}
+    const wrongParent=structuredClone(a);wrongParent.surfaces.people.digest="0".repeat(64);
+    expect(()=>verifySurfaceTransition(wrongParent,b,pin)).toThrow("Nonstatic source changed: people");
+    const drift=structuredClone(b);drift.surfaces.playlists.digest="d".repeat(64);
+    expect(()=>verifySurfaceTransition(a,drift,pin)).toThrow("Nonstatic source changed: playlists");
+    expect(()=>verifySurfaceTransition(a,{...b,sourceEpoch:a.sourceEpoch},pin)).toThrow("new source epoch");
+  });
+  it("generates and verifies the same normal plan, rejects drift before offering review",()=>{
+    const root=mkdtempSync(path.join(tmpdir(),"wk-presentation-review-"));
+    try{
+      for(const file of ["assets/logos/wakilisha-favicon.png","assets/logos/wakilisha-organization-logo.png","assets/logos/wakilisha-social-card.png","assets/logos/wakilisha-touch-icon.png","favicon.ico"]){mkdirSync(path.dirname(path.join(root,file)),{recursive:true});writeFileSync(path.join(root,file),"synthetic "+file);}
+      const epoch="a".repeat(64),newEpoch="c".repeat(64);
+      const a={format:1,origin:"https://wakilisha.africa",complete:true,sourceEpoch:epoch,capturedAt:"2026-12-13T00:00:00Z",manifestSha256:"b".repeat(64),publicationActivationAuthority:false,surfaces:Object.fromEntries(SURFACES.map(s=>[s,{complete:true,sourceEpoch:epoch,rowCount:101,digest:"d".repeat(64)}])),routes:Array.from({length:101},(_,i)=>({path:"/artists/fixture-"+i,source:"artists",subjectId:"fixture-"+i,revision:"e".repeat(64),seoSha256:"1".repeat(64)})),retired:[]};
+      const b=structuredClone(a);b.sourceEpoch=newEpoch;for(const s of Object.values(b.surfaces))s.sourceEpoch=newEpoch;b.surfaces.static.digest="2".repeat(64);for(const r of b.routes)r.seoSha256="3".repeat(64);
+      const prior=Buffer.from(JSON.stringify(a)),plan=makeReview(prior,b,root),bytes=Buffer.from(JSON.stringify(plan,null,2)+"\n"),digest=crypto.createHash("sha256").update(bytes).digest("hex");
+      expect(verifyReview(prior,b,root,bytes,digest)).toEqual({count:101,planSha256:digest});
+      const drift=structuredClone(b);drift.surfaces.people.digest=after;
+      expect(()=>makeReview(prior,drift,root)).toThrow("Nonstatic source changed: people");
+      expect(()=>verifyReview(prior,drift,root,bytes,digest)).toThrow("Nonstatic source changed: people");
+      const revision=structuredClone(b);revision.routes[0].revision="4".repeat(64);
+      expect(()=>makeReview(prior,revision,root)).toThrow("cannot approve publication or identity changes");
+    }finally{rmSync(root,{recursive:true,force:true});}
   });
 });
