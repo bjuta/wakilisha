@@ -1397,31 +1397,21 @@ begin
     LOOP
       new_hash:=encode(extensions.digest('retention-fixture-week-2:'||old_receipt.source_key,'sha256'),'hex');
       depth_now:=CASE WHEN old_receipt.source_key='mdundo_ke' THEN 98 ELSE old_receipt.expected_depth END;
-      SELECT jsonb_agg(CASE WHEN old_receipt.source_key='apple_ke' AND n=1 THEN
+      SELECT jsonb_agg(CASE WHEN old_receipt.source_key='apple_ke' AND ord=1 THEN
         jsonb_set(o,'{artist}','"  FIXTURE  ARTIST  "'::jsonb)
-        WHEN old_receipt.source_key='youtube_ke' AND n=1 THEN
+        WHEN old_receipt.source_key='youtube_ke' AND ord=1 THEN
         jsonb_set(o,'{artist}','"Fixture Changed Credit"'::jsonb)
-        ELSE o END ORDER BY n) INTO new_rows
-      FROM jsonb_array_elements(old_receipt.observations) WITH ORDINALITY x(o,n) WHERE n<=depth_now;
+        ELSE o END ORDER BY ord) INTO new_rows
+      FROM jsonb_array_elements(old_receipt.observations) WITH ORDINALITY x(o,ord) WHERE ord<=depth_now;
       INSERT INTO platform_private.charts2_capture_receipts_v1(
         source_key,source_endpoint,capture_mode,observed_at,original_object_key,
         original_byte_length,original_sha256,original_verified_at,original_content_type,
-        expected_depth,observed_depth,observed_status,observations,parser_version,method_revision,
+        expected_depth,observed_depth,observations,parser_version,method_revision,
         native_period_authority,provider_week_ending_date,created_at)
       VALUES(old_receipt.source_key,old_receipt.source_endpoint,old_receipt.capture_mode,active_time,
-        old_receipt.source_key||'/'||left(new_hash,2)||'/'||new_hash||substring(old_receipt.original_object_key from '\.[^.]+
-end
-$determination$;
-\if :{?charts2_determination_fixture_output}
-\pset format unaligned
-\pset tuples_only on
-select 'WK_CHARTS2_DETERMINATION_FIXTURE_JSON='||current_setting('charts2.determination_fixture_snapshot');
-\endif
-rollback;
-\echo WK_CHARTS2_DETERMINATION_ROLLBACK=PASS
-),
+        old_receipt.source_key||'/'||left(new_hash,2)||'/'||new_hash||substring(old_receipt.original_object_key from '\.[^.]+$'),
         old_receipt.original_byte_length,new_hash,active_time+interval '1 minute',old_receipt.original_content_type,
-        old_receipt.expected_depth,depth_now,CASE WHEN depth_now=98 THEN 'partial_depth' ELSE 'succeeded' END,
+        old_receipt.expected_depth,depth_now,
         new_rows,old_receipt.parser_version,old_receipt.method_revision,old_receipt.native_period_authority,
         CASE WHEN old_receipt.source_key='youtube_ke' THEN native_day ELSE NULL END,active_time+interval '1 minute')
       RETURNING id INTO new_id;
@@ -1437,8 +1427,8 @@ rollback;
       WHERE v->>'receipt_id'=current_youtube->>'receipt_id' AND v->>'state'='conflict' AND v->>'recording_id' IS NULL)
     THEN RAISE EXCEPTION 'charts2_retention_label_equivalence_invalid'; END IF;
     SELECT jsonb_agg(jsonb_build_object('receipt_id',v->'receipt_id','original_sha256',v->'original_sha256',
-      'rank',v->'rank','reuse',v->'reuse') ORDER BY n) INTO kept_refs FROM jsonb_array_elements(first_event.appearances) WITH ORDINALITY q(v,n);
-    SELECT jsonb_agg(v-'status' ORDER BY n) INTO kept_assertions FROM jsonb_array_elements(first_event.assertions) WITH ORDINALITY q(v,n);
+      'rank',v->'rank','reuse',v->'reuse') ORDER BY ord) INTO kept_refs FROM jsonb_array_elements(first_event.appearances) WITH ORDINALITY q(v,ord);
+    SELECT jsonb_agg(v-'status' ORDER BY ord) INTO kept_assertions FROM jsonb_array_elements(first_event.assertions) WITH ORDINALITY q(v,ord);
     changeset:=jsonb_build_array(jsonb_build_object('recording_id',recording,'expected_event_id',first_event.id,
       'canonical_track_id',first_event.canonical_track_id,'state','confirmed','appearances',kept_refs||jsonb_build_array(current_youtube),
       'assertions',kept_assertions,'review_note','Synthetic reviewer checked the changed source credit against the same recording and retained all earlier evidence.',
@@ -1516,6 +1506,44 @@ rollback;
     IF release->>'status' IS DISTINCT FROM 'withdrawn' OR public.charts2_public_recording_projection_v2(edition_id) IS NOT NULL
     THEN RAISE EXCEPTION 'charts2_retention_withdraw_failed'; END IF;
     EXECUTE 'RESET ROLE';
+    -- After the newly reviewed changed credit, the provider can return to the
+    -- original approved label. Both observations still support one identity.
+    SELECT * INTO STRICT old_receipt FROM platform_private.charts2_capture_receipts_v1 r
+      WHERE r.id=(current_youtube->>'receipt_id')::uuid;
+    new_hash:=encode(extensions.digest('retention-fixture-week-3:youtube_ke','sha256'),'hex');
+    INSERT INTO platform_private.charts2_capture_receipts_v1(
+      source_key,source_endpoint,capture_mode,observed_at,original_object_key,
+      original_byte_length,original_sha256,original_verified_at,original_content_type,
+      expected_depth,observed_depth,observations,parser_version,method_revision,
+      native_period_authority,provider_week_ending_date,created_at)
+    VALUES(old_receipt.source_key,old_receipt.source_endpoint,old_receipt.capture_mode,active_time+interval '30 seconds',
+      'youtube_ke/'||left(new_hash,2)||'/'||new_hash||'.json',
+      old_receipt.original_byte_length,new_hash,active_time+interval '1 minute 30 seconds',old_receipt.original_content_type,
+      old_receipt.expected_depth,old_receipt.observed_depth,jsonb_set(old_receipt.observations,'{0,artist}','"Fixture Artist"'::jsonb),
+      old_receipt.parser_version,old_receipt.method_revision,old_receipt.native_period_authority,native_day,
+      active_time+interval '1 minute 30 seconds') RETURNING id INTO new_id;
+    snap:=public.charts2_recording_determination_snapshot_v1();
+    IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(snap#>'{determination_snapshot,resolutions}') q(v)
+      WHERE v->>'receipt_id'=new_id::text AND v->>'recording_id'=recording::text
+       AND v->>'binding_kind'='provider_reuse' AND v->>'state'='resolved')
+    THEN RAISE EXCEPTION 'charts2_retention_known_label_return_failed'; END IF;
+    -- A deliberate opt-out on the newest reviewed receipt must still prevent
+    -- later reuse; earlier positive evidence remains attached, not reactivated.
+    expected_set:=jsonb_set(expected_set,'{4}',jsonb_build_object('receipt_id',new_id,'original_sha256',new_hash));
+    changeset:=jsonb_build_array((jsonb_build_object('recording_id',recording,'expected_event_id',after_event.id,
+      'canonical_track_id',after_event.canonical_track_id,'state','confirmed',
+      'appearances',kept_refs||jsonb_build_array(jsonb_set(current_youtube,'{reuse}','false'::jsonb)),
+      'assertions',kept_assertions,'review_note','Synthetic reviewer deliberately disabled future automatic reuse while preserving both exact source appearances.',
+      'evidence_url','https://example.org/fixture-recording')));
+    PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,true);
+    PERFORM set_config('request.jwt.claim.sub',actor::text,true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    PERFORM public.admin_save_charts2_recording_determination_v1(gen_random_uuid(),expected_set,changeset);
+    EXECUTE 'RESET ROLE';
+    snap:=public.charts2_recording_determination_snapshot_v1();
+    IF EXISTS(SELECT 1 FROM jsonb_array_elements(snap#>'{determination_snapshot,resolutions}') q(v)
+      WHERE v->>'receipt_id'=new_id::text AND v->>'rank'='1')
+    THEN RAISE EXCEPTION 'charts2_retention_opt_out_ignored'; END IF;
     RAISE NOTICE 'WK_CHARTS2_RETENTION_REVIEWED_PARTIAL_LIFECYCLE=PASS (synthetic persisted reviews; rollback only)';
   END;
 
