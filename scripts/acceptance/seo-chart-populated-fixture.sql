@@ -1,6 +1,9 @@
 BEGIN;
 SET LOCAL SESSION AUTHORIZATION postgres;
 SET LOCAL session_replication_role = replica;
+\if :{?wkseo_mdundo_depth}
+SELECT set_config('wkseo.fixture_mdundo_depth', :'wkseo_mdundo_depth', true);
+\endif
 DO $fixture$
 DECLARE
   actor uuid := 'd3300000-0000-4000-8000-000000000001';
@@ -17,10 +20,12 @@ DECLARE
   input_hash text;
   ranking_hash text;
   day date := DATE '2026-12-01';
+  mdundo_depth int := coalesce(nullif(current_setting('wkseo.fixture_mdundo_depth',true),''),'100')::int;
   method constant text := 'consumption_led_cultural_presence_v1';
   scoring constant text := 'charts2-private-ordinal-determination-v2';
 BEGIN
   IF current_database() NOT LIKE 'wkseo_chart_fixture_%' THEN RAISE EXCEPTION 'Fixture is clone-only'; END IF;
+  IF mdundo_depth NOT BETWEEN 98 AND 100 THEN RAISE EXCEPTION 'Invalid fixture depth'; END IF;
   IF EXISTS(SELECT 1 FROM public.wk_chart_editions_v2 WHERE status='published') THEN RAISE EXCEPTION 'Fixture clone not empty'; END IF;
   INSERT INTO auth.users(id,is_sso_user,is_anonymous) VALUES(actor,false,false);
   INSERT INTO public.registry_artists(id,slug,display_name,normalized_name,status,artist_type)
@@ -36,14 +41,16 @@ BEGIN
   IF NOT EXISTS(SELECT 1 FROM public.wk_chart_programs_v2 WHERE id='top100' AND public_slug='top100' AND chart_size=100)
     THEN RAISE EXCEPTION 'Unexpected Chart program'; END IF;
   SELECT jsonb_agg(jsonb_build_object('position',n,'recording_id','wkseo-private-recording-'||n,
-    'track_id',CASE WHEN n=1 THEN track_id::text ELSE NULL END,'score_units',20000-n,'source_count',5,
+    'track_id',CASE WHEN n=1 THEN track_id::text ELSE NULL END,'score_units',20000-n,'source_count',CASE WHEN n>mdundo_depth THEN 4 ELSE 5 END,
     'recording',jsonb_build_object('assertions',jsonb_build_array(
       jsonb_build_object('field','title','value',CASE WHEN n=1 THEN 'WKSEO Fixture Recording' ELSE 'WKSEO Synthetic Recording '||n END),
       jsonb_build_object('field','artist_display','value','WKSEO Fixture Artist')))) ORDER BY n)
     INTO ranking FROM generate_series(1,100) n;
   SELECT jsonb_agg(jsonb_build_object('source_key',s,'receipt_id','wkseo-private-receipt-'||s,'observed_at','2026-12-01T12:00:00Z') ORDER BY s),
-    jsonb_agg(jsonb_build_object('id','wkseo-private-receipt-'||s,'expected_depth',100,'observed_depth',100) ORDER BY s),
-    jsonb_agg(jsonb_build_object('source_key',s,'resolved',100,'excluded',0,'unresolved',0) ORDER BY s),
+    jsonb_agg(jsonb_build_object('id','wkseo-private-receipt-'||s,'expected_depth',CASE WHEN s='shazam_ke' THEN 200 ELSE 100 END,
+      'observed_depth',CASE WHEN s='shazam_ke' THEN 200 WHEN s='mdundo_ke' THEN mdundo_depth ELSE 100 END,
+      'observed_status',CASE WHEN s='mdundo_ke' AND mdundo_depth<100 THEN 'partial_depth' ELSE 'succeeded' END) ORDER BY s),
+    jsonb_agg(jsonb_build_object('source_key',s,'resolved',CASE WHEN s='mdundo_ke' THEN mdundo_depth ELSE 100 END,'excluded',0,'unresolved',CASE WHEN s='shazam_ke' THEN 100 ELSE 0 END) ORDER BY s),
     jsonb_object_agg(s,20)
     INTO receipts,receipt_meta,source_meta,weights
     FROM unnest(ARRAY['apple_ke','audiomack_ke','mdundo_ke','shazam_ke','youtube_ke']) s;
@@ -62,10 +69,10 @@ BEGIN
     SELECT eid||'-'||lpad(r->>'position',3,'0'),eid,(r->>'position')::int,
       r#>>'{recording,assertions,0,value}',r#>>'{recording,assertions,1,value}',r->>'track_id',
       CASE WHEN r->>'track_id' IS NOT NULL THEN 'wkseo-fixture-recording' ELSE NULL END,
-      5,(r->>'score_units')::numeric/200,(r->>'score_units')::numeric/200,method,scoring,'charts2-editorial-eligibility-v1'
+      (r->>'source_count')::int,(r->>'score_units')::numeric/200,(r->>'score_units')::numeric/200,method,scoring,'charts2-editorial-eligibility-v1'
       FROM jsonb_array_elements(ranking) x(r);
   INSERT INTO public.wk_chart_source_coverage_v2(id,edition_id,source_name,source_count,coverage_status,coverage_payload)
-    SELECT eid||'-'||(r->>'source_key'),eid,r->>'source_key',100,'succeeded',
+    SELECT eid||'-'||(r->>'source_key'),eid,r->>'source_key',(o->>'observed_depth')::int,o->>'observed_status',
       jsonb_build_object('weight_points',weights->(r->>'source_key'),'expected_depth',o->'expected_depth','observed_depth',o->'observed_depth','observed_at',r->'observed_at',
       'provider_week_ending_date',o->'provider_week_ending_date','provider_updated_at',o->'provider_updated_at','native_period_authority',o->'native_period_authority',
       'resolved',s->'resolved','excluded',s->'excluded','unresolved',s->'unresolved')
