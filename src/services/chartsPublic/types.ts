@@ -32,12 +32,6 @@ export interface ChartFamily {
   legacySlugs?: string[];
 }
 
-export interface ChartSourceDepth {
-  sourceKey: string;
-  expectedDepth: number;
-  observedDepth: number;
-}
-
 export interface ChartEdition {
   id: string;
   familyId: string;
@@ -55,7 +49,6 @@ export interface ChartEdition {
   reEntries: number;
   methodologyVersion?: string;
   scoringPolicyVersion?: string;
-  sourceCoverage?: ChartSourceDepth[];
   eligibilityRulesVersion?: string;
   comparisonAvailable?: boolean;
   newCount?: number | null;

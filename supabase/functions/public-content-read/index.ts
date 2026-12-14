@@ -2845,7 +2845,7 @@ Deno.serve(async (req) => {
         if (!projection || !projection.edition || !Array.isArray(projection.entries) || projection.entries.length !== 100 || projection.edition.comparisonAvailable !== true && projection.edition.comparisonAvailable !== false || projection.edition.date !== edition.edition_date) throw new Error("Invalid public recording edition projection");
         // Deliberate public schema. Never spread private projection payloads.
         const published = projection.edition;
-        // Public counts only; the SQL projection verifies receipt/status authority.
+        // Internal qualification only: never transmit provider depths or scoring inputs.
         const sourceCoverage = Array.isArray(published.sourceCoverage) ? published.sourceCoverage.map((row: any) => ({
           sourceKey: row.sourceKey, expectedDepth: row.expectedDepth, observedDepth: row.observedDepth,
         })) : [];
@@ -2854,8 +2854,7 @@ Deno.serve(async (req) => {
           observed_status: row.expectedDepth===row.observedDepth?"succeeded":"partial_depth",
         })));
         if (coverage.state==="hold") throw new Error("Invalid public recording source coverage");
-        return { edition: { ...buildEditionSummary(edition), comparisonAvailable: published.comparisonAvailable, newCount: published.newCount ?? null, droppedCount: published.droppedCount ?? null,
-            ...(coverage.state==="qualified_partial"?{sourceCoverage}:{}) },
+        return { edition: { ...buildEditionSummary(edition), comparisonAvailable: published.comparisonAvailable, newCount: published.newCount ?? null, droppedCount: published.droppedCount ?? null },
           entries: projection.entries.map((row: any) => ({
             id: `${publicEditionSlug(edition)}-${String(row.rank).padStart(3,"0")}`, rank: row.rank, previousRank: row.previousRank,
             movement: row.movement, comparisonAvailable: row.comparisonAvailable, recordingGoverned: true,
