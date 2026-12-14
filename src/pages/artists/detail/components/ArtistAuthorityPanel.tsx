@@ -6,6 +6,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { WkIcon } from "@/components/design-system/Icon";
+import { WkDisclosure } from "@/components/design-system/primitives/Disclosure";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { ArtistPostComposer } from "@/components/artists/ArtistPostComposer";
 import { ArtistClaimSheet } from "@/components/artists/ArtistClaimSheet";
@@ -60,6 +61,7 @@ export function ArtistAuthorityPanel({
 }) {
   const [state, setState] = useState<ArtistRepresentationState | null>(null);
   const [stateLoading, setStateLoading] = useState(false);
+  const [representationMenuOpen, setRepresentationMenuOpen] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [withdrawConfirmOpen, setWithdrawConfirmOpen] = useState(false);
@@ -317,22 +319,32 @@ export function ArtistAuthorityPanel({
                 </>
               )
             ) : official ? (
-              <details
+              <div
                 className="relative"
                 onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setRepresentationMenuOpen(false);
+                  }
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
-                    event.currentTarget.open = false;
-                    event.currentTarget.querySelector("summary")?.focus();
+                    setRepresentationMenuOpen(false);
+                    event.currentTarget.querySelector("button")?.focus();
                   }
                 }}
               >
-                <summary aria-label="Artist representation options" className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full text-[var(--wk-text-muted)] hover:bg-[var(--wk-surface-raised)] [&::-webkit-details-marker]:hidden">
-                  <WkIcon name="Ellipsis" size={20} aria-hidden="true" />
-                </summary>
-                <div className="absolute right-0 top-full z-20 w-64 max-w-[calc(100vw-3rem)] rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-3 shadow-xl">
+                <WkDisclosure
+                  expanded={representationMenuOpen}
+                  onExpandedChange={setRepresentationMenuOpen}
+                  triggerClassName="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-[var(--wk-text-muted)] hover:bg-[var(--wk-surface-raised)]"
+                  contentClassName="absolute right-0 top-full z-20 w-64 max-w-[calc(100vw-3rem)] rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-3 shadow-xl"
+                  summary={
+                    <>
+                      <WkIcon name="Ellipsis" size={20} aria-hidden="true" />
+                      <span className="sr-only">Artist representation options</span>
+                    </>
+                  }
+                >
                   <p className="px-2 py-1 text-[12px] leading-5 text-[var(--wk-text-muted)]">
                     WAKILISHA has verified active representation for this Artist.
                   </p>
@@ -340,9 +352,8 @@ export function ArtistAuthorityPanel({
                     <button
                       type="button"
                       className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-[12px] font-bold text-[var(--wk-text)] hover:bg-[var(--wk-surface-raised)]"
-                      onClick={(event) => {
-                        const menu = event.currentTarget.closest("details");
-                        if (menu) menu.open = false;
+                      onClick={() => {
+                        setRepresentationMenuOpen(false);
                         startClaim();
                       }}
                     >
@@ -350,8 +361,8 @@ export function ArtistAuthorityPanel({
                       Request representation
                     </button>
                   )}
-                </div>
-              </details>
+                </WkDisclosure>
+              </div>
             ) : unclaimed && canStartClaim ? (
               <button
                 type="button"
