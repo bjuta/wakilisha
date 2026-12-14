@@ -61,3 +61,14 @@ verify_jwt = true
 # remain disabled until source-method admission is independently reviewed.
 [functions.charts2-capture]
 verify_jwt = true
+
+# Match the deployed JWT gateway modes. These handlers validate the user token
+# and role themselves; scheduled GSC has its separate server credential.
+[functions.admin-analytics-api]
+verify_jwt = false
+
+[functions.search-console-sync]
+verify_jwt = false
+
+[functions.ga4-measurement-protocol]
+verify_jwt = true
