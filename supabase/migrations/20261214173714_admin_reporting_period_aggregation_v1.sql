@@ -128,6 +128,9 @@ end;
 $fn$;
 revoke all on function public.admin_reporting_period_aggregation_v1(date,date,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.admin_reporting_period_aggregation_v1(date,date,boolean) to service_role;
+-- Retained 150k-event HTTP proof: keep the existing 8s statement timeout.
+alter function public.admin_reporting_period_aggregation_v1(date,date,boolean) set jit to off;
+alter function public.admin_reporting_period_aggregation_v1(date,date,boolean) set work_mem to '32MB';
 
 -- Fixed ID high-water mark, not a transaction snapshot across requests.
 create or replace function public.admin_reporting_export_page_v1(p_start_date date,p_end_date date,p_clean boolean,p_after_id bigint,p_watermark bigint,p_limit integer)
