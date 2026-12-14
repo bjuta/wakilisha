@@ -272,7 +272,7 @@ function toEdition(edition: V2EditionSummary, familyId: string): ChartEdition {
     periodEnd: edition.periodEnd ?? (edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" ? "" : edition.date),
     methodologyVersion: edition.methodologyVersion,
     scoringPolicyVersion: edition.scoringPolicyVersion,
-    sourceCoverage: edition.sourceCoverage,
+    ...(edition.sourceCoverage?.length ? { sourceCoverage: edition.sourceCoverage } : {}),
     eligibilityRulesVersion: edition.eligibilityRulesVersion,
     comparisonAvailable: edition.comparisonAvailable,
     newCount: edition.newCount,

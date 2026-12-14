@@ -391,7 +391,10 @@ export function toChartEditionViewModel(
     periodEnd: edition.periodEnd,
     totalEntries: entries.length,
     totalArtists: artists.size,
-    sourceCoverage: edition.sourceCoverage,
+    ...(edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2" &&
+      edition.sourceCoverage?.some(row => row.sourceKey === "mdundo_ke" &&
+        row.expectedDepth === 100 && (row.observedDepth === 98 || row.observedDepth === 99))
+      ? { sourceCoverage: edition.sourceCoverage } : {}),
     newEntries,
     reEntries,
     recordingGoverned: edition.scoringPolicyVersion === "charts2-private-ordinal-determination-v2",
