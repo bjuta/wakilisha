@@ -49,6 +49,18 @@ assert.equal(printer.printFile(transformed.transformed[0]),printer.printFile(bef
 transformed.dispose();
 let output=accepted.text;
 for(const {offset,insertion} of patches.sort((a,b)=>b.offset-a.offset))output=output.slice(0,offset)+insertion+output.slice(offset);
+// Prefer the production-pinned generator's exact bytes when its local
+// baseline matches the accepted hosted file after runtime-only normalization.
+// A semantic delta alone must not be represented as a hosted byte seal.
+const runtimePattern=/PostgrestVersion:\s*"([^"]+)"/g;
+const runtimeMatches=source=>[...source.matchAll(runtimePattern)];
+const normalize=source=>source.replace(runtimePattern,'PostgrestVersion: "__WAKILISHA_RUNTIME_POSTGREST__"');
+const hostedFormat=runtimeMatches(before.text).length===1&&runtimeMatches(after.text).length===1&&runtimeMatches(accepted.text).length===1&&normalize(before.text)===normalize(accepted.text);
+if(hostedFormat){
+ const version=runtimeMatches(accepted.text)[0][1];
+ output=after.text.replace(runtimePattern,'PostgrestVersion: "'+version+'"');
+}
+console.log("HOSTED_SCHEMA_GENERATOR_FORMAT_PARITY="+(hostedFormat?"PASS":"UNVERIFIED_LOCAL_DELTA_ONLY"));
 const sealed=parse(output);
 for(const [section,names] of Object.entries(expected))for(const name of names){
  const member=dbSection(sealed,section).members.find(m=>m.name?.text===name);
