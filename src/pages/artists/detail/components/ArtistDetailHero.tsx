@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { WkIcon } from "@/components/design-system/Icon";
 import { ShareSheet } from "@/components/design-system/share/ShareSheet";
 import { ResponsiveMediaImage } from "@/components/media/ResponsiveMediaImage";
 import { useEntityActions } from "@/hooks/useCommunityActions";
@@ -7,6 +8,7 @@ import { getCountryFlagUrl, getCountryLabel } from "@/utils/countries";
 
 export interface ArtistDetailHeroProps {
   name: string;
+  official?: boolean;
   artistId: string;
   slug: string;
   userId?: string;
@@ -27,6 +29,7 @@ export interface ArtistDetailHeroProps {
 
 export function ArtistDetailHero({
   name,
+  official = false,
   artistId,
   slug,
   userId,
@@ -173,6 +176,12 @@ export function ArtistDetailHero({
                 style={{ fontSize: "clamp(34px, 7vw, 96px)" }}
               >
                 {name}
+                {official && (
+                  <span className="ml-2 inline-flex align-middle text-[var(--wk-brand-dot)] md:ml-3" title="Verified Artist profile">
+                    <WkIcon name="BadgeCheck" className="h-6 w-6 md:h-10 md:w-10" aria-hidden="true" />
+                    <span className="sr-only">Verified Artist profile</span>
+                  </span>
+                )}
               </h1>
 
               {/* ════ MOBILE ONLY: minimal action bar ════

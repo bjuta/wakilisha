@@ -29,6 +29,10 @@ const artistPage = readFileSync(
   "src/pages/artists/detail/page.tsx",
   "utf8",
 );
+const artistHero = readFileSync(
+  "src/pages/artists/detail/components/ArtistDetailHero.tsx",
+  "utf8",
+);
 const authorityPanel = readFileSync(
   "src/pages/artists/detail/components/ArtistAuthorityPanel.tsx",
   "utf8",
@@ -125,6 +129,17 @@ describe("claimed Artist experience", () => {
   });
 
   it("keeps public ownership actions quiet without removing claim or management capability", () => {
+    expect(artistPage).toContain("artistAuthority?.artistId === artist.id");
+    expect(artistPage.match(/official=\{currentArtistAuthority\?\.official === true\}/g)).toHaveLength(2);
+    expect(artistHero).toContain("official = false");
+    expect(artistHero).toContain("{official && (");
+    expect(artistHero).toContain('name="BadgeCheck"');
+    expect(artistHero).toContain("--wk-brand-dot");
+    expect(authorityPanel).toContain("authority?.artistId === artistId && authority.official === true");
+    expect(authorityPanel).toContain("authority?.artistId === artistId && authority.official === false");
+    expect(authorityPanel).toContain("Verified Artist profile");
+    expect(authorityPanel).toContain("Request representation");
+    expect(authorityPanel).toContain(": unclaimed && canStartClaim ? (");
     expect(authorityPanel).toContain("Claim this Artist");
     expect(authorityPanel).toContain("ri-user-add-line");
     expect(authorityPanel).toContain("Claim under review");

@@ -5,6 +5,8 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
+import { WkIcon } from "@/components/design-system/Icon";
+import { WkDisclosure } from "@/components/design-system/primitives/Disclosure";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { ArtistPostComposer } from "@/components/artists/ArtistPostComposer";
 import { ArtistClaimSheet } from "@/components/artists/ArtistClaimSheet";
@@ -59,11 +61,14 @@ export function ArtistAuthorityPanel({
 }) {
   const [state, setState] = useState<ArtistRepresentationState | null>(null);
   const [stateLoading, setStateLoading] = useState(false);
+  const [representationMenuOpen, setRepresentationMenuOpen] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [withdrawConfirmOpen, setWithdrawConfirmOpen] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  const official = authority?.artistId === artistId && authority.official === true;
+  const unclaimed = authority?.artistId === artistId && authority.official === false;
   const presentation = authority?.presentation;
   const publicLinks = useMemo(() => {
     const items: Array<{
@@ -220,15 +225,15 @@ export function ArtistAuthorityPanel({
   const pendingClaim = state?.latestClaim?.status === "pending" ? state.latestClaim : null;
 
   const canStartClaim =
-    !userId ||
-    state?.canClaim === true;
+    !authLoading && !stateLoading && (!userId || state?.canClaim === true);
 
   const showAuthorityToolbar =
     publicLinks.length > 0 ||
     Boolean(activeRepresentation) ||
     Boolean(pendingInvitation) ||
     Boolean(pendingClaim) ||
-    canStartClaim;
+    official ||
+    (unclaimed && canStartClaim);
 
   return (
     <section className="border-b border-[var(--wk-border)] bg-[var(--wk-surface)]">
@@ -254,6 +259,13 @@ export function ArtistAuthorityPanel({
                   </a>
                 ))}
               </div>
+            )}
+
+            {official && (
+              <span className="mr-auto inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--wk-text)]">
+                <WkIcon name="BadgeCheck" size={16} className="text-[var(--wk-brand)]" aria-hidden="true" />
+                Verified Artist profile
+              </span>
             )}
 
             {activeRepresentation ? (
@@ -306,7 +318,52 @@ export function ArtistAuthorityPanel({
                   </WkButton>
                 </>
               )
-            ) : canStartClaim ? (
+            ) : official ? (
+              <div
+                className="relative"
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) {
+                    setRepresentationMenuOpen(false);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setRepresentationMenuOpen(false);
+                    event.currentTarget.querySelector("button")?.focus();
+                  }
+                }}
+              >
+                <WkDisclosure
+                  expanded={representationMenuOpen}
+                  onExpandedChange={setRepresentationMenuOpen}
+                  triggerClassName="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full text-[var(--wk-text-muted)] hover:bg-[var(--wk-surface-raised)]"
+                  contentClassName="absolute right-0 top-full z-20 w-64 max-w-[calc(100vw-3rem)] rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-3 shadow-xl"
+                  summary={
+                    <>
+                      <WkIcon name="Ellipsis" size={20} aria-hidden="true" />
+                      <span className="sr-only">Artist representation options</span>
+                    </>
+                  }
+                >
+                  <p className="px-2 py-1 text-[12px] leading-5 text-[var(--wk-text-muted)]">
+                    WAKILISHA has verified active representation for this Artist.
+                  </p>
+                  {canStartClaim && (
+                    <button
+                      type="button"
+                      className="mt-2 flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-[12px] font-bold text-[var(--wk-text)] hover:bg-[var(--wk-surface-raised)]"
+                      onClick={() => {
+                        setRepresentationMenuOpen(false);
+                        startClaim();
+                      }}
+                    >
+                      <i className="ri-user-add-line text-[15px]" aria-hidden="true" />
+                      Request representation
+                    </button>
+                  )}
+                </WkDisclosure>
+              </div>
+            ) : unclaimed && canStartClaim ? (
               <button
                 type="button"
                 onClick={startClaim}

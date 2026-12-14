@@ -338,6 +338,10 @@ export default function ArtistDetail() {
     );
   }
 
+  const currentArtistAuthority = artist && artistAuthority?.artistId === artist.id
+    ? artistAuthority
+    : null;
+
   if (status === "core" && artist) {
     return (
       <div className="wk-app-shell">
@@ -349,6 +353,7 @@ export default function ArtistDetail() {
         />
         <ArtistDetailHero
           name={artist.name}
+          official={currentArtistAuthority?.official === true}
           artistId={artist.id}
           slug={artist.slug}
           userId={!user.loading ? user.id : undefined}
@@ -410,11 +415,11 @@ export default function ArtistDetail() {
     artist.musicProvenance.recordingCredits.length > 0 ||
     artist.musicProvenance.workCredits.length > 0 ||
     artist.musicProvenance.groupMembers.length > 0;
-  const presentedBio = artistAuthority?.presentation?.bio?.trim() || "";
+  const presentedBio = currentArtistAuthority?.presentation?.bio?.trim() || "";
   const displayBio = presentedBio || artist.bio || "";
   const displayFullBio = presentedBio || artist.fullBio || artist.bio || "";
-  const displayProfileImage = artistAuthority?.presentation?.profileImageUrl || artist.profileImageUrl || artist.imageUrl;
-  const displayHeroImage = artistAuthority?.presentation?.heroImageUrl || artist.imageUrl;
+  const displayProfileImage = currentArtistAuthority?.presentation?.profileImageUrl || artist.profileImageUrl || artist.imageUrl;
+  const displayHeroImage = currentArtistAuthority?.presentation?.heroImageUrl || artist.imageUrl;
   const hasBio = Boolean(displayBio || displayFullBio);
   const hasVideos = artist.videos && artist.videos.length > 0;
   const hasMusicContent =
@@ -487,6 +492,7 @@ export default function ArtistDetail() {
       <ArtistDetailHero
         key="artist-detail-hero"
         name={artist.name}
+        official={currentArtistAuthority?.official === true}
         artistId={artist.id}
         slug={artist.slug}
         userId={!user.loading ? user.id : undefined}
@@ -504,10 +510,11 @@ export default function ArtistDetail() {
       />
 
       <ArtistAuthorityPanel
+        key={artist.id}
         artistId={artist.id}
         artistSlug={artist.slug}
         artistName={artist.name}
-        authority={artistAuthority}
+        authority={currentArtistAuthority}
         userId={!user.loading ? user.id || undefined : undefined}
         authLoading={user.loading}
         navigation={
