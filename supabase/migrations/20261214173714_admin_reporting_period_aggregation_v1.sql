@@ -18,14 +18,31 @@ begin
  end if;
  select x.report into v_result from (with bounds as (
  select v_start::date as start_date,p_end_date::date as end_date,(statement_timestamp() at time zone 'Africa/Nairobi')::date as today
-), events as materialized (
+), period_rows as materialized (
  select e.id,e.created_at,(e.created_at at time zone 'Africa/Nairobi')::date as event_day,e.event_name,
- coalesce(nullif(e.page_url,''),'unknown') as page_url,coalesce(nullif(e.page_type,''),'unknown') as page_type,
- e.entity_type,e.entity_slug,e.context,nullif(e.session_id,'') as session_id,e.referrer
+ e.page_url as original_url,coalesce(nullif(e.page_url,''),'unknown') as page_url,
+ coalesce(nullif(e.page_type,''),'unknown') as page_type,e.entity_type,e.entity_slug,e.context,
+ nullif(e.session_id,'') as session_id,e.referrer,
+ case when p_clean then coalesce(case when jsonb_typeof(e.context->'analytics_hostname')='string' then btrim(e.context->'analytics_hostname' #>> '{}') end,'') else '' end as hostname,
+ case when p_clean then coalesce(case when jsonb_typeof(e.context->'raw_page_url')='string' then btrim(e.context->'raw_page_url' #>> '{}') end,'') else '' end as raw_url,
+ case when p_clean then coalesce(case when jsonb_typeof(e.context->'canonical_page_url')='string' then btrim(e.context->'canonical_page_url' #>> '{}') end,'') else '' end as canonical_url
  from public.analytics_events e cross join bounds b
  where e.created_at >= (b.start_date::timestamp at time zone 'Africa/Nairobi')
  and e.created_at < ((b.end_date+1)::timestamp at time zone 'Africa/Nairobi')
- and (not p_clean or not (coalesce(e.context->'analytics_is_internal'='true'::jsonb,false) or lower(case when jsonb_typeof(e.context->'analytics_traffic_type')='string' then btrim(e.context->'analytics_traffic_type' #>> '{}') else '' end)='internal' or exists(select 1 from unnest(array[case when jsonb_typeof(e.context->'analytics_hostname')='string' then btrim(e.context->'analytics_hostname' #>> '{}') else '' end,substring(btrim(e.page_url) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)'),substring(btrim(case when jsonb_typeof(e.context->'raw_page_url')='string' then btrim(e.context->'raw_page_url' #>> '{}') else '' end) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)'),substring(btrim(case when jsonb_typeof(e.context->'canonical_page_url')='string' then btrim(e.context->'canonical_page_url' #>> '{}') else '' end) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)')]) h(host) where regexp_replace(regexp_replace(lower(btrim(h.host)), '^www\.', ''), '\.$', '') ~ '^(localhost|::1|\[::1\])$|\.local$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[01])\.')))
+ and (not p_clean or not (coalesce(e.context->'analytics_is_internal'='true'::jsonb,false)
+   or lower(coalesce(case when jsonb_typeof(e.context->'analytics_traffic_type')='string' then btrim(e.context->'analytics_traffic_type' #>> '{}') end,''))='internal'))
+), traffic_keys as materialized (
+ select distinct original_url,hostname,raw_url,canonical_url from period_rows where p_clean
+), internal_keys as materialized (
+ select k.* from traffic_keys k
+ where exists(select 1 from unnest(array[k.hostname,substring(btrim(k.original_url) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)'),
+ substring(btrim(k.raw_url) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)'),substring(btrim(k.canonical_url) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)')]) h(host)
+ where regexp_replace(regexp_replace(lower(btrim(h.host)), '^www\.', ''), '\.$', '') ~ '^(localhost|::1|\[::1\])$|\.local$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[01])\.')
+), events as materialized (
+ select e.id,e.created_at,e.event_day,e.event_name,e.page_url,e.page_type,e.entity_type,e.entity_slug,e.context,e.session_id,e.referrer
+ from period_rows e
+ where not exists(select 1 from internal_keys k where k.original_url=e.original_url
+ and k.hostname=e.hostname and k.raw_url=e.raw_url and k.canonical_url=e.canonical_url)
 ), totals as (
  select count(*) as total_events,count(*) filter(where event_name='page_view') as views,count(distinct session_id) filter(where event_name='page_view') as sessions,count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
  count(*) filter(where event_name='search_query') as searches,count(*) filter(where event_name in ('video_play','player_play')) as videos,count(*) filter(where event_name='scroll_depth') as scrolls,count(*) filter(where event_name in ('share_click','share_copy')) as shares,
@@ -43,15 +60,24 @@ begin
  timeline_types as (select unnest(array['home','article','artist_detail','artist_listing','release_detail','genre_detail','label_detail','track_detail','charts_edition','charts_directory','guide_detail','guides_listing','search','magazine_issue','category_detail','tag_detail','author_detail','other']) as type),
  daily as (select event_day,case when page_type in(select type from timeline_types) then page_type else 'other' end as type,count(*) as count from events where event_name='page_view' group by 1,2),
  timeline as (select d.dt::date as dt,jsonb_build_object('date',d.dt::date)||jsonb_object_agg(t.type,coalesce(x.count,0)) as point from bounds b cross join lateral generate_series(b.start_date::timestamp,b.end_date::timestamp,interval '1 day') d(dt) cross join timeline_types t left join daily x on x.event_day=d.dt::date and x.type=t.type where exists(select 1 from daily) group by d.dt),
- attribution_rows as materialized (
+ referrer_domains as materialized (
+ select referrer,coalesce(nullif(regexp_replace(lower(substring(btrim(referrer) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)')), '^www\.', ''),''),nullif(btrim(referrer),''),'') as domain from (select distinct referrer from events where referrer is not null) distinct_referrers
+), attribution_rows as materialized (
  select id,created_at,event_name,page_url,session_id,coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,utm_source}')='string' then btrim(context #> '{attribution,current,utm_source}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,utm_source}')='string' then btrim(context #> '{attribution,first_touch,utm_source}' #>> '{}') else '' end,''),'') as source,coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,utm_medium}')='string' then btrim(context #> '{attribution,current,utm_medium}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,utm_medium}')='string' then btrim(context #> '{attribution,first_touch,utm_medium}' #>> '{}') else '' end,''),'') as medium,coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,utm_campaign}')='string' then btrim(context #> '{attribution,current,utm_campaign}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,utm_campaign}')='string' then btrim(context #> '{attribution,first_touch,utm_campaign}' #>> '{}') else '' end,''),'') as campaign,coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,utm_content}')='string' then btrim(context #> '{attribution,current,utm_content}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,utm_content}')='string' then btrim(context #> '{attribution,first_touch,utm_content}' #>> '{}') else '' end,''),'') as content,
- coalesce(nullif(coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,referrer_domain}')='string' then btrim(context #> '{attribution,current,referrer_domain}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,referrer_domain}')='string' then btrim(context #> '{attribution,first_touch,referrer_domain}' #>> '{}') else '' end,''),''),''),coalesce(nullif(regexp_replace(lower(substring(btrim(referrer) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)')), '^www\.', ''),''),nullif(btrim(referrer),''),'')) as referrer_domain,
- coalesce(nullif(coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,landing_url}')='string' then btrim(context #> '{attribution,current,landing_url}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,landing_url}')='string' then btrim(context #> '{attribution,first_touch,landing_url}' #>> '{}') else '' end,''),''),''),nullif(case when jsonb_typeof(context->'raw_page_url')='string' then btrim(context->'raw_page_url' #>> '{}') else '' end,''),page_url) as landing_url,coalesce(nullif(regexp_replace(lower(substring(btrim(referrer) from '(?i)^https?://(?:[^/?#]*@)?(\[[^]]+\]|[^:/?#]+)')), '^www\.', ''),''),nullif(btrim(referrer),''),'') as raw_referrer_domain from events
+ coalesce(nullif(coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,referrer_domain}')='string' then btrim(context #> '{attribution,current,referrer_domain}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,referrer_domain}')='string' then btrim(context #> '{attribution,first_touch,referrer_domain}' #>> '{}') else '' end,''),''),''),coalesce(r.domain,'')) as referrer_domain,
+ coalesce(nullif(coalesce(nullif(case when jsonb_typeof(context #> '{attribution,current,landing_url}')='string' then btrim(context #> '{attribution,current,landing_url}' #>> '{}') else '' end,''),nullif(case when jsonb_typeof(context #> '{attribution,first_touch,landing_url}')='string' then btrim(context #> '{attribution,first_touch,landing_url}' #>> '{}') else '' end,''),''),''),nullif(case when jsonb_typeof(context->'raw_page_url')='string' then btrim(context->'raw_page_url' #>> '{}') else '' end,''),page_url) as landing_url,coalesce(r.domain,'') as raw_referrer_domain from events e left join referrer_domains r on r.referrer=e.referrer
 ), attribution_totals as (
  select count(*) filter(where source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'') as attributed_events,count(*) filter(where event_name='page_view' and (source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'')) as attributed_views,count(distinct session_id) filter(where source<>'' or medium<>'' or campaign<>'' or referrer_domain<>'') as attributed_sessions from attribution_rows
+), attribution_session_groups as (
+ select source,medium,campaign,content,referrer_domain,session_id,count(*) as events,
+ count(*) filter(where event_name='page_view') as "pageViews",
+ count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,
+ count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents"
+ from attribution_rows group by 1,2,3,4,5,6
 ), bucket_groups as (
- select bucket.kind,bucket.label,count(*) as events,count(*) filter(where event_name='page_view') as "pageViews",count(*) filter(where event_name in ('newsletter_signup','briefing_subscribe')) as signups,count(*) filter(where event_name in ('share_click','share_copy')) as "shareEvents",count(distinct a.session_id) as sessions
- from attribution_rows a cross join lateral(values ('sources',coalesce(nullif(a.source,''),'unknown')),('mediums',coalesce(nullif(a.medium,''),'unknown')),('campaigns',coalesce(nullif(a.campaign,''),'unknown')),('contents',coalesce(nullif(a.content,''),'unknown')),('referrers',coalesce(nullif(a.referrer_domain,''),'direct'))) bucket(kind,label) group by 1,2
+ select bucket.kind,bucket.label,sum(a.events)::bigint as events,sum(a."pageViews")::bigint as "pageViews",
+ sum(a.signups)::bigint as signups,sum(a."shareEvents")::bigint as "shareEvents",count(distinct a.session_id) as sessions
+  from attribution_session_groups a cross join lateral(values ('sources',coalesce(nullif(a.source,''),'unknown')),('mediums',coalesce(nullif(a.medium,''),'unknown')),('campaigns',coalesce(nullif(a.campaign,''),'unknown')),('contents',coalesce(nullif(a.content,''),'unknown')),('referrers',coalesce(nullif(a.referrer_domain,''),'direct'))) bucket(kind,label) group by 1,2
 ), bucket_ranked as (select g.*,coalesce(round(g.events*100.0/nullif(c.total_events,0)),0) as percentage,row_number() over(partition by kind order by g.events desc,label) as rn from bucket_groups g cross join totals c),
  bucket_json as (select kind,jsonb_agg(to_jsonb(r)-'kind'-'rn' order by events desc,label) as rows from bucket_ranked r where rn<=20 group by kind),
  landing as (select landing_url as page_url,coalesce(nullif((array_agg(source order by created_at,id))[1],''),'unknown') as source,coalesce(nullif((array_agg(campaign order by created_at,id))[1],''),'unknown') as campaign,count(*) as "pageViews",count(distinct session_id) as sessions from attribution_rows where event_name='page_view' group by 1 order by "pageViews" desc,1 limit 20),
