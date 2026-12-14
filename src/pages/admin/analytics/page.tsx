@@ -768,6 +768,9 @@ function SignalsTab({
     ? new Date(board.generatedAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
     : "—";
 
+  const coverage = board?.coverage;
+  const hasCoverage = Boolean(coverage && coverage.verifiedDays > 0);
+  const emptySignal = !hasCoverage ? "Signal data is unavailable for the selected period." : "No matching signals in the verified days.";
   const risingRows = (board?.risingEntities ?? []).map((row) => ({
     id: row.id,
     label: row.label,
@@ -831,10 +834,19 @@ function SignalsTab({
               What is moving, why it matters, and what to do next. Built from first-party WAKILISHA events, search behavior, shares, journeys, and page outcomes.
             </p>
             <p className="mt-1 text-[11px] text-[var(--wk-text-faint)]">Report read at: {generatedAt}</p>
-            {board?.coverage?.status === "unverified" && (
-              <p role="status" className="mt-1 text-[12px] text-[var(--wk-warning)]">
-                Existing signal rollups are unfiltered. Complete coverage and refresh time have not been verified for {board.coverage.startDate} to {board.coverage.endDate}.
-              </p>
+            <p className="mt-1 text-[11px] text-[var(--wk-text-muted)]">Signal Board uses clean traffic. Counts describe the displayed top signals, not every signal.</p>
+            {coverage && (
+              <div role="status" className="mt-1 text-[12px] text-[var(--wk-text-muted)]">
+                <p className={coverage.status !== "complete" ? "text-[var(--wk-warning)]" : ""}>
+                  {coverage.verifiedDays} of {coverage.expectedDays} selected Nairobi days verified.
+                  {coverage.status === "unavailable" ? " No completed refresh is available." : coverage.status === "partial" ? " Partial coverage." : ""}
+                  {coverage.includesToday ? " Today's data is provisional." : ""}
+                </p>
+                {coverage.lastSuccessAt && (
+                  <p>Latest data day: {coverage.latestDataDate}. Last successful refresh: {new Date(coverage.lastSuccessAt).toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })} EAT.</p>
+                )}
+                {coverage.latestAttempt?.status === "failed" && <p className="text-[var(--wk-warning)]">The latest refresh failed. Previously completed days are preserved.</p>}
+              </div>
             )}
           </div>
           <button
@@ -843,7 +855,7 @@ function SignalsTab({
             className="inline-flex items-center gap-1.5 rounded-full border border-[var(--wk-border)] px-3 py-1.5 text-[11px] font-bold text-[var(--wk-text-muted)] hover:text-[var(--wk-text)] disabled:opacity-50"
           >
             <WkIcon name={refreshing || loading ? "Loader2" : "RefreshCw"} size={13} className={refreshing || loading ? "animate-spin" : ""} />
-            {refreshing ? "Rebuilding signals..." : "Refresh Signals"}
+            {refreshing ? "Refreshing day..." : "Refresh Latest Selected Day"}
           </button>
         </div>
 
@@ -855,11 +867,11 @@ function SignalsTab({
       </WkSurface>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <AdminChartsKpiCard value={board?.summary.signalCount.toLocaleString() ?? "—"} label="Active Signals" icon="Activity" accent="brand" />
-        <AdminChartsKpiCard value={board?.summary.opportunityCount.toLocaleString() ?? "—"} label="Recommended Actions" icon="ListChecks" accent="warning" />
-        <AdminChartsKpiCard value={board?.summary.risingEntityCount.toLocaleString() ?? "—"} label="Rising Entities" icon="TrendingUp" accent="success" />
-        <AdminChartsKpiCard value={board?.summary.searchGapCount.toLocaleString() ?? "—"} label="Search Gaps" icon="Search" accent="danger" />
-        <AdminChartsKpiCard value={board?.summary.pageFixCount.toLocaleString() ?? "—"} label="Pages To Fix" icon="Wrench" accent="muted" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.signalCount.toLocaleString() ?? "—" : "—"} label="Active Signals" icon="Activity" accent="brand" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.opportunityCount.toLocaleString() ?? "—" : "—"} label="Recommended Actions" icon="ListChecks" accent="warning" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.risingEntityCount.toLocaleString() ?? "—" : "—"} label="Rising Entities" icon="TrendingUp" accent="success" />
+        <AdminChartsKpiCard value={hasCoverage ? board?.summary.searchGapCount.toLocaleString() ?? "—" : "—"} label="Search Gaps" icon="Search" accent="danger" />
+        <AdminChartsKpiCard value={coverage?.pageFixMeasured && hasCoverage ? board?.summary.pageFixCount.toLocaleString() ?? "—" : "—"} label="Pages To Fix" icon="Wrench" accent="muted" />
       </div>
 
       <WkSurface className="p-5">
@@ -870,7 +882,7 @@ function SignalsTab({
         </div>
 
         {!board || board.recommendedActions.length === 0 ? (
-          <EmptyChart message={!board ? (loading ? "Loading signals..." : "Signal data is unavailable.") : "No recommended actions yet. More traffic will make this sharper."} compact />
+          <EmptyChart message={loading ? "Loading signals..." : emptySignal} compact />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {board.recommendedActions.slice(0, 8).map((action) => (
@@ -908,13 +920,13 @@ function SignalsTab({
       </WkSurface>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <SignalList title="Rising Entities" icon="TrendingUp" rows={risingRows} emptyMessage="No rising entities yet." />
-        <SignalList title="Search Demand Gaps" icon="Search" rows={searchRows} emptyMessage="No search gaps yet." />
-        <SignalList title="Share Velocity" icon="Share2" rows={shareRows} emptyMessage="No share velocity yet." />
-        <SignalList title="High-Intent Journeys" icon="GitBranch" rows={journeyRows} emptyMessage="No journey signals yet." />
+        <SignalList title="Rising Entities" icon="TrendingUp" rows={risingRows} emptyMessage={emptySignal} />
+        <SignalList title="Search Demand Gaps" icon="Search" rows={searchRows} emptyMessage={emptySignal} />
+        <SignalList title="Share Velocity" icon="Share2" rows={shareRows} emptyMessage={emptySignal} />
+        <SignalList title="High-Intent Journeys" icon="GitBranch" rows={journeyRows} emptyMessage={emptySignal} />
       </div>
 
-      <SignalList title="Pages To Fix" icon="Wrench" rows={pageRows} emptyMessage="No page fixes detected yet." wide />
+      <SignalList title="Pages To Fix" icon="Wrench" rows={pageRows} emptyMessage={coverage?.pageFixMeasured ? emptySignal : "Page-fix signals have not been measured by this refresh."} wide />
     </div>
   );
 }

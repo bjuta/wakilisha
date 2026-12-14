@@ -1431,37 +1431,41 @@ function buildBrokenPages(events: any[], range: RangeInput) {
 async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, range: RangeInput) {
   const { startDate, endDate } = dateRangeForRollups(range);
 
-  const [scoresResult, opportunitiesResult, searchResult, journeyResult, shareResult] = await Promise.all([
+  const { data: coverage, error: coverageError } = await db.rpc("admin_signal_os_coverage_v1", {
+    p_start_date: startDate, p_end_date: endDate,
+  });
+  if (coverageError || !coverage || !Array.isArray(coverage.days)) throw new Error("Signal coverage could not be read.");
+  const verifiedDays: string[] = coverage.days;
+  const expectedDays = (utcFromNairobiDate(endDate).getTime() - utcFromNairobiDate(startDate).getTime()) / 86400000 + 1;
+  const empty = { data: [], error: null };
+  const [scoresResult, opportunitiesResult, searchResult, journeyResult, shareResult] = verifiedDays.length ? await Promise.all([
     db
       .from("signal_os_entity_signal_scores")
       .select("score_date,entity_type,entity_slug,entity_title,page_path,signal_score,signal_label,page_views,unique_sessions,share_events,search_mentions,newsletter_events,playback_events,referrer_domains,explanation,recommended_action,evidence")
-      .gte("score_date", startDate)
-      .lte("score_date", endDate)
+      .in("score_date", verifiedDays)
       .order("signal_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_content_opportunities")
       .select("id,opportunity_date,opportunity_type,entity_type,entity_slug,entity_title,query,page_path,opportunity_score,title,reason,recommended_action,evidence,status")
-      .gte("opportunity_date", startDate)
-      .lte("opportunity_date", endDate)
+      .in("opportunity_date", verifiedDays)
       .eq("status", "open")
+      .in("opportunity_type", ["rising_entity", "search_gap"])
       .order("opportunity_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_search_demand_gaps")
       .select("metric_date,query,searches,unique_sessions,zero_result_events,matched_entity_type,matched_entity_slug,opportunity_score,recommended_action,sample_context")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .order("opportunity_score", { ascending: false })
       .limit(200),
 
     db
       .from("signal_os_journey_edges_daily")
       .select("metric_date,from_type,from_slug,from_title,from_path,to_type,to_slug,to_title,to_path,sessions,transitions")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .order("sessions", { ascending: false })
       .order("transitions", { ascending: false })
       .limit(200),
@@ -1469,12 +1473,11 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     db
       .from("signal_os_entity_daily_metrics")
       .select("metric_date,entity_type,entity_slug,entity_title,page_path,share_events,unique_sessions,sample_context")
-      .gte("metric_date", startDate)
-      .lte("metric_date", endDate)
+      .in("metric_date", verifiedDays)
       .gt("share_events", 0)
       .order("share_events", { ascending: false })
       .limit(200),
-  ]);
+  ]) : [empty, empty, empty, empty, empty];
 
   const firstError =
     scoresResult.error ||
@@ -1492,16 +1495,6 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
   const searchRows = dedupeSearchRows(searchResult.data ?? []).slice(0, 12);
   const journeyRows = dedupeJourneyRows(journeyResult.data ?? []).slice(0, 12);
   const shareRows = dedupeShareRows(shareResult.data ?? []).slice(0, 10);
-
-  if (
-    scoreRows.length === 0 &&
-    opportunityRows.length === 0 &&
-    searchRows.length === 0 &&
-    journeyRows.length === 0 &&
-    shareRows.length === 0
-  ) {
-    return null;
-  }
 
   const risingEntities = scoreRows.map((row: any) => {
     const evidence = evidenceFromRollup(row.evidence);
@@ -1634,7 +1627,13 @@ async function buildSignalBoardFromRollups(db: ReturnType<typeof createClient>, 
     generatedAt: new Date().toISOString(),
     range,
     source: "signal_os_rollups",
-    coverage: { status: "unverified", startDate, endDate, trafficMode: "unfiltered" },
+    coverage: {
+      status: verifiedDays.length === 0 ? "unavailable" : verifiedDays.length === expectedDays ? "complete" : "partial",
+      startDate, endDate, trafficMode: "clean", verifiedDays: verifiedDays.length, expectedDays,
+      lastSuccessAt: coverage.lastSuccessAt ?? null, latestAttempt: coverage.latestAttempt ?? null,
+      latestDataDate: verifiedDays.at(-1) ?? null,
+      includesToday: verifiedDays.includes(nairobiDateString()), pageFixMeasured: false,
+    },
     summary: {
       signalCount: risingEntities.length + shareVelocity.length + highIntentJourneys.length,
       opportunityCount: recommendedActions.length,
@@ -1902,7 +1901,6 @@ Deno.serve(async (req) => {
       const period = reportingPeriod(range);
       if (!period?.start) return fail("invalid_range", "Select a bounded Signal Board date range.", headers, 400);
       const rollupBoard = await buildSignalBoardFromRollups(db, { start: period.start, end: period.end });
-      if (!rollupBoard) return fail("signal_unavailable", "No Signal Board rollups are available for this period.", headers, 503);
       return ok(rollupBoard, headers);
     }
 
@@ -1935,10 +1933,9 @@ Deno.serve(async (req) => {
       if (!authority.refresh) return fail("permission_denied", "Requires analytics or registry management access.", headers, 403);
       const range = body.range ?? 30;
       const period = reportingPeriod(range);
-      if (!period?.start || (utcFromNairobiDate(period.end).getTime() - utcFromNairobiDate(period.start).getTime()) / 86400000 > 6) {
-        return fail("invalid_range", "Select no more than seven days to refresh signals.", headers, 400);
-      }
-      const startDate = period.start;
+      if (!period?.start) return fail("invalid_range", "Select a bounded Signal Board date range.", headers, 400);
+      // A manual refresh rebuilds only the latest selected day.
+      const startDate = period.end;
       const endDate = period.end;
 
       const { data: refreshResult, error: refreshError } = await db.rpc("admin_refresh_signal_os_rollups", {
@@ -1947,9 +1944,9 @@ Deno.serve(async (req) => {
       });
 
       if (refreshError) throw refreshError;
+      if (!refreshResult?.ok) return fail("signal_refresh_failed", refreshResult?.code === "refresh_busy" ? "A signal refresh is already running." : "Signal refresh failed. Previous completed data was preserved.", headers, refreshResult?.code === "refresh_busy" ? 409 : 503);
 
-      const rollupBoard = await buildSignalBoardFromRollups(db, { start: startDate, end: endDate });
-      if (!rollupBoard) return fail("signal_unavailable", "Signal refresh completed but no reportable rollups are available.", headers, 503);
+      const rollupBoard = await buildSignalBoardFromRollups(db, { start: period.start, end: period.end });
       return ok({ refresh: refreshResult, board: rollupBoard }, headers);
     }
 

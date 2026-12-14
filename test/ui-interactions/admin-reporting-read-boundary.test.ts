@@ -142,12 +142,15 @@ describe("signal and Search Console freshness boundaries", () => {
   it("does not replace unavailable rollups with a truncated live event sample", () => {
     const source = readFileSync("supabase/functions/admin-analytics-api/index.ts", "utf8");
     const signal = source.slice(source.indexOf('if (action === "analytics_signal_board")'), source.indexOf('if (action === "analytics_broken_pages")'));
-    expect(signal).toContain('fail("signal_unavailable"');
+    expect(signal).toContain("buildSignalBoardFromRollups");
+    expect(source).toContain('db.rpc("admin_signal_os_coverage_v1"');
+    expect(source).toContain('.in("score_date", verifiedDays)');
     expect(signal).not.toContain("getAnalyticsEvents");
     expect(source).not.toContain('source: "live_events_fallback"');
     const page = readFileSync("src/pages/admin/analytics/page.tsx", "utf8");
     expect(page).toContain("request === signalRequest.current");
-    expect(page).toContain("Complete coverage and refresh time have not been verified");
+    expect(page).toContain("selected Nairobi days verified");
+    expect(page).toContain("Page-fix signals have not been measured");
   });
   it("pins successful and attempted Search Console reads to the configured property", () => {
     const source = readFileSync("supabase/functions/search-console-sync/index.ts", "utf8");
@@ -156,5 +159,30 @@ describe("signal and Search Console freshness boundaries", () => {
     expect(source).toContain("latestAttempt: attempt.data");
     expect(source).toContain("ATTEMPT_FIELDS");
     expect(source).not.toContain('ATTEMPT_FIELDS = "id,status,error_message');
+  });
+});
+
+describe("durable reporting refresh authority", () => {
+  it("uses one selected day for manual Signal OS refresh and rejects direct browser RPCs", () => {
+    const api = readFileSync("supabase/functions/admin-analytics-api/index.ts", "utf8");
+    const migration = readFileSync("supabase/migrations/20261214183830_admin_reporting_refresh_authority_v1.sql", "utf8");
+    expect(api).toContain("const startDate = period.end");
+    expect(api).toContain("if (!refreshResult?.ok)");
+    expect(migration).toContain("v_start<>v_end");
+    expect(migration).toContain("alter table public.signal_os_refresh_runs_v1 enable row level security");
+    expect(migration).toContain("revoke all on function public.admin_refresh_signal_os_rollups(date,date) from public,anon,authenticated,service_role");
+    expect(migration).toContain("admin_signal_os_refresh_due_v1");
+    expect(migration).not.toContain("cron.schedule(");
+  });
+  it("requires a dedicated scheduler credential and an atomic import claim and completion", () => {
+    const api = readFileSync("supabase/functions/search-console-sync/index.ts", "utf8");
+    const migration = readFileSync("supabase/migrations/20261214183830_admin_reporting_refresh_authority_v1.sql", "utf8");
+    expect(api).toContain('req.headers.get("x-wk-reporting-scheduler")');
+    expect(api).toContain("REPORTING_SCHEDULER_TOKEN.length < 32");
+    expect(api).toContain('db.rpc("admin_gsc_claim_import_v1"');
+    expect(api).toContain('db.rpc("admin_gsc_complete_import_v1"');
+    expect(migration).toContain("seo_search_console_one_active_import_v1");
+    expect(migration).toContain("v_rows<>p_expected_rows or v_unique<>v_rows");
+    expect(migration).toContain("Import lease expired.");
   });
 });

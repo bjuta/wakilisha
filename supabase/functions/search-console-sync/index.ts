@@ -5,6 +5,7 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const GOOGLE_CLIENT_EMAIL = Deno.env.get("GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL") || "";
 const GOOGLE_PRIVATE_KEY = Deno.env.get("GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY") || "";
 const GOOGLE_SITE_URL = Deno.env.get("GOOGLE_SEARCH_CONSOLE_SITE_URL") || "https://wakilisha.africa/";
+const REPORTING_SCHEDULER_TOKEN = Deno.env.get("REPORTING_SCHEDULER_TOKEN") || "";
 
 const SCOPES = "https://www.googleapis.com/auth/webmasters.readonly";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -331,9 +332,22 @@ Deno.serve(async (req) => {
   }
 
   const db = createClient(SUPABASE_URL, SERVICE_KEY);
-  // Only the exact server credential permits a scheduled POST.
-  const scheduled = req.method === "POST" && Boolean(SERVICE_KEY) &&
-    req.headers.get("Authorization") === `Bearer ${SERVICE_KEY}`;
+  // Dedicated scheduler credential; never copy the database service-role key
+  // into a cron request. Browser fields cannot grant scheduler authority.
+  const schedulerToken = req.headers.get("x-wk-reporting-scheduler");
+  let scheduled = false;
+  if (schedulerToken !== null) {
+    if (req.method !== "POST" || REPORTING_SCHEDULER_TOKEN.length < 32 || schedulerToken.length > 512) {
+      return json({ ok: false, error: "Scheduler authorization required." }, headers, 403);
+    }
+    const enc = new TextEncoder();
+    const expected = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(REPORTING_SCHEDULER_TOKEN)));
+    const supplied = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(schedulerToken)));
+    let difference = 0;
+    for (let i = 0; i < expected.length; i++) difference |= expected[i] ^ supplied[i];
+    if (difference !== 0) return json({ ok: false, error: "Scheduler authorization required." }, headers, 403);
+    scheduled = true;
+  }
   const user = scheduled ? null : await getUser(req);
   if (!scheduled && !user) return json({ ok: false, error: "Unauthorized." }, headers, 401);
   if (!scheduled && !(await isAdministrator(db, user!.id))) {

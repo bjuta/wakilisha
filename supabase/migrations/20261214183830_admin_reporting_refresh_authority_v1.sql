@@ -45,6 +45,11 @@ $function$;
 revoke all on function public.admin_gsc_claim_import_v1(text,date,date,uuid,boolean) from public,anon,authenticated,service_role;
 grant execute on function public.admin_gsc_claim_import_v1(text,date,date,uuid,boolean) to service_role;
 
+-- Also fence concurrent direct inserts from the previous transport during rollout.
+create unique index seo_search_console_one_active_import_v1
+ on public.seo_search_console_sync_runs(site_url)
+ where status in ('running','pending');
+
 -- Successful visibility requires exact persisted row membership and totals,
 -- not merely a provider HTTP response or partial preview.
 create function public.admin_gsc_complete_import_v1(p_run_id uuid,p_expected_rows integer)
@@ -126,7 +131,8 @@ create index signal_os_refresh_runs_v1_date_idx
 -- in a subtransaction; a failed rebuild preserves the previously committed
 -- day and non-open editorial decisions. The Edge capability gate is required.
 create or replace function public.admin_refresh_signal_os_rollups(
- p_start_date date default (current_date-30),p_end_date date default current_date
+ p_start_date date default ((statement_timestamp() at time zone 'Africa/Nairobi')::date-1),
+ p_end_date date default ((statement_timestamp() at time zone 'Africa/Nairobi')::date-1)
 ) returns jsonb language plpgsql security invoker set search_path=''
 as $function$
 declare
@@ -678,3 +684,30 @@ end;
 $function$;
 revoke all on function public.admin_signal_os_coverage_v1(date,date) from public,anon,authenticated,service_role;
 grant execute on function public.admin_signal_os_coverage_v1(date,date) to service_role;
+
+-- Bounded catch-up: a scheduler invocation chooses at most one completed
+-- Nairobi day. Revisit yesterday and the previous day once per calendar day
+-- for late arrivals, then fill gaps in the trailing 30 completed days.
+create function public.admin_signal_os_refresh_due_v1()
+returns jsonb language plpgsql security invoker set search_path=''
+as $function$
+declare v_today date:=(statement_timestamp() at time zone 'Africa/Nairobi')::date;
+ v_day date;
+begin
+ if not pg_try_advisory_xact_lock(hashtextextended('wk:signal-os:refresh-v1',0)) then
+  return jsonb_build_object('ok',false,'code','refresh_busy');
+ end if;
+ select d.metric_date into v_day
+ from (select v_today-i as metric_date,i from generate_series(1,30) i) d
+ where not exists (
+  select 1 from public.signal_os_refresh_runs_v1 r
+  where r.metric_date=d.metric_date and r.status='succeeded'
+    and (d.i>2 or r.completed_at >= (v_today::timestamp at time zone 'Africa/Nairobi'))
+ )
+ order by d.i limit 1;
+ if v_day is null then return jsonb_build_object('ok',true,'state','up_to_date'); end if;
+ return public.admin_refresh_signal_os_rollups(v_day,v_day);
+end;
+$function$;
+revoke all on function public.admin_signal_os_refresh_due_v1() from public,anon,authenticated,service_role;
+grant execute on function public.admin_signal_os_refresh_due_v1() to service_role;
