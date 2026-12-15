@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ArtistVerificationMark } from "../../src/components/design-system/registry/ArtistVerificationMark";
 
 const migration = readFileSync(
   "docs/engineering/replay-baseline/legacy-migrations/20260814164000_claimed_artist_experience.sql",
@@ -133,11 +136,13 @@ describe("claimed Artist experience", () => {
     expect(artistPage.match(/official=\{currentArtistAuthority\?\.official === true\}/g)).toHaveLength(2);
     expect(artistHero).toContain("official = false");
     expect(artistHero).toContain("{official && (");
-    expect(artistHero).toContain('name="BadgeCheck"');
-    expect(artistHero).toContain("--wk-brand-dot");
+    expect(artistHero).toContain("<ArtistVerificationMark");
+    expect(artistHero).toContain('tone="dark"');
+    expect(artistHero).toContain("official={official}");
     expect(authorityPanel).toContain("authority?.artistId === artistId && authority.official === true");
     expect(authorityPanel).toContain("authority?.artistId === artistId && authority.official === false");
-    expect(authorityPanel).toContain("Verified Artist profile");
+    expect(authorityPanel).toContain("<ArtistVerificationMark");
+    expect(authorityPanel).toContain("visibleLabel");
     expect(authorityPanel).toContain("Request representation");
     expect(authorityPanel).toContain(": unclaimed && canStartClaim ? (");
     expect(authorityPanel).toContain("Claim this Artist");
@@ -222,6 +227,60 @@ describe("claimed Artist experience", () => {
     ]) {
       expect(surface).not.toContain("—");
       expect(surface).not.toContain("–");
+    }
+  });
+});
+
+describe("Artist verification identity presentation (#1479)", () => {
+  const render = (official: boolean | null | undefined, placement: "inline" | "avatar" = "inline") =>
+    renderToStaticMarkup(createElement(ArtistVerificationMark, { official, placement }));
+
+  it("renders the Workbook mark only for explicit current verification", () => {
+    const html = render(true);
+    expect(html).toContain('data-wk-artist-verification="inline"');
+    expect(html).toContain("wk-lucide-badge-check");
+    expect(html).toContain("Verified Artist profile");
+    expect(html).toContain("sr-only");
+    for (const official of [false, null, undefined]) {
+      expect(render(official)).toBe("");
+      expect(render(official, "avatar")).toBe("");
+    }
+  });
+
+  it("supports an accessible avatar overlay without introducing another icon", () => {
+    const html = render(true, "avatar");
+    expect(html).toContain('data-wk-artist-verification="avatar"');
+    expect(html).toContain("absolute");
+    expect(html).toContain("pointer-events-none");
+    expect(html).toContain("wk-lucide-badge-check");
+    expect(html).toContain("Verified Artist profile");
+  });
+
+  it("keeps the accepted hero and profile line color semantics", () => {
+    const hero = renderToStaticMarkup(createElement(ArtistVerificationMark, { official: true, tone: "dark" }));
+    expect(hero).toContain("--wk-brand-dot");
+    const panel = renderToStaticMarkup(createElement(ArtistVerificationMark, { official: true, visibleLabel: true }));
+    expect(panel).toContain("--wk-brand");
+    expect(panel).not.toContain("sr-only");
+    expect(panel).toContain("Verified Artist profile");
+  });
+
+  it("does not introduce Artist claim marks on music work presentation components", () => {
+    for (const path of [
+      "src/components/design-system/registry/ReleaseCard.tsx",
+      "src/components/design-system/music/TrackRow.tsx",
+      "src/components/design-system/music/ChartRow.tsx",
+      "src/components/design-system/music/PlayerDock.tsx",
+      "src/components/design-system/player/PlayerFullSurface.tsx",
+      "src/components/design-system/player/PlayerCompactSurface.tsx",
+      "src/components/design-system/player/PlayerQueuePanel.tsx",
+      "src/pages/releases/detail/components/ReleaseDetailHero.tsx",
+      "src/pages/mobile/releases/detail/page.tsx",
+      "src/pages/tracks/detail/page.tsx",
+      "src/pages/playlists/detail/page.tsx",
+      "src/pages/playlists/person/detail/page.tsx",
+    ]) {
+      expect(readFileSync(path, "utf8"), path).not.toContain("ArtistVerificationMark");
     }
   });
 });

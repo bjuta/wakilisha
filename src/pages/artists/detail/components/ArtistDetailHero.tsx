@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { WkIcon } from "@/components/design-system/Icon";
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { ShareSheet } from "@/components/design-system/share/ShareSheet";
 import { ResponsiveMediaImage } from "@/components/media/ResponsiveMediaImage";
 import { useEntityActions } from "@/hooks/useCommunityActions";
@@ -177,10 +177,12 @@ export function ArtistDetailHero({
               >
                 {name}
                 {official && (
-                  <span className="ml-2 inline-flex align-middle text-[var(--wk-brand-dot)] md:ml-3" title="Verified Artist profile">
-                    <WkIcon name="BadgeCheck" className="h-6 w-6 md:h-10 md:w-10" aria-hidden="true" />
-                    <span className="sr-only">Verified Artist profile</span>
-                  </span>
+                  <ArtistVerificationMark
+                    official={official}
+                    tone="dark"
+                    className="ml-2 md:ml-3"
+                    iconClassName="h-6 w-6 md:h-10 md:w-10"
+                  />
                 )}
               </h1>
 

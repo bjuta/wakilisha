@@ -6,6 +6,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { WkIcon } from "@/components/design-system/Icon";
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { WkDisclosure } from "@/components/design-system/primitives/Disclosure";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { ArtistPostComposer } from "@/components/artists/ArtistPostComposer";
@@ -262,10 +263,11 @@ export function ArtistAuthorityPanel({
             )}
 
             {official && (
-              <span className="mr-auto inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--wk-text)]">
-                <WkIcon name="BadgeCheck" size={16} className="text-[var(--wk-brand)]" aria-hidden="true" />
-                Verified Artist profile
-              </span>
+              <ArtistVerificationMark
+                official={official}
+                visibleLabel
+                className="mr-auto text-[12px] font-bold text-[var(--wk-text)]"
+              />
             )}
 
             {activeRepresentation ? (
