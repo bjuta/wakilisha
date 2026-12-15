@@ -6,6 +6,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { WkIcon } from "@/components/design-system/Icon";
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { WkDisclosure } from "@/components/design-system/primitives/Disclosure";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { ArtistPostComposer } from "@/components/artists/ArtistPostComposer";
@@ -48,6 +49,7 @@ export function ArtistAuthorityPanel({
   navigation,
   showComposer = true,
   onPostSaved,
+  onAuthorityChanged,
 }: {
   artistId: string;
   artistSlug: string;
@@ -58,6 +60,7 @@ export function ArtistAuthorityPanel({
   navigation?: ReactNode;
   showComposer?: boolean;
   onPostSaved?: () => void;
+  onAuthorityChanged?: () => void;
 }) {
   const [state, setState] = useState<ArtistRepresentationState | null>(null);
   const [stateLoading, setStateLoading] = useState(false);
@@ -186,6 +189,7 @@ export function ArtistAuthorityPanel({
     setActionLoading(true);
     try {
       await acceptArtistRepresentation(state.representation.id);
+      onAuthorityChanged?.();
       setMessage({ type: "success", text: `You can now manage ${artistName} within your assigned permissions.` });
       await refreshState();
     } catch (error) {
@@ -262,10 +266,11 @@ export function ArtistAuthorityPanel({
             )}
 
             {official && (
-              <span className="mr-auto inline-flex items-center gap-1.5 text-[12px] font-bold text-[var(--wk-text)]">
-                <WkIcon name="BadgeCheck" size={16} className="text-[var(--wk-brand)]" aria-hidden="true" />
-                Verified Artist profile
-              </span>
+              <ArtistVerificationMark
+                official={official}
+                visibleLabel
+                className="mr-auto text-[12px] font-bold text-[var(--wk-text)]"
+              />
             )}
 
             {activeRepresentation ? (
@@ -400,6 +405,7 @@ export function ArtistAuthorityPanel({
             <ArtistPostComposer
               artistId={artistId}
               artistName={artistName}
+              official={official}
               artistImageUrl={presentation?.profileImageUrl}
               mediaUrls={profileComposerMedia}
               onSaved={() => {

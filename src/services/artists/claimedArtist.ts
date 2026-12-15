@@ -210,15 +210,17 @@ async function rpc<T>(name: string, args: Record<string, unknown> = {}): Promise
   return data as T;
 }
 
-export async function getArtistPublicPresentation(artistId: string): Promise<ArtistPublicAuthority> {
-  const data = await rpc<unknown>("community_get_artist_public_presentation", {
-    p_artist_id: artistId,
-  });
+export async function getArtistPublicPresentation(artistId: string, signal?: AbortSignal): Promise<ArtistPublicAuthority> {
+  const request = supabase.rpc("community_get_artist_public_presentation", { p_artist_id: artistId });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error || signal?.aborted) throw new Error("Could not load Artist presentation.");
   const record = asRecord(data);
-  if (!record) throw new Error("Could not load Artist presentation.");
+  if (!record || record.artist_id !== artistId || typeof record.official !== "boolean") {
+    throw new Error("Could not load Artist presentation.");
+  }
   return {
-    artistId: readString(record, "artist_id") ?? artistId,
-    official: readBoolean(record, "official"),
+    artistId,
+    official: record.official,
     presentation: mapPresentation(record.presentation),
   };
 }

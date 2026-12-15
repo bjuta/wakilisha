@@ -55,3 +55,8 @@ The existing workbook design-system test now guards the official mark and the pr
 | Production Finish update | Yes if frontend deployment is approved; **not performed here** |
 | PR | Draft for preview/CI; do not merge on static inspection alone |
 | Rollback | Revert the Studio presentation commit and redeploy the exact accepted frontend, without modifying auth or data |
+
+
+## Artist verification boundary, 15 December 2026
+
+The owner-approved [Artist identity verification and Registry neutrality contract](./artist-identity-verification-registry-neutrality-20261215.md) supersedes the Workbook Now Playing verification example. Artist claim verification is an identity signal, never a Release or Recording presentation signal or a measure of Registry importance. Follow #1479 for implementation and acceptance.

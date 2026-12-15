@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
@@ -19,6 +21,7 @@ interface ArtistSummary {
   key: string;
   name: string;
   slug: string | null;
+  verificationSlug: string | null;
   topRank: number;
   trackCount: number;
   topArtworkUrl: string | null;
@@ -51,12 +54,14 @@ function buildArtists(entries: ChartEntryRowViewModel[]): ArtistSummary[] {
     names.forEach((name, i) => {
       const slug = slugs[i] ?? null;
       const key = slug ?? name.toLowerCase().replace(/\s+/g, "-");
+      const verificationSlug = slugs.length === names.length && slug ? slug : null;
 
       if (!map.has(key)) {
         map.set(key, {
           key,
           name,
           slug,
+          verificationSlug,
           topRank: entry.rank,
           trackCount: 0,
           topArtworkUrl: entry.artworkUrl,
@@ -65,6 +70,7 @@ function buildArtists(entries: ChartEntryRowViewModel[]): ArtistSummary[] {
       }
 
       const artist = map.get(key)!;
+      if (artist.verificationSlug !== verificationSlug) artist.verificationSlug = null;
       artist.tracks.push({
         title: entry.title,
         slug: entry.slug,
@@ -89,10 +95,12 @@ function buildArtists(entries: ChartEntryRowViewModel[]): ArtistSummary[] {
 
 function ArtistCircle({
   artist,
+  official,
   isSelected,
   onClick,
 }: {
   artist: ArtistSummary;
+  official: boolean;
   isSelected: boolean;
   onClick: () => void;
 }) {
@@ -129,7 +137,7 @@ function ArtistCircle({
 
       <div className="w-[68px] text-center">
         <div className="truncate text-[11px] font-bold text-[var(--wk-text)]">
-          {artist.name}
+          {artist.name}<ArtistVerificationMark official={official} size={12} className="ml-0.5" />
         </div>
         {artist.trackCount > 1 && (
           <div className="text-[9px] font-semibold text-[var(--wk-brand)]">
@@ -211,6 +219,7 @@ interface ArtistRolodexProps {
 export function ArtistRolodex({ entries, onJumpTo, familyLabel }: ArtistRolodexProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const artists = useMemo(() => buildArtists(entries), [entries]);
+  const verifiedArtists = useArtistSlugVerification(artists.map(artist => artist.verificationSlug));
   const selected = useMemo(
     () => artists.find((a) => a.key === selectedKey) ?? null,
     [artists, selectedKey]
@@ -254,6 +263,7 @@ export function ArtistRolodex({ entries, onJumpTo, familyLabel }: ArtistRolodexP
           <ArtistCircle
             key={artist.key}
             artist={artist}
+            official={!!artist.verificationSlug && verifiedArtists.has(artist.verificationSlug)}
             isSelected={selectedKey === artist.key}
             onClick={() => handleSelect(artist.key)}
           />
@@ -286,7 +296,7 @@ export function ArtistRolodex({ entries, onJumpTo, familyLabel }: ArtistRolodexP
                     )}
                   </div>
                   <div>
-                    <div className="text-[17px] font-black text-[var(--wk-text)]">{selected.name}</div>
+                    <div className="text-[17px] font-black text-[var(--wk-text)]">{selected.name}<ArtistVerificationMark official={!!selected.verificationSlug && verifiedArtists.has(selected.verificationSlug)} size={15} className="ml-1" /></div>
                     <div className="text-[11px] text-[var(--wk-text-muted)]">
                       {selected.trackCount} track{selected.trackCount !== 1 ? "s" : ""} on {familyLabel} · Best position #{selected.topRank}
                     </div>

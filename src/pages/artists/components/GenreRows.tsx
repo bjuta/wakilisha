@@ -1,8 +1,10 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 
 interface ShelfArtist {
+  official?: boolean;
   slug: string;
   name: string;
   imageUrl?: string;
@@ -117,7 +119,7 @@ function GenreShelfRow({ genre, artists, index, onGenreSelect }: GenreShelf & { 
             <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-transparent" />
             <div className="absolute bottom-0 left-0 right-0 p-4">
               <h5 className="text-[14px] font-extrabold leading-tight text-white md:text-[15px]">
-                {artist.name}
+                {artist.name}<ArtistVerificationMark official={artist.official} tone="dark" size={14} className="ml-1.5" />
               </h5>
               {(artist.trackCount > 0 || artist.releaseCount > 0) && (
                 <div className="mt-1 flex items-center gap-x-2 text-[11px] text-white/50">

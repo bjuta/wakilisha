@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import "@/styles/wakilisha-workbook-surface-fidelity.css";
 import "@/styles/wakilisha-workbook-p1-p11-authority.css";
 import {
@@ -186,10 +188,12 @@ function CompactRelease({
 
 function EditorialArtistCard({
   artist,
+  official = false,
   eyebrow,
   footer,
 }: {
   artist: PublicArtist;
+  official?: boolean;
   eyebrow?: string;
   footer?: string;
 }) {
@@ -211,7 +215,7 @@ function EditorialArtistCard({
           </div>
         ) : null}
         <h3 className="text-[17px] font-black leading-tight tracking-[-0.03em] text-white drop-shadow-[0_1px_8px_rgba(0,0,0,0.42)]">
-          {artist.name}
+          {artist.name}<ArtistVerificationMark official={official} tone="dark" size={15} className="ml-1.5" />
         </h3>
         <p className="mt-1 text-[10px] font-semibold text-white/78 drop-shadow-[0_1px_6px_rgba(0,0,0,0.38)]">
           {footer ||
@@ -634,6 +638,8 @@ export default function MusicDiscoveryPage() {
       ],
     );
 
+  const verifiedEditorialArtists = useArtistVerification([risingArtist?.id, registryArtist?.id]);
+
   const featuredPlaylist =
     playlists[0] || null;
 
@@ -1039,6 +1045,7 @@ export default function MusicDiscoveryPage() {
                     </div>
                     <EditorialArtistCard
                       artist={risingArtist}
+                       official={verifiedEditorialArtists.has(risingArtist.id)}
                       
                     />
                   </div>
@@ -1081,6 +1088,7 @@ export default function MusicDiscoveryPage() {
                     </div>
                     <EditorialArtistCard
                       artist={registryArtist}
+                       official={verifiedEditorialArtists.has(registryArtist.id)}
                     />
                   </div>
                 ) : null}

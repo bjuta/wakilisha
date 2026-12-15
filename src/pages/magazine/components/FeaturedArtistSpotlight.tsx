@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { fetchFeaturedArtists, type FeaturedArtist } from "@/services/magazineFeaturedArtists";
@@ -25,6 +27,8 @@ export function FeaturedArtistSpotlight() {
     });
     return () => { cancelled = true; };
   }, []);
+
+  const verifiedArtists = useArtistSlugVerification(loading ? [] : artists.map(artist => artist.artist_slug));
 
   if (loading) {
     return (
@@ -104,7 +108,7 @@ export function FeaturedArtistSpotlight() {
               {/* Content overlay */}
               <div className="absolute bottom-0 left-0 right-0 p-4">
                 <h3 className="text-[16px] font-black tracking-[-0.02em] leading-tight text-white group-hover:text-[var(--wk-brand)] transition-colors">
-                  {displayName}
+                  {displayName}<ArtistVerificationMark official={verifiedArtists.has(artist.artist_slug)} tone="dark" size={15} className="ml-1" />
                 </h3>
                 <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/55 font-semibold">
                   {artist.artist_country && (

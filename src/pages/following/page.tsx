@@ -1,3 +1,6 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
+import { followingArtistActorIds, isVerifiedArtistActor, isVerifiedFollowingActor } from "@/services/artists/postVerification";
 import "@/styles/wakilisha-workbook-p1-p11-authority.css";
 import "@/styles/wakilisha-workbook-surface-fidelity.css";
 import "@/styles/wakilisha-social-workbook-p6-p8.css";
@@ -63,6 +66,7 @@ type MatureFollow =
 
 type ActivitySubject = {
   key: string;
+  targetId?: string;
   targetType: "person" | "artist";
   title: string;
   imageUrl: string | null;
@@ -234,6 +238,7 @@ function fallbackSubject(
       ),
     targetType:
       reason.targetType,
+    targetId: reason.targetId,
     title,
     imageUrl: null,
     canonicalPath:
@@ -493,9 +498,7 @@ function followingPostFromItem(
         presentation?.imageUrl ??
         fallback.imageUrl,
       canonicalPath,
-      official:
-        actorType ===
-        "artist",
+      official: false, // Synthesized feed items are not verification evidence.
     },
     body:
       item.summary ||
@@ -817,6 +820,7 @@ function FollowingReactionAction({
 
 function FollowingActivity({
   item,
+  verifiedArtists,
   subjectLookup,
   post,
   postInteraction,
@@ -829,6 +833,7 @@ function FollowingActivity({
   onReact,
 }: {
   item: FollowingFeedItem;
+  verifiedArtists: ReadonlySet<string>;
   subjectLookup: Map<string, MatureFollow>;
   post: CommunityPost | null;
   postInteraction:
@@ -875,6 +880,7 @@ function FollowingActivity({
             ),
           targetType:
             presentation.targetType,
+          targetId: presentation.targetId,
           title:
             presentation.title,
           imageUrl:
@@ -937,6 +943,8 @@ function FollowingActivity({
                   {primarySubject.title}
                 </Link>
               )}
+
+              <ArtistVerificationMark official={isVerifiedFollowingActor(item, primarySubject, verifiedArtists)} size={15} />
 
               {extraSubjects.length > 0 && (
                 <span className="text-[11px] font-bold text-[var(--wk-text-faint)]">
@@ -1016,6 +1024,7 @@ function FollowingActivity({
             {post?.quotedPost && (
               <QuotedPostCard
                 quotedPost={post.quotedPost}
+                official={isVerifiedArtistActor(post.quotedPost.actor, verifiedArtists)}
                 className="mt-4 max-w-[680px]"
               />
             )}
@@ -1698,6 +1707,7 @@ export default function FollowingPage() {
                       key,
                       targetType:
                         presentation.targetType,
+                      targetId: presentation.targetId,
                       title:
                         presentation.title,
                       imageUrl:
@@ -2136,6 +2146,11 @@ export default function FollowingPage() {
     ? items.filter((item) => item.matchedFollows.some((reason) => reason.targetType === "artist"))
     : items;
 
+  const verifiedArtists = useArtistVerification(isSignedIn && !loading && !authUser.loading && !guestIntentToken ? [
+    ...followingArtistActorIds(visibleItems),
+    ...activityAnchors.slice(0, 6).flatMap(subject => subject.targetType === "artist" && subject.targetId ? [subject.targetId] : []),
+  ] : []);
+
   return (
     <main data-wk-workbook-screen="following" className="min-h-screen bg-[var(--wk-bg)] text-[var(--wk-text)]">
       <MetaTags
@@ -2284,6 +2299,7 @@ export default function FollowingPage() {
                     key={item.itemKey}
                     item={item}
                     subjectLookup={subjectLookup}
+                    verifiedArtists={verifiedArtists}
                     post={
                       postLookup.get(
                         item.itemId,
@@ -2376,7 +2392,7 @@ export default function FollowingPage() {
                   {activityAnchors.slice(0, 6).map((person) => (
                     <button key={person.key} type="button" onClick={() => scrollToAnchor(person.key)} aria-current={person.key === activeAnchorKey ? "true" : undefined} className="flex min-h-[58px] w-full items-center gap-3 rounded-xl px-1 text-left transition-colors hover:bg-[var(--wk-surface-raised)]">
                       <ActivityAnchorAvatar subject={person} active={person.key === activeAnchorKey} />
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--wk-text)]">{person.title}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--wk-text)]">{person.title}<ArtistVerificationMark official={person.targetType === "artist" && verifiedArtists.has(person.targetId?.toLowerCase() ?? "")} size={14} className="ml-1.5" /></span>
                       <WkIcon name="ArrowUpRight" size={15} className="text-[var(--wk-text-faint)]" aria-hidden="true" />
                     </button>
                   ))}

@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useEffect,
   useMemo,
@@ -131,6 +133,8 @@ export function PostComposer({
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
 
+  const verifiedArtists = useArtistVerification(actor.type === "artist" ? [actor.id] : []);
+  const verifiedActor = actor.type === "artist" && verifiedArtists.has(actor.id.toLowerCase());
   const isEditing = Boolean(editingPost);
   const activeQuotedPost = quotedPostDetached ? null : quotedPost;
   const isQuoting = Boolean(activeQuotedPost || draftQuotedPost);
@@ -852,7 +856,7 @@ export function PostComposer({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-baseline gap-2 sm:hidden">
                 <span className="truncate text-[13px] font-black">
-                  {actor.name}
+                  {actor.name}<ArtistVerificationMark official={verifiedActor} size={14} className="ml-1" />
                 </span>
                 <span className="truncate text-[11px] font-semibold text-[var(--wk-text-faint)]">
                   @{actor.slug}
@@ -871,10 +875,10 @@ export function PostComposer({
                 </div>
 
                 <div>
-                  <div className="text-[13px] font-black">{actor.name}</div>
+                  <div className="text-[13px] font-black">{actor.name}<ArtistVerificationMark official={verifiedActor} size={14} className="ml-1" /></div>
                   <div className="mt-0.5 text-[10px] font-semibold text-[var(--wk-brand)]">
                     {actor.type === "artist"
-                      ? actor.official ? "Official Artist" : "Artist"
+                      ? "Artist"
                       : `@${actor.slug}`}
                   </div>
                 </div>

@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useCallback,
   useEffect,
@@ -229,6 +231,7 @@ async function relatedArtistsFor(
 
 function ArtistPortrait({
   artist,
+  official = false,
   selected,
   active,
   pending,
@@ -238,6 +241,7 @@ function ArtistPortrait({
   onUnfollow,
 }: {
   artist: CanvasArtist;
+  official?: boolean;
   selected: boolean;
   active: boolean;
   pending: boolean;
@@ -331,7 +335,7 @@ function ArtistPortrait({
             : "text-[var(--wk-text-soft)]"
         }`}
       >
-        {artist.name}
+        {artist.name}<ArtistVerificationMark official={official} size={13} className="ml-1" />
       </span>
     </div>
   );
@@ -610,6 +614,12 @@ export default function RegistryOnboardingPage() {
         selectedIds,
       ],
     );
+
+  const verifiedArtists = useArtistVerification([
+    ...visibleArtists.map(artist => artist.id),
+    ...yourPeople.map(artist => artist.id),
+    ...(query.trim() && !searchLoading ? searchResults.map(artist => artist.id) : []),
+  ]);
 
   const selectedCount =
     selectedIds.size;
@@ -1110,7 +1120,7 @@ export default function RegistryOnboardingPage() {
                         )}
                       </span>
                       <span className="min-w-0 flex-1 truncate text-[13px] font-black text-[var(--wk-text)]">
-                        {artist.name}
+                        {artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.id.toLowerCase())} size={13} className="ml-1" />
                       </span>
                       {selectedIds.has(
                         artist.id,
@@ -1207,7 +1217,7 @@ export default function RegistryOnboardingPage() {
                         )}
                       </span>
                       <span className="mt-2 w-full truncate text-[10px] font-black text-[var(--wk-text)]">
-                        {artist.name}
+                        {artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.id.toLowerCase())} size={13} className="ml-1" />
                       </span>
                     </button>
 
@@ -1254,6 +1264,7 @@ export default function RegistryOnboardingPage() {
                       artist={
                         artist
                       }
+                      official={verifiedArtists.has(artist.id.toLowerCase())}
                       selected={
                         selectedIds.has(
                           artist.id,
@@ -1349,6 +1360,7 @@ export default function RegistryOnboardingPage() {
                           artist={
                             artist
                           }
+                          official={verifiedArtists.has(artist.id.toLowerCase())}
                           selected={
                             selectedIds.has(
                               artist.id,
@@ -1400,6 +1412,7 @@ export default function RegistryOnboardingPage() {
                     artist={
                       artist
                     }
+                    official={verifiedArtists.has(artist.id.toLowerCase())}
                     selected={
                       selectedIds.has(
                         artist.id,

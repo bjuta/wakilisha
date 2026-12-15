@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { WkButton } from "@/components/design-system/primitives/Button";
@@ -840,6 +842,8 @@ export default function ArtistManagePage() {
     });
   }
 
+  const verifiedArtists = useArtistVerification(!user.loading && !loading && user.id && activeRepresentation?.status === "active" && artist?.status === "active" ? [artist.id] : []);
+
   if (user.loading || loading) {
     return <main className="wk-container px-6 py-20"><p className="text-[14px] text-[var(--wk-text-muted)]">Loading Artist access…</p></main>;
   }
@@ -997,11 +1001,10 @@ export default function ArtistManagePage() {
             {isPublicArtist
               ? `Back to ${artist.name}`
               : "Back to Artist Studio"}
+            <ArtistVerificationMark official={isPublicArtist && verifiedArtists.has(artist.id.toLowerCase())} size={14} className="ml-1" />
           </Link>
           <div className="mt-3 text-[10px] font-black uppercase tracking-[0.16em] text-[var(--wk-brand)]">
-            {isPublicArtist
-              ? "Official Artist"
-              : "Registry Artist"}
+            Registry Artist
           </div>
           <h1 className="mt-1 text-[34px] font-black tracking-[-0.03em] text-[var(--wk-text)]">
             Artist Studio

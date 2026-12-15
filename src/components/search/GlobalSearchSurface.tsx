@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useEffect,
   useRef,
@@ -41,6 +43,7 @@ export function GlobalSearchSurface({
       },
     },
   );
+  const verifiedArtists = useArtistVerification(open ? artistResults.map(artist => artist.id) : []);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -134,7 +137,8 @@ export function GlobalSearchSurface({
                         onClick={onClose}
                         className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--wk-surface-raised)]"
                       >
-                        <div className="h-9 w-9 overflow-hidden rounded-full bg-[var(--wk-bg-subtle)]">
+                        <div className="relative h-9 w-9 shrink-0">
+                        <div className="h-full w-full overflow-hidden rounded-full bg-[var(--wk-bg-subtle)]">
                           {artist.imageUrl ? (
                             <img
                               src={artist.imageUrl}
@@ -142,6 +146,8 @@ export function GlobalSearchSurface({
                               className="h-full w-full object-cover"
                             />
                           ) : null}
+                        </div>
+                        <ArtistVerificationMark official={verifiedArtists.has(artist.id)} placement="avatar" size={13} />
                         </div>
                         <span className="min-w-0 flex-1 truncate text-sm font-bold text-[var(--wk-text)]">
                           {artist.name}

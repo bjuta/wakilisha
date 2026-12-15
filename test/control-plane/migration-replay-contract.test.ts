@@ -45,11 +45,40 @@ import {
   validateOfflineOperatorReplayProof,
   OFFLINE_REQUIRED_MARKERS,
   validateReporting1471OfflinePair,
+  validateArtist1479OfflinePair,
+  artist1479UnexpectedDrift,
 } from "../../scripts/control-plane/verify-offline-operator-replay-proof.mjs";
 
 describe(
   "migration replay contract",
   () => {
+    it("binds the Artist #1479 pair to exact local evidence without hosted or partial claims", () => {
+      const paths=["docs/engineering/replay-proofs/20261215060817_artist_identity_verification_authority_v1.sql.json", "docs/engineering/replay-proofs/20261215065613_artist_identity_verification_slug_batch_v1.sql.json"];
+      const pair=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
+      const changed=pair.map(p=>({status:"A",path:p.migration_file}));
+      const proofs=new Map(pair.map(p=>[p.migration_file,p]));
+      expect(validateArtist1479OfflinePair(changed,proofs)).toEqual([]);
+      const cache="ops/media-processor/__pycache__/worker.cpython-312.pyc";
+      const source="ops/media-processor/worker.py";
+      const other="ops/media-processor/__pycache__/other.cpython-312.pyc";
+      expect(artist1479UnexpectedDrift([cache],true)).toEqual([]);
+      expect(artist1479UnexpectedDrift([cache],false)).toEqual([cache]);
+      expect(artist1479UnexpectedDrift([source,other,changed[0].path],true)).toEqual([source,other,changed[0].path]);
+      expect(artist1479UnexpectedDrift([cache+".sql"],true)).toEqual([cache+".sql"]);
+      for(const proof of pair){
+        const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+        expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,migrationSha256:"0".repeat(64)})).not.toEqual([]);
+        expect(validateOfflineOperatorReplayProof({...args,baseMainSha:"0".repeat(40)})).not.toEqual([]);
+        for(const drift of [{workflow_run_id:123},{hosted_preview_used:true},{hosted_schema_generator_format_parity:"PASS"},
+          {authenticated_full_application_route_claimed:true},{release_candidate_head_sha:"0".repeat(40)},
+          {applied_migration_count:301},{operator_reported_markers:[]},{retained_evidence_sha256:{}}])
+          expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
+      }
+      expect(validateArtist1479OfflinePair(changed.slice(1),proofs)).not.toEqual([]);
+      expect(validateArtist1479OfflinePair([...changed].reverse(),proofs)).not.toEqual([]);
+      expect(validateArtist1479OfflinePair(changed,new Map([[changed[1].path,pair[1]]]))).not.toEqual([]);
+    });
     it("binds both reporting migrations to the exact offline replay without accepting a partial pair or hosted claims", () => {
       const paths=["docs/engineering/replay-proofs/20261214173714_admin_reporting_period_aggregation_v1.sql.json","docs/engineering/replay-proofs/20261214183830_admin_reporting_refresh_authority_v1.sql.json"];
       const pair=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));

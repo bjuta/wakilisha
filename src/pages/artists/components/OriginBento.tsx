@@ -1,8 +1,10 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { Link } from "react-router-dom";
 import { getCountryFlagUrl, getCountryAccent, getCountryLabel } from "@/utils/countries";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 
 interface OriginArtist {
+  official?: boolean;
   slug: string;
   name: string;
   imageUrl?: string;
@@ -100,7 +102,7 @@ export function OriginBento({ groups }: OriginBentoProps) {
                           <Ch19GradientImage slug={a.slug} name={a.name} />
                         )}
                       </span>
-                      {a.name}
+                      {a.name}<ArtistVerificationMark official={a.official} tone="theme" size={12} className="ml-1.5" />
                     </span>
                   ))}
                 </div>
@@ -177,7 +179,7 @@ export function OriginBento({ groups }: OriginBentoProps) {
                       key={a.slug}
                       className="rounded-full border border-[var(--wk-border)] bg-[var(--wk-bg-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--wk-text-soft)]"
                     >
-                      {a.name}
+                      {a.name}<ArtistVerificationMark official={a.official} tone="theme" size={12} className="ml-1.5" />
                     </span>
                   ))}
                   {group.artists.length > 4 && (

@@ -1,3 +1,4 @@
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { usePlayer } from "@/context/PlayerContext";
@@ -235,6 +236,7 @@ export default function Search() {
   };
 
   const showArtists = activeTab === "All" || activeTab === "Artists";
+  const verifiedArtists = useArtistVerification(q && !loading && showArtists ? results.artists.slice(0, activeTab === "All" ? 4 : undefined).map(artist => artist.id) : []);
   const showTracks = activeTab === "All" || activeTab === "Tracks";
   const showReleases = activeTab === "All" || activeTab === "Releases";
   const showGenres = activeTab === "All" || activeTab === "Genres";
@@ -332,7 +334,7 @@ export default function Search() {
           <div className="space-y-10">
 
 
-            {showArtists && results.artists.length > 0 && <section><SectionHeader title="Artists" count={counts.artists} onViewAll={activeTab === "All" && counts.artists > 4 ? () => setActiveTab("Artists") : undefined} /><div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">{results.artists.slice(0, activeTab === "All" ? 4 : undefined).map((artist, idx) => <div key={artist.slug} onClick={() => handleResultClick("artist", artist.slug, idx + 1)}><ArtistCard {...artist} contextText={artist.contextText} sourceSection="search" clickPosition={idx + 1} /></div>)}</div></section>}
+            {showArtists && results.artists.length > 0 && <section><SectionHeader title="Artists" count={counts.artists} onViewAll={activeTab === "All" && counts.artists > 4 ? () => setActiveTab("Artists") : undefined} /><div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">{results.artists.slice(0, activeTab === "All" ? 4 : undefined).map((artist, idx) => <div key={artist.slug} onClick={() => handleResultClick("artist", artist.slug, idx + 1)}><ArtistCard {...artist} official={verifiedArtists.has(artist.id)} contextText={artist.contextText} sourceSection="search" clickPosition={idx + 1} /></div>)}</div></section>}
 
             {showTracks && results.tracks.length > 0 && (
               <section>

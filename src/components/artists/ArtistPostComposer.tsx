@@ -1,3 +1,4 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import {
   useEffect,
   useMemo,
@@ -17,6 +18,7 @@ import {
 export function ArtistPostComposer({
   artistId,
   artistName,
+  official = false,
   artistImageUrl,
   mediaUrls = [],
   editingUpdate = null,
@@ -27,6 +29,7 @@ export function ArtistPostComposer({
 }: {
   artistId: string;
   artistName: string;
+  official?: boolean;
   artistImageUrl?: string | null;
   mediaUrls?: string[];
   editingUpdate?: ArtistUpdate | null;
@@ -211,7 +214,7 @@ export function ArtistPostComposer({
         </div>
 
         <span className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--wk-text-muted)]">
-          Share an update from {artistName}...
+          Share an update from {artistName}<ArtistVerificationMark official={official} size={14} className="ml-1" />...
         </span>
 
         <span className="hidden items-center gap-2 sm:flex">
@@ -291,10 +294,10 @@ export function ArtistPostComposer({
 
             <div>
               <div className="text-[13px] font-black text-[var(--wk-text)]">
-                {artistName}
+                {artistName}<ArtistVerificationMark official={official} size={15} className="ml-1" />
               </div>
               <div className="mt-0.5 text-[10px] font-semibold text-[var(--wk-brand)]">
-                Official Artist
+                Artist
               </div>
             </div>
           </div>

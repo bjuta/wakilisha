@@ -1,7 +1,9 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 
 interface CoverArtist {
+  official?: boolean;
   slug: string;
   name: string;
   imageUrl?: string;
@@ -67,7 +69,7 @@ export function CoverStories({ artists }: CoverStoriesProps) {
               </div>
 
               <h4 className="mb-3 font-black text-[clamp(28px,4vw,52px)] leading-[0.95] tracking-[-0.035em] text-white">
-                {hero.name}
+                {hero.name}<ArtistVerificationMark official={hero.official} tone="dark" size={24} className="ml-1.5" />
               </h4>
               <p className="mb-4 line-clamp-2 max-w-[52ch] text-[15px] leading-[1.6] text-white/60 md:text-[16px]">
                 {hero.spotlightBio}
@@ -118,7 +120,7 @@ export function CoverStories({ artists }: CoverStoriesProps) {
                 <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
                 <div className="relative z-10 p-4">
                   <h5 className="text-[15px] font-extrabold leading-tight text-white md:text-[16px]">
-                    {artist.name}
+                    {artist.name}<ArtistVerificationMark official={artist.official} tone="dark" size={16} className="ml-1.5" />
                   </h5>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-white/50">
                     {artist.country && artist.country !== "Unknown" && (

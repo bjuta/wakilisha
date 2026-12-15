@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useMemo,
   useState,
@@ -46,10 +48,12 @@ interface MusicArtistDiscoveryProps {
 
 function ArtistCircle({
   artist,
+  official,
   selected,
   onSelect,
 }: {
   artist: MusicArtistDiscoveryArtist;
+  official: boolean;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -111,7 +115,7 @@ function ArtistCircle({
         <div className="truncate text-[11px] font-extrabold text-[var(--wk-text)]">
           {
             artist.name
-          }
+          }<ArtistVerificationMark official={official} size={12} className="ml-0.5" />
         </div>
 
         {
@@ -146,6 +150,7 @@ export function MusicArtistDiscovery({
       null,
     );
 
+  const verifiedArtists = useArtistVerification(artists.map(artist => artist.artistId));
   const selected =
     useMemo(
       () =>
@@ -236,6 +241,7 @@ export function MusicArtistDiscovery({
                   artist={
                     artist
                   }
+                  official={verifiedArtists.has(artist.artistId.toLowerCase())}
                   selected={
                     selectedArtistId ===
                     artist.artistId
@@ -315,14 +321,14 @@ export function MusicArtistDiscovery({
                                     >
                                       {
                                         selected.name
-                                      }
+                                      }<ArtistVerificationMark official={verifiedArtists.has(selected.artistId.toLowerCase())} size={15} className="ml-1" />
                                     </Link>
                                   )
                                 : (
                                     <div className="truncate text-[17px] font-black text-[var(--wk-text)]">
                                       {
                                         selected.name
-                                      }
+                                      }<ArtistVerificationMark official={verifiedArtists.has(selected.artistId.toLowerCase())} size={15} className="ml-1" />
                                     </div>
                                   )
                             }

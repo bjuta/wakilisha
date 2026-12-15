@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 // Operator-pasted terminal evidence is NEVER represented as GitHub Actions CI.
 export const OFFLINE_OPERATOR_PROOF_MODE="offline_operator_clean_replay_v1";
@@ -337,11 +338,157 @@ export function validateReporting1471OfflinePair(changedActive,proofs){
   return errors;
 }
 
+// #1479: exact two-stage operator replay and separately accepted product tree.
+// Neither the local schema delta nor synthetic route fixture claims hosted parity.
+const ARTIST1479_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "artist_identity_verification_1479_v1",
+  "base_main_sha": "b77afa7056b40942f271f96376f27f0dd10bdec3",
+  "replay_candidate_head_sha": "8b7b033e79d7ddb137a708d1302bcc0f91a3e393",
+  "release_candidate_head_sha": "586f1ac53b85f40a9093c47895259cdbce3ed684",
+  "candidate_commit_materialized_after_rehearsal": true,
+  "replay_environment": "supabase-local-unlinked",
+  "local_stack_id": "wk1479authority_722c460ae64d",
+  "supabase_cli_version": "2.121.0",
+  "schema_generator_version": "2.107.0",
+  "node_major": 22,
+  "hosted_preview_used": false,
+  "hosted_browser_execution": false,
+  "github_ci_claimed": false,
+  "production_mutation": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1480#issuecomment-7729445138",
+  "verified_at": "2026-12-15T09:04:14Z",
+  "verified_at_basis": "PR receipt recorded time",
+  "original_retirement_receipt_url": "https://github.com/bjuta/wakilisha/issues/1479#issuecomment-7729136014",
+  "original_release_receipt_url": "https://github.com/bjuta/wakilisha/issues/1479#issuecomment-7729376803",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "cleanup_method": "exact disposable stack retirement; not empty running fixture database",
+  "baseline_migration_count": 301,
+  "schema_migration_count": 303,
+  "schema_migration_head": "20261215065613",
+  "schema_types_sha256": "d23d54c85ead8e10bd6998b787f9d7f320096e333b6945df9de4ffe80668517d",
+  "hosted_schema_generator_format_parity": "UNVERIFIED_LOCAL_DELTA_ONLY",
+  "authenticated_transport": "genuine-local-gotrue-jwt-and-chromium-component-harness",
+  "actual_application_route": "synthetic-public-artists-directory-desktop-mobile",
+  "authenticated_full_application_route_claimed": false,
+  "paired_migration_sha256": {
+    "supabase/migrations/20261215060817_artist_identity_verification_authority_v1.sql": "a02756ba983e5419e0cce1ef9ef681c96eec0c2b38ee63a0a9ef7388b8833b91",
+    "supabase/migrations/20261215065613_artist_identity_verification_slug_batch_v1.sql": "f410326e8095aace4d93e5e1296192f210a0c05a2032d43ffce8a24e2235984d"
+  },
+  "verifier_sha256": {
+    "scripts/control-plane/verify-artist-identity-verification-authority.sql": "788bf3529b885f9d70d02480bc98a9cc461236abde90f0fb2dfd64172b3e31e0",
+    "scripts/control-plane/verify-artist-identity-verification-slug-batch.sql": "119946411f74ac82d368f8428aa9a8cf8d7723fa1b6b7a52e8d052aaf56686b2"
+  },
+  "retained_evidence_sha256": {
+    "baseline.ledger.txt": "0f86d05da0e25fd448c153eebd4f4dc69e1f22752e53460cbaecdabea1340c97",
+    "candidate.ledger.txt": "36aadfb2135ada278749c38034e9fdfe01618ab7e2c6fe96f2bf3f73fa7a7a93",
+    "slug_accepted.ledger.txt": "b3f14bd9c811810ff3a6b0ec30d3e7f75edadd74983c7da512e7c6b413d29ae3",
+    "baseline.types.ts": "04184dfb86f1b59efcbb8554e7f04f65f8e2c3de654a289debb96622c96b9854",
+    "candidate.types.ts": "540dfd43b0e960e0f210735af105a2be7fb502b1fdf34d59a045f4b6de94ece0",
+    "slug.types.ts": "4fc8f6dc2ab5f776cce5212cf3729f2437570e653a945ef788a09ef157f194b3",
+    "verifier.log": "a5556c1d3db0bbb6767bbd160eff83f97795723dafab71cd0a47cdf75721df18",
+    "slug-verifier.log": "5ed1b2f1fcf5b5f6bf673021ba629242855fdd368086907ef804d8d4c450ab14",
+    "lifecycle.log": "f053866da2aed72e8808240569960618687a9be915196bcc987687a018d2a3cc",
+    "slug-lifecycle.log": "5a56739a1b06fc2423da600e2b39e664f17aca1525017debf6e6d8e3b769e5d8",
+    "browser-transport-yqenzwnf/disposable-retirement-receipt.json": "a9085e56cd00c5aa01c59f31ec7245fd2bd54bdbd3ca77aef9c8a04d0f817f41",
+    "browser-transport-yqenzwnf/release-acceptance-receipt.json": "35a6109f78aece4a29aa2e07e67c202345389bd1d16428b2db29ddb7ec577fc1"
+  },
+  "consolidated_test_sha256": "9185d7feab86cb05a7caccaf8fc2beaefc77416c4d72e82e15008538b7317dba",
+  "operator_reported_markers": [
+    "EXACT_TESTED_SOURCE_COMMITTED=PASS",
+    "ARTIST_IDENTITY_BROWSER_TRANSPORT_ACCEPTANCE=PASS",
+    "DISPOSABLE_FIXTURE_STACK_RETIRED=PASS",
+    "PREEXISTING_DOCKER_RESOURCES_PRESERVED=PASS",
+    "NO_BROWSER_OR_MIGRATION_REPLAY=PASS",
+    "ACTUAL_ARTIST_DIRECTORY_SYNTHETIC_ROUTE=PASS",
+    "CI_CONSOLIDATION_AND_RELEASE_ACCEPTANCE=PASS",
+    "TEST_ONLY_CONSOLIDATION_COMMITTED=PASS",
+    "REMOTE_ACCEPTED_CANDIDATE_PUBLISHED=PASS",
+    "PROTECTED_CI=NOT_CLAIMED",
+    "PRODUCTION_MUTATIONS=0"
+  ]
+};
+const ARTIST1479_MIGRATIONS = Object.keys(ARTIST1479_EXPECTED.paired_migration_sha256);
+const ARTIST1479_VERIFIERS = Object.keys(ARTIST1479_EXPECTED.verifier_sha256);
+const ARTIST1479_EVIDENCE_FILES = new Set(["docs/engineering/live-schema-baseline.json", "docs/engineering/replay-proofs/20261215060817_artist_identity_verification_authority_v1.sql.json", "docs/engineering/replay-proofs/20261215065613_artist_identity_verification_slug_batch_v1.sql.json", "scripts/control-plane/verify-offline-operator-replay-proof.mjs", "test/control-plane/migration-replay-contract.test.ts"]);
+function validateArtist1479OfflineProof({proof,migrationFile,migrationSha256,baseMainSha}) {
+  const expected=ARTIST1479_EXPECTED;
+  const index=ARTIST1479_MIGRATIONS.indexOf(migrationFile);
+  if(index<0) return ["Artist #1479 offline migration not in exact pair"];
+  const exact={...expected,migration_file:migrationFile,
+    migration_sha256:expected.paired_migration_sha256[migrationFile],
+    applied_migration_count:302+index,verifier_file:ARTIST1479_VERIFIERS[index]};
+  const errors=[];
+  if(migrationSha256!==exact.migration_sha256||baseMainSha!==expected.base_main_sha)
+    errors.push("Artist #1479 migration digest or base mismatch");
+  for(const [key,value] of Object.entries(exact))
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value))
+      errors.push("Artist #1479 retained evidence mismatch: "+key);
+  if(Object.keys(proof??{}).some(key=>!Object.hasOwn(exact,key)))
+    errors.push("Artist #1479 unexpected evidence field");
+  return errors;
+}
+export function validateArtist1479OfflinePair(changedActive,proofs) {
+  const errors=[];
+  if(JSON.stringify(changedActive.map(e=>[e.status,e.path]))!==JSON.stringify(ARTIST1479_MIGRATIONS.map(p=>["A",p])))
+    errors.push("Artist #1479 requires exactly both added migrations in order");
+  for(const file of ARTIST1479_MIGRATIONS)
+    errors.push(...validateArtist1479OfflineProof({proof:proofs.get(file),migrationFile:file,
+      migrationSha256:ARTIST1479_EXPECTED.paired_migration_sha256[file],baseMainSha:ARTIST1479_EXPECTED.base_main_sha}));
+  return errors;
+}
+// The existing Critical Control Plane explicitly compiles worker.py between
+// the two replay checks. Its untracked CPython bytecode is not source evidence.
+// No tracked path (including bytecode) receives this exception.
+export function artist1479UnexpectedDrift(paths,untracked=false) {
+  return paths.filter(p=>!ARTIST1479_EVIDENCE_FILES.has(p)&&
+    !(untracked&&/^ops\/media-processor\/__pycache__\/worker\.cpython-\d{2,3}\.pyc$/.test(p)));
+}
+function validateArtist1479RepositoryState(changedActive,proofs,mergeBase) {
+  const errors=validateArtist1479OfflinePair(changedActive,proofs);
+  if(errors.length) return errors;
+  const expected=ARTIST1479_EXPECTED;
+  const frozen=expected.replay_candidate_head_sha;
+  const release=expected.release_candidate_head_sha;
+  if(mergeBase!==expected.base_main_sha||git(["merge-base","--is-ancestor",release,"HEAD"],{allowFailure:true}).status!==0)
+    errors.push("Artist #1479 release ancestry mismatch");
+  const parent=git(["rev-parse",release+"^"],{allowFailure:true});
+  const delta=git(["diff","--name-only",frozen,release,"--"],{allowFailure:true});
+  const test="test/artists/claimed-artist-experience.test.ts";
+  if(parent.status!==0||parent.stdout.trim()!==frozen||delta.status!==0||delta.stdout.trim()!==test)
+    errors.push("Artist #1479 release is not exact test-only consolidation");
+  const added=git(["diff","--name-status",mergeBase,frozen,"--","supabase/migrations"],{allowFailure:true});
+  if(added.status!==0||added.stdout.trim()!==ARTIST1479_MIGRATIONS.map(p=>"A\t"+p).join("\n"))
+    errors.push("Artist #1479 baseline migrations changed");
+  for(const args of [["diff","--name-only",release,"--"],["diff","--name-only",release,"HEAD","--"],["ls-files","--others","--exclude-standard"]]) {
+    const drift=git(args,{allowFailure:true});
+    const unexpected=artist1479UnexpectedDrift(drift.stdout.split(/\r?\n/).filter(Boolean),args[0]==="ls-files");
+    if(drift.status!==0||unexpected.length)
+      errors.push("Artist #1479 source or migration bytes changed after acceptance: "+(drift.status!==0?"git "+args[0]+" failed":unexpected.join(", ")));
+  }
+  const pins={...expected.paired_migration_sha256,...expected.verifier_sha256,
+    "src/types/database.types.ts":expected.schema_types_sha256,[test]:expected.consolidated_test_sha256};
+  for(const [file,digest] of Object.entries(pins)) {
+    const at=git(["rev-parse",release+":"+file],{allowFailure:true});
+    const now=git(["hash-object",file],{allowFailure:true});
+    if(at.status!==0||now.status!==0||at.stdout.trim()!==now.stdout.trim()||
+       createHash("sha256").update(readFileSync(file)).digest("hex")!==digest)
+      errors.push("Artist #1479 accepted bytes changed: "+file);
+  }
+  return errors;
+}
+
 // Validates the declared operator receipt against the migration; not an
 // independent attestation that the operator actually executed the tests.
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(ARTIST1479_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===ARTIST1479_EXPECTED.proof_profile)
+    return validateArtist1479OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(REPORTING1471_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===REPORTING1471_OFFLINE_EXPECTED.proof_profile)
     return validateReporting1471OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===CHARTS1472_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===CHARTS1472_OFFLINE_EXPECTED.proof_profile)
@@ -412,7 +559,11 @@ export function validateOfflineOperatorReplayRepositoryState({
   const latestEntry=changedActive.at(-1);
   const latest=proofs.get(latestEntry?.path);
   const reporting=latest?.proof_profile===REPORTING1471_OFFLINE_EXPECTED.proof_profile;
-  if(reporting){
+  if(latest?.proof_profile===ARTIST1479_EXPECTED.proof_profile){
+    errors.push(...validateArtist1479RepositoryState(changedActive,proofs,mergeBase));
+    if(offline.length!==2)errors.push("Artist #1479 requires both offline receipts");
+    if(errors.length)return errors;
+  }else if(reporting){
     errors.push(...validateReporting1471OfflinePair(changedActive,proofs));
     if(offline.length!==2)errors.push("reporting requires both offline receipts");
     if(errors.length)return errors;

@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { NewsletterSubscribe } from "@/components/feature/NewsletterSubscribe";
 import "@/styles/wakilisha-magazine-38-44.css";
 import "@/styles/wakilisha-workbook-p1-p11-authority.css";
@@ -288,6 +290,8 @@ export default function ArticlePage() {
     };
   }, [article?.slug, article?.id, article?.title, article?.dek, article?.heroUrl, previewNonce]);
 
+  const verifiedArtistSlugs = useArtistSlugVerification(!articleLoading && !articleError && article && !isScheduled ? artistEmbeds.map(artist => artist.slug) : []);
+
   if (articleLoading) {
     return (
       <main className="min-h-screen bg-[var(--wk-bg)]">
@@ -428,7 +432,7 @@ export default function ArticlePage() {
         <div className="wk-reference-article-columns mx-auto grid w-full max-w-[1260px] gap-8 px-5 pt-9 lg:grid-cols-[190px_minmax(0,680px)_190px] lg:gap-10 lg:px-8">
           <ArticleFloatHeader article={article} actionsOpen={communitySheetOpen} onOpenActions={() => setCommunitySheetOpen(true)} />
           <article className="min-w-0 pb-12">
-            <ArticleContentRenderer segments={displaySegments} videos={videoEmbeds} releases={finalReleases} artists={artistEmbeds} tracks={trackEmbeds} articleSlug={article.slug} />
+            <ArticleContentRenderer segments={displaySegments} videos={videoEmbeds} releases={finalReleases} artists={artistEmbeds} verifiedArtistSlugs={verifiedArtistSlugs} tracks={trackEmbeds} articleSlug={article.slug} />
           </article>
           <aside className="hidden self-start lg:block" aria-label="People in this story">
             {artistEmbeds.length > 0 && (
@@ -438,7 +442,7 @@ export default function ArticlePage() {
                   {artistEmbeds.slice(0,6).map((artist) => (
                     <Link key={artist.slug} to={`/artists/${artist.slug}`} className="flex items-center gap-2.5 text-[13px] font-semibold text-[var(--wk-text)] hover:text-[var(--wk-brand)]">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--wk-surface-raised)]">{artist.name.charAt(0)}</span>
-                      <span className="line-clamp-2">{artist.name}</span>
+                      <span className="line-clamp-2">{artist.name}<ArtistVerificationMark official={verifiedArtistSlugs.has(artist.slug)} size={14} className="ml-1" /></span>
                     </Link>
                   ))}
                 </div>

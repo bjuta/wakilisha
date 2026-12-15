@@ -1,3 +1,4 @@
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { Link } from "react-router-dom";
 import { trackUrl } from "@/utils/trackUrl";
 import { slugify } from "@/services/publicContent/client";
@@ -19,6 +20,7 @@ const SECTION_ACCENT: Record<string, string> = {
 export function ArtistSpotlightSpread({ artists, mood, sectionColor }: { artists: MagazineSiteArtist[]; mood: string; sectionColor?: string }) {
   const accent = sectionColor ?? SECTION_ACCENT["Music"] ?? "var(--wk-brand)";
   const display = artists.slice(0, 4);
+  const verifiedArtists = useArtistVerification(display.map(artist => artist.id));
 
   if (!display.length) return null;
 
@@ -47,6 +49,7 @@ export function ArtistSpotlightSpread({ artists, mood, sectionColor }: { artists
               key={artist.slug}
               slug={artist.slug}
               name={artist.title}
+              official={verifiedArtists.has(artist.id.toLowerCase())}
               imageUrl={artist.heroUrl || undefined}
               country={artist.originIso2 || undefined}
               sourceSection="magazine_artist_spotlight"

@@ -1,3 +1,4 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import {
   Link,
 } from "react-router-dom";
@@ -10,9 +11,11 @@ import type {
 
 export function QuotedPostCard({
   quotedPost,
+  official = false,
   className = "",
 }: {
   quotedPost: CommunityQuotedPost;
+  official?: boolean;
   className?: string;
 }) {
   if (!quotedPost.available) {
@@ -73,7 +76,7 @@ export function QuotedPostCard({
               to={actor.canonicalPath}
               className="truncate text-[12px] font-black text-[var(--wk-text)] hover:text-[var(--wk-brand)]"
             >
-              {actor.name}
+              {actor.name}<ArtistVerificationMark official={actor.type === "artist" && official === true} size={13} className="ml-1.5" />
             </Link>
             <div className="truncate text-[10px] font-semibold text-[var(--wk-text-faint)]">
               @{actor.slug}

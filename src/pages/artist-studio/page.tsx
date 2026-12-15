@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useEffect,
   useMemo,
@@ -66,6 +68,7 @@ function hasStudioPermission(
 
 function CandidateCard({
   candidate,
+  official = false,
   authority,
   authorityLoading,
   authLoading,
@@ -75,6 +78,7 @@ function CandidateCard({
 }: {
   candidate:
     ArtistStudioRegistryCandidate;
+  official?: boolean;
   authority:
     ArtistRepresentationState | null;
   authorityLoading: boolean;
@@ -151,11 +155,11 @@ function CandidateCard({
               }
               className="truncate text-[16px] font-black tracking-[-0.02em] text-[var(--wk-text)] transition-colors hover:text-[var(--wk-brand)]"
             >
-              {candidate.displayName}
+              {candidate.displayName}<ArtistVerificationMark official={official} size={14} className="ml-1" />
             </Link>
           ) : (
             <div className="truncate text-[16px] font-black tracking-[-0.02em] text-[var(--wk-text)]">
-              {candidate.displayName}
+              {candidate.displayName}<ArtistVerificationMark official={official} size={14} className="ml-1" />
             </div>
           )}
 
@@ -214,6 +218,7 @@ function CandidateCard({
 
 function CandidateSuggestionRow({
   candidate,
+  official = false,
   authority,
   authorityLoading,
   authLoading,
@@ -225,6 +230,7 @@ function CandidateSuggestionRow({
 }: {
   candidate:
     ArtistStudioRegistryCandidate;
+  official?: boolean;
   authority:
     ArtistRepresentationState | null;
   authorityLoading: boolean;
@@ -302,7 +308,7 @@ function CandidateSuggestionRow({
 
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-black tracking-[-0.015em] text-[var(--wk-text)]">
-            {candidate.displayName}
+            {candidate.displayName}<ArtistVerificationMark official={official} size={14} className="ml-1" />
           </span>
           <span className="mt-0.5 block truncate text-[10px] font-semibold text-[var(--wk-text-muted)]">
             {secondary ||
@@ -934,6 +940,8 @@ export default function ArtistStudioPage() {
     !searching &&
     !searchError;
 
+  const verifiedArtists = useArtistVerification(!searching ? candidates.map(candidate => candidate.artistId) : []);
+
   return (
     <>
       <MetaTags
@@ -1023,6 +1031,7 @@ export default function ArtistStudioPage() {
                                 candidate={
                                   candidate
                                 }
+                                official={verifiedArtists.has(candidate.artistId.toLowerCase())}
                                 authority={
                                   candidateAuthority[
                                     candidate
@@ -1173,6 +1182,7 @@ export default function ArtistStudioPage() {
                       candidate={
                         candidate
                       }
+                      official={verifiedArtists.has(candidate.artistId.toLowerCase())}
                       authority={
                         candidateAuthority[
                           candidate.artistId
