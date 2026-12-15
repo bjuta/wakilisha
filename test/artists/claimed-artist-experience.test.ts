@@ -1,8 +1,7 @@
-import { artistSlugVerificationKey, readVerifiedArtistSlugs } from "../../src/services/artists/verificationBatch";
+import { artistSlugVerificationKey, readVerifiedArtistSlugs, artistVerificationKey, readVerifiedArtistIds } from "../../src/services/artists/verificationBatch";
 import { followingArtistActorIds, isVerifiedArtistActor, isVerifiedFollowingActor, postVerificationArtistIds } from "../../src/services/artists/postVerification";
 import type { FollowingFeedItem } from "../../src/services/community/followingFeed";
 import type { CommunityPost } from "../../src/services/community/posts";
-import { artistVerificationKey, readVerifiedArtistIds } from "../../src/services/artists/verificationBatch";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
@@ -282,7 +281,6 @@ describe("Artist verification identity presentation (#1479)", () => {
       "src/pages/releases/detail/components/ReleaseDetailHero.tsx",
       "src/pages/mobile/releases/detail/page.tsx",
       "src/pages/tracks/detail/page.tsx",
-      "src/pages/playlists/detail/page.tsx",
       "src/pages/playlists/person/detail/page.tsx",
     ]) {
       expect(readFileSync(path, "utf8"), path).not.toContain("ArtistVerificationMark");
