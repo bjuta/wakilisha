@@ -1,3 +1,4 @@
+import { ARTIST_VERIFICATION_MAX_AGE_MS } from "@/services/artists/verificationBatch";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { WkButton } from "@/components/design-system/primitives/Button";
@@ -210,7 +211,9 @@ export default function ArtistDetail() {
   const [registeredGenres, setRegisteredGenres] = useState<string[]>([]);
   const [appearsOn, setAppearsOn] = useState<RegistryAppearsOnRelease[]>([]);
   const [relationships, setRelationships] = useState<PublicArtistRelationship[]>([]);
-  const [artistAuthority, setArtistAuthority] = useState<ArtistPublicAuthority | null>(null);
+  const [authoritySnapshot, setAuthoritySnapshot] = useState<{ authority: ArtistPublicAuthority; expiresAt: number; viewer: string | null | undefined; revision: number } | null>(null);
+  const [authorityRevision, setAuthorityRevision] = useState(0);
+  const artistAuthority = authoritySnapshot && authoritySnapshot.viewer === user.id && authoritySnapshot.revision === authorityRevision && Date.now() < authoritySnapshot.expiresAt ? authoritySnapshot.authority : null;
   const [status, setStatus] = useState<"loading" | "core" | "ready" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
   const [postsRevision, setPostsRevision] = useState(0);
@@ -304,22 +307,57 @@ export default function ArtistDetail() {
   }, [artist?.id]);
 
   useEffect(() => {
-    let alive = true;
-    if (!artist?.id) {
-      setArtistAuthority(null);
-      return;
-    }
-
-    getArtistPublicPresentation(artist.id)
-      .then((authority) => {
-        if (alive) setArtistAuthority(authority);
-      })
-      .catch(() => {
-        if (alive) setArtistAuthority(null);
-      });
-
-    return () => { alive = false; };
-  }, [artist?.id]);
+    setAuthoritySnapshot(null);
+    if (!artist?.id) return;
+    const artistId = artist.id;
+    let stopped = false;
+    let active: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastStarted = 0;
+    const clear = () => {
+      clearTimeout(timer);
+      active?.abort();
+      active = null;
+    };
+    const refresh = async () => {
+      if (stopped || active || document.visibilityState === "hidden") return;
+      clearTimeout(timer);
+      const controller = new AbortController();
+      active = controller;
+      lastStarted = Date.now();
+      const expiresAt = lastStarted + ARTIST_VERIFICATION_MAX_AGE_MS;
+      setAuthoritySnapshot(null);
+      const deadline = setTimeout(() => controller.abort(), 10_000);
+      try {
+        const authority = await getArtistPublicPresentation(artistId, controller.signal);
+        if (!stopped && active === controller && !controller.signal.aborted && Date.now() < expiresAt) {
+          setAuthoritySnapshot({ authority, expiresAt, viewer: user.id, revision: authorityRevision });
+        }
+      } catch {
+        if (!stopped && active === controller) setAuthoritySnapshot(null);
+      } finally {
+        clearTimeout(deadline);
+        if (!stopped && active === controller) {
+          active = null;
+          timer = setTimeout(() => { void refresh(); }, Math.max(0, expiresAt - Date.now()));
+        }
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") { clear(); setAuthoritySnapshot(null); }
+      else void refresh();
+    };
+    const onFocus = () => { if (Date.now() - lastStarted >= 10_000) void refresh(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    void refresh();
+    return () => {
+      stopped = true;
+      clear();
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [artist?.id, user.id, authorityRevision]);
 
   if (status === "loading") {
     return (
@@ -367,7 +405,7 @@ export default function ArtistDetail() {
         />
         {error && (
           <p role="alert" className="wk-container px-6 py-8 text-sm text-[var(--wk-text-muted)]">
-            Music details are temporarily unavailable. The Artist identity shown above is verified.
+            Music details are temporarily unavailable. You can still explore the Artist profile.
           </p>
         )}
       </div>
@@ -515,6 +553,7 @@ export default function ArtistDetail() {
         artistSlug={artist.slug}
         artistName={artist.name}
         authority={currentArtistAuthority}
+        onAuthorityChanged={() => setAuthorityRevision(current => current + 1)}
         userId={!user.loading ? user.id || undefined : undefined}
         authLoading={user.loading}
         navigation={

@@ -1,7 +1,9 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 
 interface ChartArtist {
+  official?: boolean;
   slug: string;
   name: string;
   imageUrl?: string;
@@ -67,7 +69,7 @@ export function ChartList({ artists }: ChartListProps) {
                 <div className="flex flex-1 flex-col justify-between p-5">
                   <div>
                     <h4 className="text-[18px] font-extrabold leading-tight tracking-[-0.02em] text-[var(--wk-text)] transition-colors group-hover:text-[var(--wk-brand)] md:text-[20px]">
-                      {artist.name}
+                      {artist.name}<ArtistVerificationMark official={artist.official} tone="theme" size={15} className="ml-1.5" />
                     </h4>
                     {(artist.trackCount > 0 || artist.releaseCount > 0) && (
                       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--wk-text-muted)]">
@@ -129,7 +131,7 @@ export function ChartList({ artists }: ChartListProps) {
                 {/* Info */}
                 <div className="min-w-0 flex-1">
                   <h4 className="text-[15px] font-bold text-[var(--wk-text)] transition-colors group-hover:text-[var(--wk-brand)] md:text-[16px]">
-                    {artist.name}
+                    {artist.name}<ArtistVerificationMark official={artist.official} tone="theme" size={15} className="ml-1.5" />
                   </h4>
                   {(artist.trackCount > 0 || artist.releaseCount > 0) && (
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--wk-text-muted)]">

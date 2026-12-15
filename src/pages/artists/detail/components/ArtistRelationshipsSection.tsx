@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { Link } from "react-router-dom";
 import type { PublicArtistRelationship } from "@/services/publicArtistRelationships";
 
@@ -5,7 +7,7 @@ function relationshipLabel(value: string) {
   return value.replace(/_/g, " ");
 }
 
-function RelationshipIdentity({ relationship }: { relationship: PublicArtistRelationship }) {
+function RelationshipIdentity({ relationship, official }: { relationship: PublicArtistRelationship; official: boolean }) {
   const content = (
     <div className="flex items-center gap-3">
       {relationship.relatedEntityImageUrl ? (
@@ -21,7 +23,7 @@ function RelationshipIdentity({ relationship }: { relationship: PublicArtistRela
         </div>
       )}
       <div className="min-w-0">
-        <p className="truncate text-[15px] font-black text-[var(--wk-text)]">{relationship.relatedEntityName}</p>
+        <p className="truncate text-[15px] font-black text-[var(--wk-text)]">{relationship.relatedEntityName}<ArtistVerificationMark official={relationship.relatedEntityType === "artist" && official} size={15} className="ml-1" /></p>
         <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--wk-text-muted)]">
           {relationshipLabel(relationship.relationshipRole || relationship.relationshipType)}
         </p>
@@ -39,6 +41,7 @@ export function ArtistRelationshipsSection({
   artistName: string;
   relationships: PublicArtistRelationship[];
 }) {
+  const verifiedArtists = useArtistVerification(relationships.flatMap(relationship => relationship.relatedEntityType === "artist" ? [relationship.relatedEntityId] : []));
   if (relationships.length === 0) return null;
 
   return (
@@ -54,7 +57,7 @@ export function ArtistRelationshipsSection({
       <div className="grid gap-4 md:grid-cols-2">
         {relationships.map((relationship) => (
           <article key={`${relationship.relationshipId}-${relationship.direction}`} className="rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-5">
-            <RelationshipIdentity relationship={relationship} />
+            <RelationshipIdentity relationship={relationship} official={verifiedArtists.has(relationship.relatedEntityId.toLowerCase())} />
             <p className="mt-4 text-[14px] leading-6 text-[var(--wk-text-soft)]">{relationship.plainReason}</p>
             <div className="mt-4 flex items-center gap-2 text-[11px] font-semibold text-[var(--wk-text-muted)]">
               <i className="ri-shield-check-line" aria-hidden="true" />

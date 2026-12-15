@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { WkIcon } from "@/components/design-system/Icon";
@@ -291,6 +293,15 @@ export default function ArtistsPageContent() {
       .slice(0, 8);
   }, [enriched]);
 
+  const verifiedDirectoryArtists = useArtistVerification(status === "ready" ? [
+    ...paginated.map(artist => artist.id),
+    ...featured.slice(0, 5).map(artist => artist.id),
+    ...chartArtists.slice(0, 10).map(artist => artist.id),
+    ...risingArtists.map(artist => artist.id),
+    ...genreShelves.flatMap(shelf => shelf.artists.map(artist => artist.id)),
+    ...originGroups.flatMap((group, index) => group.artists.slice(0, index === 0 ? 8 : 4).map(artist => artist.id)),
+  ] : []);
+
   if (status === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -325,6 +336,7 @@ export default function ArtistsPageContent() {
       {/* ════════ EDITORIAL SPOTLIGHT ════════ */}
       <CoverStories
         artists={featured.map((a) => ({
+          official: verifiedDirectoryArtists.has(a.id),
           slug: a.slug,
           name: a.name,
           imageUrl: a.imageUrl || undefined,
@@ -340,6 +352,7 @@ export default function ArtistsPageContent() {
       {/* ════════ CHART LEADERS ════════ */}
       <ChartList
         artists={chartArtists.slice(0, 10).map((a) => ({
+          official: verifiedDirectoryArtists.has(a.id),
           slug: a.slug,
           name: a.name,
           imageUrl: a.imageUrl || undefined,
@@ -352,11 +365,12 @@ export default function ArtistsPageContent() {
       />
 
       {/* ════════ BY ORIGIN ════════ */}
-      <OriginBento groups={originGroups} />
+      <OriginBento groups={originGroups.map(group => ({ ...group, artists: group.artists.map(artist => ({ ...artist, official: verifiedDirectoryArtists.has(artist.id) })) }))} />
 
       {/* ════════ RISING VOICES ════════ */}
       <RisingStars
         artists={risingArtists.map((a) => ({
+          official: verifiedDirectoryArtists.has(a.id),
           slug: a.slug,
           name: a.name,
           imageUrl: a.imageUrl || undefined,
@@ -376,6 +390,7 @@ export default function ArtistsPageContent() {
         shelves={genreShelves.map((s) => ({
           genre: s.genre,
           artists: s.artists.map((a) => ({
+            official: verifiedDirectoryArtists.has(a.id),
             slug: a.slug,
             name: a.name,
             imageUrl: a.imageUrl || undefined,
@@ -524,7 +539,7 @@ export default function ArtistsPageContent() {
                     )}
                   </div>
                   <div className="p-3 md:p-4">
-                    <h3 className="text-[14px] font-bold text-[var(--wk-text)] leading-tight md:text-[15px]">{artist.name}</h3>
+                    <h3 className="text-[14px] font-bold text-[var(--wk-text)] leading-tight md:text-[15px]">{artist.name}<ArtistVerificationMark official={verifiedDirectoryArtists.has(artist.id)} size={15} className="ml-1.5" /></h3>
                     <div className="mt-1.5 flex items-center gap-2 text-[11px] text-[var(--wk-text-muted)]">
                       {flagUrl && (
                         <img src={flagUrl} alt="" loading="lazy" className="h-3.5 w-5 shrink-0 rounded-[2px] object-cover" />
@@ -561,12 +576,15 @@ export default function ArtistsPageContent() {
                   to={`/artists/${artist.slug}`}
                   className="group flex items-center gap-4 px-5 py-4 transition-colors hover:bg-[var(--wk-bg-subtle)] md:gap-5 md:px-6 border-b border-[var(--wk-divider)] last:border-b-0"
                 >
-                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-full bg-[var(--wk-surface-raised)] md:h-14 md:w-14">
+                  <div className="relative h-12 w-12 shrink-0 md:h-14 md:w-14">
+                    <div className="h-full w-full overflow-hidden rounded-full bg-[var(--wk-surface-raised)]">
                     {artist.imageUrl && String(artist.imageUrl).startsWith("http") ? (
                       <img src={artist.imageUrl} alt={artist.name} loading="lazy" className="h-full w-full object-cover object-top" />
                     ) : (
                       <Ch19GradientImage slug={artist.slug} name={artist.name} />
                     )}
+                  </div>
+                    <ArtistVerificationMark official={verifiedDirectoryArtists.has(artist.id)} placement="avatar" size={16} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

@@ -1,3 +1,6 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
+import { isVerifiedArtistActor, postVerificationArtistIds } from "@/services/artists/postVerification";
 import {
   useEffect,
   useState,
@@ -68,6 +71,7 @@ export function ArtistPostsTimeline({
     setLoading,
   ] = useState(true);
 
+  const verifiedArtists = useArtistVerification(loading ? [] : postVerificationArtistIds(posts));
   const interaction = usePostInteractionState(posts);
 
   useEffect(
@@ -190,7 +194,7 @@ export function ArtistPostsTimeline({
                           to={post.actor.canonicalPath}
                           className="truncate text-[13px] font-black text-[var(--wk-text)] hover:text-[var(--wk-brand)]"
                         >
-                          {post.actor.name}
+                          {post.actor.name}<ArtistVerificationMark official={isVerifiedArtistActor(post.actor, verifiedArtists)} size={14} className="ml-1.5" />
                         </Link>
                         <div className="mt-0.5 text-[10px] font-semibold text-[var(--wk-text-muted)]">
                           {formatPostDate(
@@ -243,6 +247,7 @@ export function ArtistPostsTimeline({
                     {post.quotedPost && (
                       <QuotedPostCard
                         quotedPost={post.quotedPost}
+                         official={isVerifiedArtistActor(post.quotedPost.actor, verifiedArtists)}
                         className="mt-4"
                       />
                     )}

@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import "@/styles/wakilisha-profile-48.css";
 import { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -645,6 +647,7 @@ function FollowingTab({
   error: string | null;
   onRetry: () => void;
 }) {
+  const verifiedArtists = useArtistVerification(!loading && !error ? follows.flatMap(follow => follow.targetType === "artist" ? [follow.targetId] : []) : []);
   if (loading) {
     return (
       <div className="space-y-2">
@@ -723,7 +726,7 @@ function FollowingTab({
           </div>
           <div className="flex-1 min-w-0">
             <div className="font-bold text-[13px] text-[var(--wk-text)] truncate">
-              {follow.title}
+              {follow.title}<ArtistVerificationMark official={follow.targetType === "artist" && verifiedArtists.has(follow.targetId.toLowerCase())} size={14} className="ml-1" />
             </div>
             <div className="flex items-center gap-2 text-[11px] text-[var(--wk-text-muted)]">
               <span>{followingTargetLabel(follow.targetType)}</span>

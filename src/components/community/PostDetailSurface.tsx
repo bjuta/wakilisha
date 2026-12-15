@@ -1,3 +1,6 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
+import { isVerifiedArtistActor, postVerificationArtistIds } from "@/services/artists/postVerification";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PostActions } from "@/components/community/PostActions";
@@ -65,6 +68,7 @@ export function PostDetailSurface({ post }: { post: CommunityPost }) {
     [post, threadPosts],
   );
 
+  const verifiedArtists = useArtistVerification(postVerificationArtistIds(visiblePosts));
   const interaction = usePostInteractionState(visiblePosts);
   const isThread = visiblePosts.length > 1;
 
@@ -123,15 +127,9 @@ export function PostDetailSurface({ post }: { post: CommunityPost }) {
                     to={item.actor.canonicalPath}
                     className="truncate text-[15px] font-black text-[var(--wk-text)] hover:text-[var(--wk-brand)]"
                   >
-                    {item.actor.name}
+                    {item.actor.name}<ArtistVerificationMark official={isVerifiedArtistActor(item.actor, verifiedArtists)} size={15} className="ml-1.5" />
                   </Link>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--wk-text-muted)]">
-                    {item.actor.official ? (
-                      <>
-                        <span>Official Artist</span>
-                        <span aria-hidden="true">·</span>
-                      </>
-                    ) : null}
                     <time dateTime={item.publishedAt}>
                       {formatDate(item.publishedAt)}
                     </time>
@@ -182,6 +180,7 @@ export function PostDetailSurface({ post }: { post: CommunityPost }) {
                 {item.quotedPost ? (
                   <QuotedPostCard
                     quotedPost={item.quotedPost}
+                     official={isVerifiedArtistActor(item.quotedPost.actor, verifiedArtists)}
                     className="mt-5"
                   />
                 ) : null}

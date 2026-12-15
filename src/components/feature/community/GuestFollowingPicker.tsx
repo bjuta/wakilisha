@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import {
   useCallback,
   useEffect,
@@ -220,6 +222,7 @@ async function relatedArtistsFor(
 
 function GuestPortrait({
   artist,
+  official = false,
   selected,
   active,
   size,
@@ -227,6 +230,7 @@ function GuestPortrait({
   onRemove,
 }: {
   artist: GuestArtist;
+  official?: boolean;
   selected: boolean;
   active: boolean;
   size: number;
@@ -297,7 +301,7 @@ function GuestPortrait({
             : "text-[var(--wk-text-soft)]"
         }`}
       >
-        {artist.name}
+        {artist.name}<ArtistVerificationMark official={official} size={13} className="ml-1" />
       </span>
     </div>
   );
@@ -441,6 +445,12 @@ export function GuestFollowingPicker() {
       activeRelated,
       opening,
     ]);
+
+  const verifiedArtists = useArtistVerification([
+    ...visibleArtists.map(artist => artist.id),
+    ...selectedArtists.map(artist => artist.id),
+    ...(query.trim() && !searchLoading ? searchResults.map(artist => artist.id) : []),
+  ]);
 
   const openArtist =
     useCallback(
@@ -620,7 +630,7 @@ export function GuestFollowingPicker() {
                       </span>
                     )}
                     <span className="min-w-0 flex-1 truncate text-[13px] font-black">
-                      {artist.name}
+                      {artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.id.toLowerCase())} size={14} className="ml-1" />
                     </span>
                     {selectedIds.has(artist.id) && (
                       <WkIcon
@@ -669,7 +679,7 @@ export function GuestFollowingPicker() {
                     </span>
                   )}
                   <span className="w-full truncate text-[9px] font-bold text-[var(--wk-text-muted)]">
-                    {artist.name}
+                    {artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.id.toLowerCase())} size={12} className="ml-1" />
                   </span>
                 </button>
               ))}
@@ -768,6 +778,7 @@ export function GuestFollowingPicker() {
                     >
                       <GuestPortrait
                         artist={artist}
+                        official={verifiedArtists.has(artist.id.toLowerCase())}
                         selected={
                           selectedIds.has(artist.id)
                         }
@@ -815,6 +826,7 @@ export function GuestFollowingPicker() {
                       >
                         <GuestPortrait
                           artist={artist}
+                          official={verifiedArtists.has(artist.id.toLowerCase())}
                           selected={
                             selectedIds.has(artist.id)
                           }
@@ -859,6 +871,7 @@ export function GuestFollowingPicker() {
                     >
                       <GuestPortrait
                         artist={artist}
+                        official={verifiedArtists.has(artist.id.toLowerCase())}
                         selected={
                           selectedIds.has(artist.id)
                         }

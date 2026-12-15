@@ -1,3 +1,4 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 import { buildArtistCardBlurb } from "@/services/cultureContext/artistAdapters";
@@ -6,6 +7,7 @@ import { trackEvent } from "@/services/analytics";
 export interface ArtistCardProps {
   slug: string;
   name: string;
+  official?: boolean;
   imageUrl?: string;
   genres?: string[];
   trackCount?: number;
@@ -23,6 +25,7 @@ export interface ArtistCardProps {
 export function ArtistCard({
   slug,
   name,
+  official = false,
   imageUrl,
   genres = [],
   trackCount,
@@ -86,7 +89,7 @@ export function ArtistCard({
 
       {/* Text overlay at bottom */}
       <div className="absolute bottom-0 left-0 right-0 p-4">
-        <h3 className="text-[16px] font-bold leading-tight text-white">{name}</h3>
+        <h3 className="text-[16px] font-bold leading-tight text-white">{name}{official && <ArtistVerificationMark official={official} tone="dark" size={15} className="ml-1.5" />}</h3>
         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/60">
           {country && <span>{country}</span>}
           {country && (trackCount !== undefined || releaseCount !== undefined) && <span>·</span>}

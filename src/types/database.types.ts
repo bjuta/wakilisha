@@ -22371,6 +22371,20 @@ export type Database = {
         Args: { p_update_id: string }
         Returns: Json
       }
+      community_get_artist_verification_batch: {
+        Args: { p_artist_ids: string[] }
+        Returns: {
+          artist_id: string
+          official: boolean
+        }[]
+      }
+      community_get_artist_verification_slug_batch: {
+        Args: { p_artist_slugs: string[] }
+        Returns: {
+          artist_slug: string
+          official: boolean
+        }[]
+      }
       community_get_block_state: {
         Args: {
           p_target_id: string

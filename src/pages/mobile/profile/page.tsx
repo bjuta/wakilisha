@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistVerification } from "@/hooks/useArtistVerification";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuthUser } from "@/hooks/useAuthUser";
@@ -1234,6 +1236,7 @@ function MobileSavesTab({
 function MobileFollowingTab({
   follows, loading, error, onRetry,
 }: { follows: FollowingPresentationItem[]; loading: boolean; error: string | null; onRetry: () => void }) {
+  const verifiedArtists = useArtistVerification(!loading && !error ? follows.flatMap(follow => follow.targetType === "artist" ? [follow.targetId] : []) : []);
   if (loading) {
     return (
       <div className="grid grid-cols-2 gap-3">
@@ -1281,7 +1284,7 @@ function MobileFollowingTab({
                 Recently followed
               </p>
               <h3 className="mt-1 text-2xl font-black tracking-[-0.05em] leading-none text-white">
-                {follow.title}
+                {follow.title}<ArtistVerificationMark official={follow.targetType === "artist" && verifiedArtists.has(follow.targetId.toLowerCase())} tone="dark" size={16} className="ml-1" />
               </h3>
               <p className="mt-2 text-[11px] font-bold uppercase tracking-[0.12em] text-white/65">
                 {typeLabel}{follow.createdAt ? ` · ${timeAgo(follow.createdAt)}` : ""}
@@ -1293,7 +1296,7 @@ function MobileFollowingTab({
         {!featured && (
           <div className="pt-2 px-1">
             <div className="text-[13px] font-black leading-tight line-clamp-2" style={{ color: "var(--wk-text)" }}>
-              {follow.title}
+              {follow.title}<ArtistVerificationMark official={follow.targetType === "artist" && verifiedArtists.has(follow.targetId.toLowerCase())} size={14} className="ml-1" />
             </div>
             <div className="mt-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em]" style={{ color: "var(--wk-text-faint)" }}>
               <span>{typeLabel}</span>

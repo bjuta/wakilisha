@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
@@ -28,6 +30,7 @@ function readableLabel(value: string) {
 }
 
 export function RelatedArtistsShelf({ artists }: RelatedArtistsShelfProps) {
+  const verifiedArtists = useArtistSlugVerification(artists.map(artist => artist.slug));
   const scrollRef = useRef<HTMLDivElement>(null);
   const { ref, revealed } = useScrollReveal<HTMLElement>(0.1);
   const [openSlug, setOpenSlug] = useState<string | null>(null);
@@ -112,7 +115,7 @@ export function RelatedArtistsShelf({ artists }: RelatedArtistsShelfProps) {
                   </div>
 
                   <div className="absolute inset-x-0 bottom-0 p-4">
-                    <h3 className="text-[16px] font-bold leading-[1.2] text-white">{artist.name}</h3>
+                    <h3 className="text-[16px] font-bold leading-[1.2] text-white">{artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.slug)} tone="dark" size={15} className="ml-1" /></h3>
                     {artist.sharedTracksAll && artist.sharedTracksAll > 0 ? (
                       <div className="mt-2 flex items-center gap-2 text-[11px] text-white/75">
                         <span className="flex items-center gap-1"><i className="ri-music-line text-[10px]" />{artist.sharedTracksAll} {artist.sharedTracksAll === 1 ? "shared track" : "shared tracks"}</span>
@@ -128,7 +131,7 @@ export function RelatedArtistsShelf({ artists }: RelatedArtistsShelfProps) {
                   </div>
 
                   <div className={`absolute inset-0 flex flex-col justify-end bg-black/80 p-4 backdrop-blur-[2px] transition-all duration-200 md:group-hover:translate-y-0 md:group-hover:opacity-100 md:group-focus-within:translate-y-0 md:group-focus-within:opacity-100 ${isOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0 md:pointer-events-auto"}`}>
-                    <p className="text-[16px] font-bold text-white">{artist.name}</p>
+                    <p className="text-[16px] font-bold text-white">{artist.name}<ArtistVerificationMark official={verifiedArtists.has(artist.slug)} tone="dark" size={15} className="ml-1" /></p>
                     {artist.reviewedReason ? <p className="mt-3 text-[12px] leading-5 text-white/85">{artist.reviewedReason}</p> : null}
                     {!artist.reviewedReason && sharedTitles.length > 0 ? (
                       <div className="mt-3 flex flex-wrap gap-1">

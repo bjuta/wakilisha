@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
@@ -105,7 +107,7 @@ export async function resolveArtistMarkers(
 /*  Artist Embed Card                                                  */
 /* ------------------------------------------------------------------ */
 
-export function ArtistEmbedCard({ artist }: { artist: ArtistEmbedData }) {
+export function ArtistEmbedCard({ artist, official = false }: { artist: ArtistEmbedData; official?: boolean }) {
   const [imgLoaded, setImgLoaded] = useState(false);
 
   const artistUrl = `/artists/${artist.slug}`;
@@ -131,7 +133,7 @@ export function ArtistEmbedCard({ artist }: { artist: ArtistEmbedData }) {
         {/* Info */}
         <div className="flex-1 min-w-0 flex flex-col justify-center">
           <h3 className="text-[17px] md:text-[20px] font-black text-[var(--wk-text)] leading-tight truncate">
-            {artist.name}
+            {artist.name}<ArtistVerificationMark official={official} size={16} className="ml-1" />
           </h3>
 
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--wk-text-faint)] font-medium">
@@ -200,11 +202,12 @@ export function ArticleArtistEmbeds({
 }: {
   artists: ArtistEmbedData[];
 }) {
+  const verifiedArtists = useArtistSlugVerification(artists.map(artist => artist.slug));
   if (artists.length === 0) return null;
   return (
     <>
       {artists.map((artist, i) => (
-        <ArtistEmbedCard key={`artist-${i}`} artist={artist} />
+        <ArtistEmbedCard key={`artist-${i}`} artist={artist} official={verifiedArtists.has(artist.slug)} />
       ))}
     </>
   );

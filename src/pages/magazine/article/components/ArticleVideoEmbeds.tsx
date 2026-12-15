@@ -21,6 +21,7 @@ export function ArticleContentRenderer({
   videos,
   releases,
   artists,
+  verifiedArtistSlugs,
   tracks,
   proseClass = "article-content-v2",
   articleSlug,
@@ -29,6 +30,7 @@ export function ArticleContentRenderer({
   videos: VideoEmbedData[];
   releases: import("./ArticleReleaseEmbeds").ReleaseEmbedData[];
   artists?: import("./ArticleArtistEmbeds").ArtistEmbedData[];
+  verifiedArtistSlugs?: ReadonlySet<string>;
   tracks?: import("./ArticleTrackEmbeds").TrackEmbedData[];
   proseClass?: string;
   articleSlug?: string;
@@ -103,7 +105,7 @@ export function ArticleContentRenderer({
         if (seg.type === "artist") {
           return (
             <div key={`seg-${i}`} className="article-embed-spacing">
-              <ArtistEmbedCard artist={seg.data} />
+              <ArtistEmbedCard artist={seg.data} official={verifiedArtistSlugs?.has(seg.data.slug) === true} />
             </div>
           );
         }

@@ -1,3 +1,5 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
+import { useArtistSlugVerification } from "@/hooks/useArtistVerification";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { WkIcon } from "@/components/design-system/Icon";
@@ -58,6 +60,8 @@ export default function LabelDetail() {
       });
     return () => { alive = false; };
   }, [slug]);
+
+  const verifiedArtists = useArtistSlugVerification(!loading && !error && activeTab === "roster" ? detail?.roster?.map(artist => artist.slug) ?? [] : []);
 
   if (loading) {
     return (
@@ -242,7 +246,7 @@ export default function LabelDetail() {
                         )}
                       </div>
                       <div className="p-3">
-                        <div className="truncate text-[13px] font-bold text-[var(--wk-text)]">{artist.name}</div>
+                        <div className="flex min-w-0 items-center gap-1 text-[13px] font-bold text-[var(--wk-text)]"><span className="min-w-0 truncate">{artist.name}</span><ArtistVerificationMark official={verifiedArtists.has(artist.slug)} size={14} /></div>
                         <div className="text-[11px] text-[var(--wk-text-muted)]">Artist</div>
                       </div>
                     </Link>

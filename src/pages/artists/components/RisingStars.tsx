@@ -1,8 +1,10 @@
+import { ArtistVerificationMark } from "@/components/design-system/registry/ArtistVerificationMark";
 import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { Ch19GradientImage } from "@/components/media/Ch19GradientImage";
 
 interface RisingArtist {
+  official?: boolean;
   slug: string;
   name: string;
   imageUrl?: string;
@@ -95,7 +97,7 @@ export function RisingStars({ artists }: RisingStarsProps) {
               {/* Content */}
               <div className="absolute bottom-0 left-0 right-0 p-5">
                 <h4 className="text-[17px] font-extrabold leading-tight text-white md:text-[18px]">
-                  {artist.name}
+                  {artist.name}<ArtistVerificationMark official={artist.official} tone="dark" size={16} className="ml-1.5" />
                 </h4>
                 <p className="mt-1.5 line-clamp-2 text-[12px] leading-[1.5] text-white/50">
                   {artist.spotlightBio}
