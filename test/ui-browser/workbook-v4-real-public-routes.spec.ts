@@ -7,11 +7,7 @@ import { TERMS_V2_RELEASE } from "../../src/services/legal/termsRelease";
  */
 async function waitForSettledMedia(page: Page, name: string) {
   const surface = page.locator(`[data-wk-workbook-screen="${name}"]`);
-  if (name === "music") {
-    await expect(surface.getByText("Loading music...", { exact: true })).toHaveCount(0, { timeout: 25_000 });
-  } else {
-    await expect(surface.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 25_000 });
-  }
+  await expect(surface.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 25_000 });
   // The data request can settle before a published poster has decoded.
   // A blank image frame is not valid workbook visual evidence.
   if (name === "video") {
@@ -21,31 +17,6 @@ async function waitForSettledMedia(page: Page, name: string) {
         () => recordedHero.evaluate((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0),
         { timeout: 25_000 },
       ).toBe(true);
-    }
-  }
-  if (name === "music") {
-    const coverSlot = surface.locator(".wk-music-hero [data-wk-music-artwork-state]").last();
-    if (await coverSlot.count()) {
-      // The Registry image host can stall or reject a CI client. The UI must
-      // paint either decoded cover art or its labelled fallback immediately;
-      // this browser test does not claim external-image availability.
-      await expect(coverSlot).toBeVisible();
-      const state = await coverSlot.getAttribute("data-wk-music-artwork-state");
-      expect(["recorded", "fallback"]).toContain(state);
-      if (state === "fallback") {
-        const fallback = coverSlot.locator("[data-wk-music-artwork-fallback]");
-        await expect(fallback).toBeVisible();
-        const colours = await fallback.evaluate((node) => ({
-          background: getComputedStyle(node).backgroundColor,
-          ink: getComputedStyle(node.querySelector("span") ?? node.querySelector("svg") ?? node).color,
-        }));
-        expect(colours.background).toBe("rgb(27, 27, 27)");
-        expect(colours.ink).not.toBe(colours.background);
-      } else {
-        const image = coverSlot.locator("img");
-        await expect(image).toHaveCount(1);
-        expect(await image.evaluate((node) => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0)).toBe(true);
-      }
     }
   }
 }
@@ -230,7 +201,7 @@ test("Workbook sidebar uses accessible modal focus and replaces the old mobile b
   await expect(sidebar.getByRole("link", { name: "Video" })).toHaveAttribute("href", "/video");
   await expect(sidebar.getByRole("link", { name: "Audio" })).toHaveAttribute("href", "/audio");
   await expect(sidebar.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
-  await expect(sidebar.getByRole("link", { name: "Music" })).toHaveAttribute("href", "/music");
+  await expect(sidebar.getByRole("link", { name: "Releases" })).toHaveAttribute("href", "/releases");
   await expect(sidebar.getByRole("link", { name: "Charts" })).toHaveAttribute("href", "/charts");
   await expect(sidebar.getByRole("link", { name: "Following" })).toHaveCount(0);
   // Signed-out viewers see the eight public places; private actions live in You.
@@ -288,7 +259,6 @@ for (const width of [390, 1440]) {
     { path: "/video", name: "video" },
     { path: "/audio", name: "audio" },
     { path: "/shows", name: "podcasts" },
-    { path: "/music", name: "music" },
   ]) {
     test(`Workbook v4 actual ${surface.name} route fits at ${width}px`, async ({ page }, testInfo) => {
       test.setTimeout(45_000);
@@ -307,20 +277,12 @@ for (const width of [390, 1440]) {
         const floatingBar = page.locator('[data-wk-mobile-app-header="v4"]');
         await expect(floatingBar).toHaveAttribute("data-wk-mobile-nav-transparency", "global");
         expect(await floatingBar.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
-        const hero = surface.name === "music"
-          ? page.locator(".wk-music-hero").first()
-          : page.locator('[data-wk-mobile-top-hero], .wk-reference-podcast-cover').first();
+        const hero = page.locator('[data-wk-mobile-top-hero], .wk-reference-podcast-cover').first();
         if (await hero.count()) {
           expect(Math.abs(await hero.evaluate((node) => node.getBoundingClientRect().top))).toBeLessThanOrEqual(2);
         }
       }
 
-      if (surface.name === "music") {
-        const background = await page.locator('[data-wk-workbook-screen="music"]').evaluate(
-          (node) => getComputedStyle(node).backgroundColor,
-        );
-        expect(background).toBe("rgb(11, 11, 11)");
-      }
 
       await page.screenshot({
         path: testInfo.outputPath(`workbook-v4-${surface.name}-${width}.png`),
@@ -341,7 +303,6 @@ for (const route of [
   { path: "/video", name: "video" },
   { path: "/audio", name: "audio" },
   { path: "/shows", name: "podcasts" },
-  { path: "/music", name: "music" },
 ]) {
   test(`Workbook ${route.name} theme palettes retain workbook colour authority`, async ({ page }, testInfo) => {
     test.setTimeout(45_000);
@@ -553,4 +514,22 @@ test("Workbook methodology header and enacted legal document remain readable on 
   await expect(page).toHaveURL(/\/terms\?version=2026-06-19$/);
   await expect(page.getByRole("heading", { name: "Terms of Service", exact: true })).toBeVisible();
   await expect(page.getByText("Last updated: 2026-06-19", { exact: true })).toBeVisible();
+});
+
+// Actual SPA fallback, not the Production HTTP status (the origin fixture owns that).
+test("Retired Music route has no SPA redirect", async ({ page, baseURL }) => {
+  test.setTimeout(60000);
+  const local = new URL(baseURL!).origin;
+  await page.context().route("**/*", route => new URL(route.request().url()).origin === local ? route.continue() : route.abort());
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:900});
+    await page.goto("/music?retirement-check=1", {waitUntil:"domcontentloaded"});
+    await expect(page.getByRole("heading", {name:"Page not found"})).toBeVisible({timeout:25000});
+    expect(new URL(page.url()).pathname).toBe("/music");
+    await expect(page.locator('[data-wk-workbook-screen="music"]')).toHaveCount(0);
+    await page.getByRole("button",{name:"Open WAKILISHA menu"}).click();
+    const places=page.getByRole("navigation",{name:"WAKILISHA places"});
+    await expect(places.getByRole("link",{name:"Releases",exact:true})).toHaveAttribute("href","/releases");
+    await expect(places.locator('a[href="/music"]')).toHaveCount(0);
+  }
 });

@@ -175,7 +175,7 @@ export function AddToPlaylistButton({
       const returnTo =
         typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
-          : "/music";
+          : "/search";
 
       window.location.assign(
         `/auth?returnTo=${encodeURIComponent(returnTo)}`,

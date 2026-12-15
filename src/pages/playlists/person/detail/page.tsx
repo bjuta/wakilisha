@@ -980,7 +980,7 @@ export default function PersonPlaylistDetailPage() {
               {isOwner &&
               !archived ? (
                 <Link
-                  to="/music"
+                  to="/search"
                   className="mt-3 inline-flex text-xs font-black text-[var(--wk-brand)] hover:underline"
                 >
                   Find Tracks

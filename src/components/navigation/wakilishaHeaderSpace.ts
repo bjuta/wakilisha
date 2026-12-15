@@ -7,7 +7,7 @@ export function shouldReserveWakilishaHeaderSpace(pathname: string): boolean {
   // Methodology is a text-first document, not a chart edition hero.
   if (/^\/charts\/methodology\/?$/.test(pathname)) return true;
   const heroRoute = pathname === "/"
-    || ["/magazine", "/music", "/video", "/audio", "/shows", "/charts", "/releases", "/genres", "/labels", "/guides", "/artists"].includes(pathname)
+    || ["/magazine", "/video", "/audio", "/shows", "/charts", "/releases", "/genres", "/labels", "/guides", "/artists"].includes(pathname)
     || /^\/magazine\/[^/]+\/?$/.test(pathname)
     || /^\/artists\/[^/]+\/?$/.test(pathname)
     || /^\/video\/[^/]+\/?$/.test(pathname)

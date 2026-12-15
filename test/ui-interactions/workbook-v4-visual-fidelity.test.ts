@@ -165,25 +165,8 @@ describe("Workbook v4 source-backed public visual fidelity", () => {
     }
   });
 
-  it("keeps Music workbook hierarchy theme-aware without decorative playback buttons", () => {
-    const music = read("src/pages/music/page.tsx");
+  it("keeps shared workbook palettes theme-aware", () => {
     const css = read("src/styles/wakilisha-workbook-surface-fidelity.css");
-    expect(music).toContain('data-wk-workbook-screen="music"');
-    expect(music).toContain("PlayableArtwork");
-    expect(music).toContain('fit="contain"');
-    expect(music).toContain('aria-label="Music discovery"');
-    expect(music).toContain('listGenres()');
-    expect(music).toContain('genre.artistImageUrl');
-    expect(music).toContain('hasImage(genre.artistImageUrl)');
-    expect(music).not.toContain('bg-[radial-gradient(circle_at_25%_20%');
-    expect(music).toContain('to={`/genres/${genre.slug}`}');
-    expect(music).toContain('<ChartMiniList entries={chartEntries} />');
-    expect(music).toContain('onPlay(release, "fresh-arrivals")');
-    expect(music).toContain('handlePlayRelease(');
-    expect(music).toContain('onError={() => setFailedSrc(src)}');
-    expect(music).toContain('loading="eager"');
-    expect(music).not.toContain('aria-label="Previous arrivals"');
-    expect(music).not.toContain('aria-label="Next arrivals"');
     expect(css).toContain('background-color: var(--wk-bg)');
     expect(css).toContain('border-radius: 24px');
     expect(css).toContain('color: var(--wk-text)');

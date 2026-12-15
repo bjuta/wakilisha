@@ -191,7 +191,7 @@ const directLazyImports = [
  * The current authority is therefore 73 direct lazy imports.
  */
 // Engineering Software adds one shared methodology page.
-const expectedDirectLazyImportCount = 74;
+const expectedDirectLazyImportCount = 73;
 
 if (
   directLazyImports.length !==
@@ -212,6 +212,7 @@ if (
 }
 
 for (const retiredModule of [
+  "../pages/music/page",
   "../pages/LegacyArticleRedirect",
   "../pages/authors/legacy-redirect/page",
 ]) {
@@ -275,7 +276,6 @@ for (const requiredModule of [
   "../pages/artists/manage/page",
   "../pages/artists/update/page",
   "../pages/posts/detail/page",
-  "../pages/music/page",
   "../pages/charts/edition/page",
   "../pages/charts/methodology/page",
   "../pages/magazine/article/page",
@@ -468,7 +468,7 @@ const routePaths = [
  * Video paths, and the two public Video paths reproduces the exact 143-path
  * preserved pre-M1 sequence.
  */
-const expectedRoutePathCount = 162;
+const expectedRoutePathCount = 161;
 const publicChartMethodologyPath = "/charts/methodology";
 const publicAudioIndexPath = "/audio";
 const publicAudioPath = "/audio/:slug";
@@ -511,6 +511,7 @@ for (const retiredChartsAdminPath of [
 }
 
 for (const retiredRoutePath of [
+  "/music",
   "/releases/:artistSlug/:releaseSlug/:trackSlug/lyrics/contribute",
   "/releases/:artistSlug/:releaseSlug/:trackSlug",
 ]) {
@@ -595,9 +596,9 @@ const preM1RoutePaths = routePaths.filter(
     routePath !== publicVideoStandalonePath,
 );
 
-if (preM1RoutePaths.length !== 143) {
+if (preM1RoutePaths.length !== 142) {
   fail(
-    `expected 143 preserved pre-M1 route paths after removing declared later route families, found ${preM1RoutePaths.length}`,
+    `expected 142 preserved pre-M1 route paths after removing declared later route families, found ${preM1RoutePaths.length}`,
   );
 }
 
@@ -610,7 +611,7 @@ const routeChecksum = crypto
   .digest("hex");
 
 const expectedRouteChecksum =
-  "24be7f7ce761189ac52b2c40a717c6754a43d7d1ae96205ea3fb498e2684d70a";
+  "6fb9815f3548f1c5272420abb6e68d7bc2e416675d75a96226d35b74954fa9d5";
 
 if (
   routeChecksum !==
@@ -652,5 +653,5 @@ if (
 
 console.log(
   "Public route splitting audit passed: " +
-  `${directLazyImports.length} lazy imports, ${expectedRoutePathCount} route paths, human-readable Track authority sealed, preserved pre-M1 sequence unchanged.`,
+  `${directLazyImports.length} lazy imports, ${expectedRoutePathCount} route paths, human-readable Track authority sealed, preserved pre-M1 sequence minus retired Music route.`,
 );

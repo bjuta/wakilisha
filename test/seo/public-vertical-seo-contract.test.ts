@@ -2127,7 +2127,7 @@ describe("exact sitewide presentation transition",()=>{
     expect(()=>verifySurfaceTransition(a,{...b,sourceEpoch:a.sourceEpoch},pin)).toThrow("new source epoch");
   });
   it("generates and verifies the same normal plan, rejects drift before offering review",()=>{
-    const root=mkdtempSync(path.join(tmpdir(),"wk-presentation-review-"));
+    const root=fs.realpathSync(mkdtempSync(path.join(tmpdir(),"wk-presentation-review-")));
     try{
       for(const file of ["assets/logos/wakilisha-favicon.png","assets/logos/wakilisha-organization-logo.png","assets/logos/wakilisha-social-card.png","assets/logos/wakilisha-touch-icon.png","favicon.ico"]){mkdirSync(path.dirname(path.join(root,file)),{recursive:true});writeFileSync(path.join(root,file),"synthetic "+file);}
       const epoch="a".repeat(64),newEpoch="c".repeat(64);
@@ -2142,4 +2142,28 @@ describe("exact sitewide presentation transition",()=>{
       expect(()=>makeReview(prior,revision,root)).toThrow("cannot approve publication or identity changes");
     }finally{rmSync(root,{recursive:true,force:true});}
   });
+});
+
+// Nonindexable runtime withdrawal is independent of source publication retirement.
+it("retires Music in the sealed runtime policy while retaining exact historical routing", async () => {
+  const routing=await import("../../scripts/seo/governed-origin-routing.mjs");
+  const dir=mkdtempSync(path.join(tmpdir(),"wk-music-retirement-"));
+  try {
+    routing.writeRoutingArtifacts(dir,'<!doctype html><html><head><title>WAKILISHA</title></head><body><div id="root"></div></body></html>');
+    const marker=path.join(dir,"wk-origin-routing-v2.json");
+    const fresh=JSON.parse(readFileSync(marker,"utf8"));
+    expect(fresh.format).toBe(3);
+    expect(fresh.withdrawnRuntimePaths).toEqual(["/music"]);
+    expect(fresh.runtimePatterns).not.toContain("/music");
+    expect(routing.auditRoutingArtifacts(dir)).toBe(true);
+    const {withdrawnRuntimePaths,...rest}=fresh;
+    const historical={...rest,format:2,routerSha256:"869ba1e2baf89abad8d9679f95f28afa9a6875bcc91ac6792ba2b0e46a82f277",runtimePatterns:[...fresh.runtimePatterns,"/music"].sort()};
+    writeFileSync(marker,JSON.stringify(historical));
+    expect(routing.auditRoutingArtifacts(dir)).toBe(true);
+    writeFileSync(marker,JSON.stringify({...fresh,runtimePatterns:historical.runtimePatterns}));
+    expect(()=>routing.auditRoutingArtifacts(dir)).toThrow();
+    writeFileSync(marker,JSON.stringify(fresh));
+    mkdirSync(path.join(dir,"music"));
+    expect(()=>routing.auditRoutingArtifacts(dir)).toThrow();
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });

@@ -160,8 +160,11 @@ def browser(host,spki,route):
 
 def routefile(route): return 'index.html' if route=='/' else 'sitemap.html' if route=='/sitemap.html' else route[1:]+'/index.html'
 
-def probe_routing_v2(rows,host,ca,query):
+def probe_routing_v2(rows,host,ca,query,routing_root):
     if 'wk-origin-routing-v2.json' not in rows:return
+    require(routing_root is not None,'Sealed routing root required for HTTP probes')
+    t=load('governed-origin-transaction',Path(__file__).resolve().parent)
+    policy=t.routing_policy(Path(routing_root),rows)
     for name in ('_wk-runtime.htm','_wk-not-found.htm'):
         require(name in rows,'Incomplete routing artifacts')
     for target in (None,host):
@@ -173,8 +176,13 @@ def probe_routing_v2(rows,host,ca,query):
             status,body,_=request(route,target,ca,query)
             require(status==404 and body==rows['_wk-not-found.htm']['sha256'],'Expected sealed HTTP 404: '+route)
         checked_body('/auth/reset-password',rows['_wk-runtime.htm']['sha256'],target,ca,query)
+        for route in policy.get('withdrawnRuntimePaths',[]):
+            for variant in (route,route+'/'):
+                for suffix in ('',query):
+                    status,_,location=request(variant,target,ca,suffix)
+                    require(status==410 and not location,'Expected nonredirect HTTP 410: '+variant)
 
-def probe_release(rows,receipt,host,ca,spki,old=False):
+def probe_release(rows,receipt,host,ca,spki,old=False,routing_root=None):
     query='?wk_acceptance='+str(time.time_ns());routes=['/','/sitemap.xml'];active=receipt.get('routes',[])
     for source in ('magazine','tracks','charts','artists'):
         route=next((r['path'] for r in active if r['source']==source),None)
@@ -196,7 +204,7 @@ def probe_release(rows,receipt,host,ca,spki,old=False):
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         futures=[pool.submit(fn,*args) for fn,args in tasks]
         for f in futures:f.result()
-    probe_routing_v2(rows,host,ca,query)
+    probe_routing_v2(rows,host,ca,query,routing_root)
     browser(host,spki,next((r['path'] for r in active if r['source']=='magazine'),'/'))
 
 def private_stage_directory(p):
@@ -540,8 +548,8 @@ def repeat_transfer_and_activate(t,repo,stage,accepted,accepted_pin,legacy,ssh,h
             line=line.strip();print(line,flush=True)
             if line in ('PROBE_NEW','PROBE_OLD'):
                 try:
-                    if line=='PROBE_NEW':probe_release(rows,receipt,host,ca,spki);freshness(receipt)
-                    else:probe_release(old_rows,prior,host,ca,spki)
+                    if line=='PROBE_NEW':probe_release(rows,receipt,host,ca,spki,routing_root=candidate/'dist');freshness(receipt)
+                    else:probe_release(old_rows,prior,host,ca,spki,routing_root=old_candidate/'dist')
                     answer='PASS';probes.append(line)
                 except Exception as exc:print('PROBE_REJECTED: '+str(exc),flush=True);answer='FAIL'
                 process.stdin.write(answer+'\n');process.stdin.flush()
@@ -575,7 +583,7 @@ def local_repeat(main,preview,host,user,key,old_root,backup):
         # First-generation legacy evidence is separately pinned by the operator;
         # the remote repeat branch rechecks it against the genesis journal.
         ca,spki=origin_trust(host,next_state);entry=stage_entry(manifest.parent,rows)
-        prior.update(entry=entry,oldEntry=entry,oldEntrySha256=rows[entry]['sha256'],historicalPaths=[r['path'] for r in prior['retired']]);probe_release(rows,prior,host,ca,spki)
+        prior.update(entry=entry,oldEntry=entry,oldEntrySha256=rows[entry]['sha256'],historicalPaths=[r['path'] for r in prior['retired']]);probe_release(rows,prior,host,ca,spki,routing_root=manifest.parent)
         print('GOVERNED_ACCEPTED_ORIGIN_PREFLIGHT=PASS',flush=True)
         for script in ('performance:audit','performance:audit:routes','performance:audit:images','performance:audit:public-routes','analytics:audit','build:app','performance:audit:routes:dist','performance:audit:public-routes:dist','analytics:audit:dist'):run(['npm','run',script],timeout=600)
         shell=Path(tempfile.mkdtemp(prefix='wk-fresh-repeat-shell-',dir=state.parent)).resolve();shutil.copytree(repo/'dist',shell,dirs_exist_ok=True)
@@ -636,7 +644,7 @@ def local(main,preview,host,user,key,old_root,backup):
             if line in ('PROBE_NEW','PROBE_OLD'):
                 try:
                     if line=='PROBE_NEW':
-                        probe_release(rows,receipt,host,ca,spki);freshness(receipt)
+                        probe_release(rows,receipt,host,ca,spki,routing_root=candidate/'dist');freshness(receipt)
                     else:probe_release(idx['files'],old_receipt,host,ca,spki,old=True)
                     answer='PASS'
                 except Exception as exc:print('PROBE_REJECTED: '+str(exc),flush=True);answer='FAIL'

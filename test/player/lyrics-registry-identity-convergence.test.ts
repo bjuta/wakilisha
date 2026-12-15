@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 const read = (path: string) =>
   readFileSync(path, "utf8");
 
-const music = read("src/pages/music/page.tsx");
 const player = read(
   "src/components/design-system/player/PlayerFullSurface.tsx",
 );
@@ -13,11 +12,6 @@ const contribution = read(
 );
 
 describe("Lyrics Registry identity convergence", () => {
-  it("preserves Registry Track identity in Music release playback", () => {
-    expect(music).toContain("registryTrackId:");
-    expect(music).toContain("track.id");
-  });
-
   it("carries Registry Track identity into Lyrics contribution navigation", () => {
     expect(player).toContain("lyricsContributionQuery");
     expect(player).toContain("?track_id=");
@@ -35,14 +29,14 @@ describe("Lyrics Registry identity convergence", () => {
       '"registry_resolve_artist_slug_for_public"',
     );
     expect(contribution).toContain(
-      "const request = releaseSlug",
+      "const request = getTrack(artistSlug, trackSlug);",
     );
 
     const rpcHydration = contribution.indexOf(
       '"get_tracks_by_ids"',
     );
     const edgeFallback = contribution.indexOf(
-      "const request = releaseSlug",
+      "const request = getTrack(artistSlug, trackSlug);",
     );
 
     expect(rpcHydration).toBeGreaterThan(-1);
@@ -54,7 +48,7 @@ describe("Lyrics Registry identity convergence", () => {
       'get("track_id")',
     );
     const edgeFallback = contribution.indexOf(
-      "const request = releaseSlug",
+      "const request = getTrack(artistSlug, trackSlug);",
     );
 
     expect(trackIdRead).toBeGreaterThan(-1);

@@ -462,7 +462,6 @@ describe("Workbook v4 is the only active product design authority", () => {
     const video = read("src/pages/video/page.tsx");
     const audio = read("src/pages/audio/page.tsx");
     const shows = read("src/pages/shows/page.tsx");
-    const music = read("src/pages/music/page.tsx");
     const messages = read("src/pages/messages/page.tsx");
     const notifications = read("src/pages/notifications/page.tsx");
 
@@ -474,9 +473,6 @@ describe("Workbook v4 is the only active product design authority", () => {
     expect(audio).toContain('publicAudioPlayerItem(publication)');
     expect(shows).toContain('getPublicShowIndex(48)');
     expect(shows).toContain('to={show.canonicalPath}');
-    expect(music).toContain('to={releaseUrl(hero)}');
-    expect(music).toContain('handlePlayRelease(');
-    expect(music).not.toContain('In Focus');
     expect(messages).toContain('listMessageConversations(nextFolder)');
     expect(messages).toContain('ariaLabel="Search conversations"');
     expect(messages).toContain('visibleConversations.map((summary)');

@@ -3,8 +3,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 export const ROUTING_FILES = Object.freeze(['wk-origin-routing-v2.json','_wk-runtime.htm','_wk-not-found.htm']);
-const ROUTER_SHA = "869ba1e2baf89abad8d9679f95f28afa9a6875bcc91ac6792ba2b0e46a82f277";
-const ROUTES = Object.freeze([
+const LEGACY_ROUTER_SHA = "869ba1e2baf89abad8d9679f95f28afa9a6875bcc91ac6792ba2b0e46a82f277";
+const ROUTER_SHA = "e53d7930e6c11756d0e86684809145ed01b29ad483994674a8793d0726521fb8";
+const LEGACY_ROUTES = Object.freeze([
   "/admin",
   "/admin/analytics",
   "/admin/api-docs",
@@ -134,6 +135,9 @@ const ROUTES = Object.freeze([
   "/video",
   "/video/:slug"
 ]);
+// Gen9 remains auditable; new artifacts cannot admit the retired runtime route.
+const WITHDRAWN_RUNTIME_PATHS = Object.freeze(["/music"]);
+const ROUTES = Object.freeze(LEGACY_ROUTES.filter(route => !WITHDRAWN_RUNTIME_PATHS.includes(route)));
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const notFound = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>Page not found | WAKILISHA</title></head><body><main><h1>Page not found</h1><p>We couldn’t find that page.</p><a href="/">Return to WAKILISHA</a></main></body></html>\n';
 // Fresh Vite shell, before public semantic prerendering.
@@ -154,7 +158,10 @@ export function neutralRuntimeShell(html) {
   return html.slice(0,heads[0].index)+heads[0][0].replace(heads[0][1],()=>next)+html.slice(heads[0].index+heads[0][0].length);
 }
 
-function spec(runtime, error) {return {format:2,routerSha256:ROUTER_SHA,runtimePatterns:ROUTES,entityAdmission:'deferred',runtimeSha256:sha(runtime),notFoundSha256:sha(error)};}
+function spec(runtime, error, historical=false) {
+  const base={format:historical?2:3,routerSha256:historical?LEGACY_ROUTER_SHA:ROUTER_SHA,runtimePatterns:historical?LEGACY_ROUTES:ROUTES,entityAdmission:'deferred',runtimeSha256:sha(runtime),notFoundSha256:sha(error)};
+  return historical?base:{...base,withdrawnRuntimePaths:WITHDRAWN_RUNTIME_PATHS};
+}
 function safeRead(root,name) {const p=path.join(root,name);const st=fs.lstatSync(p);check(st.isFile()&&!st.isSymbolicLink()&&st.size<1024*1024,'Unsafe routing artifact: '+name);return fs.readFileSync(p);}
 export function writeRoutingArtifacts(root,baseHtml) {
   const router = fileURLToPath(new URL('../../src/router/config.tsx',import.meta.url));
@@ -170,7 +177,8 @@ export function auditRoutingArtifacts(root) {
   const policy=JSON.parse(safeRead(root,ROUTING_FILES[0]));
   const runtime=safeRead(root,ROUTING_FILES[1]).toString('utf8');
   const error=safeRead(root,ROUTING_FILES[2]).toString('utf8');
-  check(JSON.stringify(policy)===JSON.stringify(spec(runtime,error)),'Routing policy or shell digest mismatch');
+  check(JSON.stringify(policy)===JSON.stringify(spec(runtime,error,policy.format===2)),'Routing policy or shell digest mismatch');
+  if(policy.format===3)check(!fs.existsSync(path.join(root,'music')),'Retired runtime artifact present');
   check(error===notFound,'Unexpected 404 document');
   const head=runtime.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1]??'';
   check((head.match(/<meta name="robots" content="noindex, nofollow"\s*\/>/g)||[]).length===1,'Runtime robots mismatch');

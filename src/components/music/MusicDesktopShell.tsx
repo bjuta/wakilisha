@@ -4,7 +4,6 @@ import { MobileTopBar } from "@/components/mobile/MobileTopBar";
 import { shouldReserveWakilishaHeaderSpace } from "@/components/navigation/wakilishaHeaderSpace";
 
 const MUSIC_APP_PREFIXES = [
-  "/music",
   "/following",
   "/charts",
   "/playlists",
