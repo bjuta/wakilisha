@@ -284,7 +284,7 @@ export function TrackActionsMenu({
             typeof window !==
               "undefined"
               ? window.location.href
-              : "/music"
+              : "/search"
           ),
         title:
           safeTrackTitle,

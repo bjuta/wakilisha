@@ -138,6 +138,15 @@ def verify_routing_policy_binding():
         assert b'/index.html /index.html;' in old and b'error_page 404 /_wk-not-found.htm;' in current
         assert t.build_site(s,before,legacy,new,retire,{},t.routing_policy(new,rows))==current
         assert t.build_site(s,before,legacy,new,retire,{})==old
+        withdrawn={**marker,'format':3,'withdrawnRuntimePaths':['/music']}
+        (new/t.ROUTING_MARKER).write_text(json.dumps(withdrawn))
+        assert t.routing_policy(new,t.inventory(new))==withdrawn
+        policy3=t.build_site(s,before,legacy,new,retire,{},withdrawn)
+        assert b'location = /music { return 410; }' in policy3 and b'location = /music/ { return 410; }' in policy3
+        assert b'location = /music { return 410; }' not in current
+        assert t.build_site(s,before,legacy,new,retire,{},marker)==current
+        (new/t.ROUTING_MARKER).write_text(json.dumps(marker))
+        rows=t.inventory(new)
         (new/t.ROUTING_SHELLS[0]).write_text('tamper')
         try:t.routing_policy(new,rows)
         except RuntimeError:pass

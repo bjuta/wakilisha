@@ -259,7 +259,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         prior_by_path={x['path']:x for x in prior_receipt['routes']};changed=[x['path'] for x in rr['routes'] if prior_by_path.get(x['path'])!=x]
         review=c.verify_presentation_review(repo,prior,candidate)
         require(review['count']==len(changed) and len(rr['retired'])<=200,'Publication postflight budget or count differs')
-        c.probe_release(rows,probes,host,ca,spki)
+        c.probe_release(rows,probes,host,ca,spki,routing_root=candidate/'dist')
         import concurrent.futures
         query='?wk_repeat_finish='+str(int(dt.datetime.now(dt.timezone.utc).timestamp()*1000))
         if review['planSha256']:
@@ -382,7 +382,7 @@ def local_recover(c,main,preview,host,user,key,old_root,backup):
                 line=line.strip()
                 if line=='PROBE_OLD':
                     require(not probed,'Repeated rollback probe')
-                    try:c.probe_release(rows,prior,host,ca,spki);require(c.failed_local_binding(t,current,{'snapshot':snap})==binding,'Local recovery evidence drift');answer='PASS';probed=True
+                    try:c.probe_release(rows,prior,host,ca,spki,routing_root=old_candidate/'dist');require(c.failed_local_binding(t,current,{'snapshot':snap})==binding,'Local recovery evidence drift');answer='PASS';probed=True
                     except Exception as exc:print('PROBE_REJECTED: '+str(exc),flush=True);answer='FAIL'
                     process.stdin.write(answer+'\n');process.stdin.flush()
                 else:require(response is None,'Ambiguous recovery response');response=json.loads(line)

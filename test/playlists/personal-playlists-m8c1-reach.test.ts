@@ -12,7 +12,6 @@ const releaseTracklist = read("src/pages/releases/detail/components/ReleaseTrack
 const siblingReleaseTracklist = read("src/pages/tracks/detail/components/TrackReleaseTracklist.tsx");
 const articleTrackEmbeds = read("src/pages/magazine/article/components/ArticleTrackEmbeds.tsx");
 const mobileReleasePage = read("src/pages/mobile/releases/detail/page.tsx");
-const musicPage = read("src/pages/music/page.tsx");
 const player = read("src/context/PlayerContext.tsx");
 const playerDock = read("src/components/design-system/music/PlayerDock.tsx");
 const mobilePlayer = read("src/components/mobile/MobileFullPlayer.tsx");
@@ -104,7 +103,6 @@ describe("M8C.1 Track curation reach", () => {
     expect(chartDesktop).toContain("registryTrackId={entry.registryTrackId}");
     expect(chartMobile).toContain("trackId={topTrack.registryTrackId}");
     expect(chartDirectory).toContain("trackId={entry.registryTrackId}");
-    expect(musicPage).toContain("trackId={entry.canonicalTrackId}");
     expect(chartSearch).toContain("canonicalTrackId: e.canonical_track_id || null");
     expect(searchPage).toContain("registryTrackId={entry.canonicalTrackId}");
   });
@@ -241,7 +239,6 @@ describe("M8C.1 Track curation reach", () => {
     expect(articleTrackEmbeds).not.toContain("Play button + link");
 
     expect(mobileReleasePage).toContain("<PlayableArtwork");
-    expect(musicPage).toContain("<PlayableArtwork");
   });
 
   it("lets Post Track attachments use canonical Registry Track identity", () => {

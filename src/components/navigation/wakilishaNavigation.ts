@@ -19,7 +19,7 @@ export const WAKILISHA_NAVIGATION: readonly WkNavGroup[] = [{
   items: [
     { label: "Home", to: "/", icon: "Home" },
     { label: "Following", to: "/following", icon: "Heart", audience: "signed-in" },
-    { label: "Music", to: "/music", icon: "AudioLines" },
+    { label: "Releases", to: "/releases", icon: "Disc3" },
     { label: "Video", to: "/video", icon: "Video" },
     { label: "Audio", to: "/audio", icon: "Radio" },
     { label: "Magazine", to: "/magazine", icon: "NotebookText" },
@@ -35,7 +35,6 @@ export const WAKILISHA_NAVIGATION: readonly WkNavGroup[] = [{
 export const WAKILISHA_MORE_DESTINATIONS = [
   { label: "Podcasts", to: "/shows" },
   { label: "Playlists", to: "/playlists" },
-  { label: "Releases", to: "/releases" },
   { label: "Genres", to: "/genres" },
   { label: "Labels", to: "/labels" },
   { label: "Guides", to: "/guides" },

@@ -83,7 +83,11 @@ def routing_policy(root,rows):
     raw=regular(Path(root)/ROUTING_MARKER).read_bytes()
     check(len(raw)<65536 and digest(raw)==rows[ROUTING_MARKER]['sha256'],'Routing marker drift')
     value=json.loads(raw)
-    check(set(value)=={'format','routerSha256','runtimePatterns','entityAdmission','runtimeSha256','notFoundSha256'} and value['format']==2 and value['entityAdmission']=='deferred' and HEX.fullmatch(value['routerSha256']),'Unsupported routing policy')
+    fields={'format','routerSha256','runtimePatterns','entityAdmission','runtimeSha256','notFoundSha256'}
+    version=value.get('format')
+    check(version in (2,3) and set(value)==(fields if version==2 else fields|{'withdrawnRuntimePaths'}) and value['entityAdmission']=='deferred' and HEX.fullmatch(value['routerSha256']),'Unsupported routing policy')
+    if version==3:
+        check(value['withdrawnRuntimePaths']==['/music'] and '/music' not in value['runtimePatterns'] and not (Path(root)/'music').exists() and not any(n=='music' or n.startswith('music/') for n in rows),'Invalid runtime withdrawal authority')
     patterns=value['runtimePatterns']
     check(isinstance(patterns,list) and 0<len(patterns)<=250 and all(isinstance(v,str) and re.fullmatch(r'/(?:[A-Za-z0-9_-]+|:[A-Za-z][A-Za-z0-9]*)(?:/(?:[A-Za-z0-9_-]+|:[A-Za-z][A-Za-z0-9]*))*',v) for v in patterns) and patterns==sorted(set(patterns)),'Unsafe routing patterns')
     for name,key in zip(ROUTING_SHELLS,('runtimeSha256','notFoundSha256')):
@@ -105,6 +109,8 @@ def render_routing_v2(legacy,policy):
            '    location = /_wk-not-found.htm { internal; default_type text/html; }',
            '    location = /wk-origin-routing-v2.json { return 404; }',
            '    error_page 404 /_wk-not-found.htm;']
+    for route in policy.get('withdrawnRuntimePaths',[]):
+        lines.extend('    location = '+variant+' { return 410; }' for variant in (route,route+'/'))
     for route in policy['runtimePatterns']:
         pattern='/'.join('[^/]+' if part.startswith(':') else re.escape(part) for part in route.split('/'))
         lines.append('    location ~* ^'+pattern+'/?$ { try_files $uri $uri/index.html /_wk-runtime.htm; }')
@@ -115,6 +121,8 @@ def build_site(switch,before,old_root,new_root,retirements,existing_exact,policy
     # The full dump pin establishes the server context; never rewrite other directives.
     anchor=re.compile(rb'(?m)^([ \t]*)root[ \t]+'+re.escape(str(old_root).encode())+rb'[ \t]*;[ \t]*$')
     check(len(list(anchor.finditer(before)))==1,'Missing or ambiguous legacy root directive')
+    for route in (policy or {}).get('withdrawnRuntimePaths',[]):
+        check(all(v not in existing_exact and v not in switch.retirement_lines(retirements) for v in (route,route+'/')),'Runtime withdrawal conflicts with existing retirement or redirect')
     replacement=switch.render_include(new_root,retirements,existing_exact).splitlines()[1:]
     legacy=anchor.sub(lambda m:b'\n'.join(m.group(1)+line for line in replacement),before,count=1)
     return render_routing_v2(legacy,policy) if policy is not None else legacy
@@ -373,6 +381,7 @@ def prepare_second_origin(switch,*,state,site,site_section,redirect_snippet,exis
     check(all(following.get(path)==body for path,body in previous.items()),'Historical retirement removed or changed')
     old_policy=routing_policy(old_root,old_rows);new_policy=routing_policy(candidate_root,candidate_rows)
     check(old_policy is None or new_policy is not None,'Routing policy downgrade refused')
+    check(set((old_policy or {}).get('withdrawnRuntimePaths',[]))<=set((new_policy or {}).get('withdrawnRuntimePaths',[])),'Runtime withdrawal resurrection refused')
     check(build_site(switch,originals,legacy_root,old_root,prior,exact,old_policy)==before,'Accepted configuration not reproducible from original plan')
     rendered=build_site(switch,originals,legacy_root,release,retirement_text,exact,new_policy)
     return dict(site=site,old_root=old_root,candidate_root=candidate_root,release=release,old_rows=old_rows,candidate_rows=candidate_rows,candidate_seal=candidate_seal,nginx_pin=digest(current_dump),before_dump=current_dump,before=before,rendered=rendered)

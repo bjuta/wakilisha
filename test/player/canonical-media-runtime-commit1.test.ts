@@ -35,10 +35,6 @@ const artistChart = readFileSync(
   "src/pages/artists/detail/components/ArtistChartSection.tsx",
   "utf8",
 );
-const music = readFileSync(
-  "src/pages/music/page.tsx",
-  "utf8",
-);
 const artistTopSongs = readFileSync(
   "src/pages/artists/detail/components/ArtistTopSongs.tsx",
   "utf8",
@@ -348,22 +344,10 @@ describe(
     );
 
     it(
-      "uses canonical Release identity and the shared Share surface on Music",
+      "retains canonical Release identity in the shared player",
       () => {
         expect(playerContext).toContain(
           "releaseId?: string",
-        );
-        expect(music).toContain(
-          "activeReleaseId",
-        );
-        expect(music).toContain(
-          "releaseId:",
-        );
-        expect(music).toContain(
-          "<ShareSheet",
-        );
-        expect(music).not.toContain(
-          "navigator.clipboard?.writeText",
         );
       },
     );
