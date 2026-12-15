@@ -46,6 +46,7 @@ import {
   OFFLINE_REQUIRED_MARKERS,
   validateReporting1471OfflinePair,
   validateArtist1479OfflinePair,
+  artist1479UnexpectedDrift,
 } from "../../scripts/control-plane/verify-offline-operator-replay-proof.mjs";
 
 describe(
@@ -57,6 +58,13 @@ describe(
       const changed=pair.map(p=>({status:"A",path:p.migration_file}));
       const proofs=new Map(pair.map(p=>[p.migration_file,p]));
       expect(validateArtist1479OfflinePair(changed,proofs)).toEqual([]);
+      const cache="ops/media-processor/__pycache__/worker.cpython-312.pyc";
+      const source="ops/media-processor/worker.py";
+      const other="ops/media-processor/__pycache__/other.cpython-312.pyc";
+      expect(artist1479UnexpectedDrift([cache],true)).toEqual([]);
+      expect(artist1479UnexpectedDrift([cache],false)).toEqual([cache]);
+      expect(artist1479UnexpectedDrift([source,other,changed[0].path],true)).toEqual([source,other,changed[0].path]);
+      expect(artist1479UnexpectedDrift([cache+".sql"],true)).toEqual([cache+".sql"]);
       for(const proof of pair){
         const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
         expect(validateOfflineOperatorReplayProof(args)).toEqual([]);

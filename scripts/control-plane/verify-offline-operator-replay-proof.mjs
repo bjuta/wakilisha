@@ -441,6 +441,13 @@ export function validateArtist1479OfflinePair(changedActive,proofs) {
       migrationSha256:ARTIST1479_EXPECTED.paired_migration_sha256[file],baseMainSha:ARTIST1479_EXPECTED.base_main_sha}));
   return errors;
 }
+// The existing Critical Control Plane explicitly compiles worker.py between
+// the two replay checks. Its untracked CPython bytecode is not source evidence.
+// No tracked path (including bytecode) receives this exception.
+export function artist1479UnexpectedDrift(paths,untracked=false) {
+  return paths.filter(p=>!ARTIST1479_EVIDENCE_FILES.has(p)&&
+    !(untracked&&/^ops\/media-processor\/__pycache__\/worker\.cpython-\d{2,3}\.pyc$/.test(p)));
+}
 function validateArtist1479RepositoryState(changedActive,proofs,mergeBase) {
   const errors=validateArtist1479OfflinePair(changedActive,proofs);
   if(errors.length) return errors;
@@ -459,8 +466,9 @@ function validateArtist1479RepositoryState(changedActive,proofs,mergeBase) {
     errors.push("Artist #1479 baseline migrations changed");
   for(const args of [["diff","--name-only",release,"--"],["diff","--name-only",release,"HEAD","--"],["ls-files","--others","--exclude-standard"]]) {
     const drift=git(args,{allowFailure:true});
-    if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(p=>!ARTIST1479_EVIDENCE_FILES.has(p)))
-      errors.push("Artist #1479 source or migration bytes changed after acceptance");
+    const unexpected=artist1479UnexpectedDrift(drift.stdout.split(/\r?\n/).filter(Boolean),args[0]==="ls-files");
+    if(drift.status!==0||unexpected.length)
+      errors.push("Artist #1479 source or migration bytes changed after acceptance: "+(drift.status!==0?"git "+args[0]+" failed":unexpected.join(", ")));
   }
   const pins={...expected.paired_migration_sha256,...expected.verifier_sha256,
     "src/types/database.types.ts":expected.schema_types_sha256,[test]:expected.consolidated_test_sha256};
