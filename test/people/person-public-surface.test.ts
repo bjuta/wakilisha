@@ -1421,9 +1421,9 @@ describe(
         const mobileTop = readFileSync("src/components/mobile/MobileTopBar.tsx", "utf8");
 
         for (const route of [
-          "/music", "/video", "/audio", "/magazine", "/following",
+          "/releases", "/video", "/audio", "/magazine", "/following",
           "/artists", "/charts", "/credits",
-          "/shows", "/playlists", "/releases", "/genres", "/labels",
+          "/shows", "/playlists", "/genres", "/labels",
           "/guides", "/field", "/about", "/contact", "/faqs",
           "/privacy", "/terms",
         ]) {
