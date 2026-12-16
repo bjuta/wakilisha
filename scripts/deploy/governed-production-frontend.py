@@ -342,7 +342,7 @@ def reconcile_local_generation(t,stage_root,accepted_bytes,accepted_pin):
     finally:os.close(fd)
 
 
-def prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin):
+def prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin,*,forward_state=None,forward_original_binding=None):
     """Read-only local preflight for the canonical repeat stage coordinator."""
     stage_root=Path(stage_root);private_stage_directory(stage_root)
     require(HEX.fullmatch(accepted_pin) and sha(accepted_bytes)==accepted_pin,'Independent accepted checkpoint pin mismatch')
@@ -371,8 +371,16 @@ def prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin):
     review_file=candidate/'presentation-review.json'
     require(bool(review_pin)==review_file.exists(),'Accepted presentation review archive missing or unexpected')
     if review_pin is not None:require(HEX.fullmatch(review_pin) and sha(t.regular(review_file).read_bytes())==review_pin,'Accepted presentation review drift')
-    state=local_attempt(t,generations,accepted_pin,g+1)
-    require(not any((state/n).exists() for n in ('pending.json','stage.lock','accepted-generation.json','rejected-generation.json')),'Next local stage already pending or resolved')
+    if forward_state is None:
+        require(forward_original_binding is None,'Unexpected forward stage binding')
+        state=local_attempt(t,generations,accepted_pin,g+1)
+        require(not any((state/n).exists() for n in ('pending.json','stage.lock','accepted-generation.json','rejected-generation.json')),'Next local stage already pending or resolved')
+    else:
+        require(isinstance(forward_original_binding,dict),'Exact original forward binding required')
+        original=local_attempt(t,generations,accepted_pin,g+1,follow_forward=False)
+        forward_original_local(t,original,forward_original_binding)
+        state=Path(forward_state);private_stage_directory(state)
+        require(state.parent==generations and state.name.startswith('forward-stage-') and state!=original and not any(state.iterdir()),'Private empty forward scratch required')
     return state,manifest,names['receipt']
 
 
@@ -381,14 +389,14 @@ def verify_presentation_review(repo,prior,candidate):
     return json.loads(capture(['node',Path(repo)/'scripts/seo/governed-presentation-review.mjs','--verify-stage',prior,candidate],cwd=repo,env=safe,timeout=60))
 
 
-def stage_repeat(t,repo,stage_root,shell,accepted_bytes,accepted_pin,env,main=None):
+def stage_repeat(t,repo,stage_root,shell,accepted_bytes,accepted_pin,env,main=None,*,forward_state=None,forward_original_binding=None):
     """Use existing JS coordinator and its offline verifier, never activate here.
 
     Caller must establish exact clean main, actual origin parity, accepted pin,
     authenticated read-only CLI and independently acquired retirement events.
     """
     require(not os.getenv('CI') and not os.getenv('GITHUB_ACTIONS'),'Live stage forbidden in CI')
-    repo,shell=map(Path,(repo,shell));state,manifest,prior=prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin)
+    repo,shell=map(Path,(repo,shell));state,manifest,prior=prepare_repeat_stage(t,stage_root,accepted_bytes,accepted_pin,forward_state=forward_state,forward_original_binding=forward_original_binding)
     require(repo.is_absolute() and repo.resolve()==repo and repo.is_dir() and shell.is_absolute() and shell.resolve()==shell and shell.is_dir(),'Exact repository and fresh shell required')
     require(all(x!=y and x not in y.parents and y not in x.parents for i,x in enumerate((repo,shell,state)) for y in (repo,shell,state)[i+1:]),'Overlapping repeat stage roots')
     cli=Path(env['WAKILISHA_SEO_MANAGED_CLI']);t.regular(cli)
