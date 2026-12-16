@@ -198,6 +198,12 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B test/seo/test-governed-forward-integration.py
 
+      - name: Test governed forward transport and interruption recovery (offline fixtures)
+        env:
+          WK_FORWARD_TEST_REPO: ${{ github.workspace }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -B test/seo/test-governed-forward-transport.py
+
       - name: Run critical security and lifecycle tests
         run: npm run test:critical
 
