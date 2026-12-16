@@ -655,15 +655,92 @@ function validateFirstPaintProof({proof,migrationFile,migrationSha256,baseMainSh
   if(Object.keys(proof??{}).some(key=>!Object.hasOwn(e,key))) errors.push("First-paint unexpected evidence field");
   return errors;
 }
+// The original release_patch_sha256 is retained and checked in the exact
+// operator proof. Its textual git diff serialization is NOT a portable object
+// identity (e.g. core.abbrev changes index lines). Bind the immutable base,
+// candidate, single-parent ancestry and complete changed-path inventory instead.
+const FIRST_PAINT_BASE_TREE = "19197d7ad25450df9502bc9e0e5a9f629faa09a2";
+const FIRST_PAINT_FROZEN_CHANGES = Object.freeze([
+  [
+    "M",
+    "index.html"
+  ],
+  [
+    "M",
+    "public/wk-theme-bootstrap-v1.js"
+  ],
+  [
+    "M",
+    "scripts/performance/audit-admin-route-build-output.mjs"
+  ],
+  [
+    "M",
+    "scripts/performance/audit-admin-route-splitting.mjs"
+  ],
+  [
+    "M",
+    "scripts/performance/audit-public-route-splitting.mjs"
+  ],
+  [
+    "M",
+    "src/App.tsx"
+  ],
+  [
+    "M",
+    "src/pages/releases/page.tsx"
+  ],
+  [
+    "M",
+    "src/router/lazyPublic.tsx"
+  ],
+  [
+    "M",
+    "src/services/publicContent/client.ts"
+  ],
+  [
+    "A",
+    "src/services/publicContent/firstCatalogue.ts"
+  ],
+  [
+    "M",
+    "src/types/database.types.ts"
+  ],
+  [
+    "A",
+    "supabase/migrations/20261216142117_wk_public_release_catalogue_first_v1.sql"
+  ]
+]);
+export function validateFirstPaintFrozenObjects({mergeBase,candidate}) {
+  const e=FIRST_PAINT_EXPECTED, errors=[];
+  if(mergeBase!==e.base_main_sha || candidate!==e.replay_candidate_head_sha)
+    return ["First-paint exact base/candidate mismatch"];
+  const read=(args)=>spawnSync("git",["--no-replace-objects",...args],{encoding:"utf8",maxBuffer:32*1024*1024});
+  const baseTree=read(["rev-parse",mergeBase+"^{tree}"]);
+  if(baseTree.status!==0||baseTree.stdout.trim()!==FIRST_PAINT_BASE_TREE) errors.push("First-paint base tree mismatch");
+  const tree=read(["rev-parse",candidate+"^{tree}"]);
+  if(tree.status!==0||tree.stdout.trim()!==e.replay_candidate_tree_sha) errors.push("First-paint frozen tree mismatch");
+  const parents=read(["rev-list","--parents","-n","1",candidate]);
+  if(parents.status!==0||parents.stdout.trim()!==candidate+" "+mergeBase) errors.push("First-paint frozen parent mismatch");
+  const delta=read(["diff-tree","--no-commit-id","--name-status","--no-renames","--no-ext-diff","--no-textconv","-r","-z",mergeBase,candidate,"--"]);
+  // Compare NUL-delimited status/path pairs as a set, even if diff.orderFile
+  // changes presentation order. Reject missing, extra or duplicate pairs.
+  const fields=(delta.stdout??"").split("\0");
+  const pairs=[];
+  const terminated=fields.pop()==="";
+  for(let i=0;i<fields.length;i+=2) pairs.push([fields[i],fields[i+1]]);
+  const canonical=pairs.sort((x,y)=>x[1]<y[1]?-1:x[1]>y[1]?1:0);
+  if(delta.status!==0||!terminated||fields.length%2!==0||
+    JSON.stringify(canonical)!==JSON.stringify(FIRST_PAINT_FROZEN_CHANGES))
+    errors.push("First-paint frozen changed-path inventory mismatch");
+  return errors;
+}
+
 function validateFirstPaintRepositoryDelta({changedActive,mergeBase,actualTypesSha256}) {
   const e=FIRST_PAINT_EXPECTED, errors=[], candidate=e.replay_candidate_head_sha;
   if(JSON.stringify(changedActive.map(x=>[x.status,x.path]))!==JSON.stringify([["A",e.migration_file]])) errors.push("First-paint must bind exactly one added migration");
-  const tree=git(["rev-parse",candidate+"^{tree}"],{allowFailure:true});
-  if(tree.status!==0||tree.stdout.trim()!==e.replay_candidate_tree_sha) errors.push("First-paint frozen tree mismatch");
+  errors.push(...validateFirstPaintFrozenObjects({mergeBase,candidate}));
   const prior=spawnSync("git",["show",mergeBase+":src/types/database.types.ts"],{maxBuffer:32*1024*1024});
   if(prior.status!==0||createHash("sha256").update(prior.stdout??Buffer.alloc(0)).digest("hex")!==e.prior_schema_types_sha256) errors.push("First-paint prior types mismatch");
-  const patch=spawnSync("git",["diff","--binary",mergeBase,candidate],{maxBuffer:32*1024*1024});
-  if(patch.status!==0||createHash("sha256").update(patch.stdout??Buffer.alloc(0)).digest("hex")!==e.release_patch_sha256) errors.push("First-paint retained release patch mismatch");
   if(actualTypesSha256!==e.schema_types_sha256||createHash("sha256").update(readFileSync("src/types/database.types.ts")).digest("hex")!==e.schema_types_sha256) errors.push("First-paint predicted type bytes mismatch");
   for(const args of [["diff","--name-only",candidate,"--"],["diff","--name-only",candidate,"HEAD","--"]]){
     const drift=git(args,{allowFailure:true});

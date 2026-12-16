@@ -1,6 +1,7 @@
 import {
   readFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import {
   describe,
   expect,
@@ -46,6 +47,7 @@ import {
   OFFLINE_REQUIRED_MARKERS,
   validateReporting1471OfflinePair,
   validateArtist1479OfflinePair,
+  validateFirstPaintFrozenObjects,
   artist1479UnexpectedDrift,
 } from "../../scripts/control-plane/verify-offline-operator-replay-proof.mjs";
 
@@ -60,6 +62,19 @@ describe(
       for(const drift of [{hosted_schema_generator_format_parity:"PASS"},{github_ci_claimed:true},{workflow_run_id:1},{production_mutation:true},{schema_migration_count:304},{release_patch_sha256:"0".repeat(64)},{schema_types_sha256:"0".repeat(64)}]) expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
       expect(validateOfflineOperatorReplayProof({...args,migrationSha256:"0".repeat(64)})).not.toEqual([]);
       expect(validateOfflineOperatorReplayProof({...args,baseMainSha:"0".repeat(40)})).not.toEqual([]);
+    });
+    it("binds frozen first-paint Git objects independently of patch serialization", () => {
+      const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261216142117_wk_public_release_catalogue_first_v1.sql.json","utf8"));
+      const mergeBase=proof.base_main_sha, candidate=proof.replay_candidate_head_sha;
+      const patch=(abbrev)=>spawnSync("git",["-c","core.abbrev="+abbrev,"diff","--binary",mergeBase,candidate],{maxBuffer:32*1024*1024});
+      const short=patch(7), full=patch(40);
+      expect(short.status).toBe(0);
+      expect(full.status).toBe(0);
+      expect(short.stdout.equals(full.stdout)).toBe(false);
+      expect(validateFirstPaintFrozenObjects({mergeBase,candidate})).toEqual([]);
+      expect(validateFirstPaintFrozenObjects({mergeBase:candidate,candidate})).not.toEqual([]);
+      expect(validateFirstPaintFrozenObjects({mergeBase,candidate:mergeBase})).not.toEqual([]);
+      expect(validateFirstPaintFrozenObjects({mergeBase,candidate:"0".repeat(40)})).not.toEqual([]);
     });
     it("binds Gen12 to the exact full-schema operator receipt and rejects forged or drifted evidence", () => {
       const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261216115653_wk_public_release_catalogue_v1.sql.json","utf8"));
