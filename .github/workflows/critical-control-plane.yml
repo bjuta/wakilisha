@@ -192,6 +192,12 @@ jobs:
           echo "VITE_PUBLIC_SUPABASE_URL=https://${SUPABASE_PROJECT_REF}.supabase.co" >> "$GITHUB_ENV"
           echo "VITE_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
 
+      - name: Test governed forward supersession integration (offline fixtures)
+        env:
+          WK_FORWARD_TEST_REPO: ${{ github.workspace }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -B test/seo/test-governed-forward-integration.py
+
       - name: Run critical security and lifecycle tests
         run: npm run test:critical
 
