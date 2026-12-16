@@ -52,6 +52,22 @@ import {
 describe(
   "migration replay contract",
   () => {
+    it("binds Gen12 to the exact full-schema operator receipt and rejects forged or drifted evidence", () => {
+      const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261216115653_wk_public_release_catalogue_v1.sql.json","utf8"));
+      const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+      expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+      expect(validateOfflineOperatorReplayProof({...args,migrationSha256:"0".repeat(64)})).not.toEqual([]);
+      expect(validateOfflineOperatorReplayProof({...args,baseMainSha:"0".repeat(40)})).not.toEqual([]);
+      for(const key of Object.keys(proof)) {
+        const drift={...proof}; delete drift[key];
+        expect(validateOfflineOperatorReplayProof({...args,proof:drift}),key).not.toEqual([]);
+      }
+      for(const drift of [{workflow_run_id:49792539831},{github_ci_claimed:true},{hosted_preview_used:true},
+        {hosted_schema_generator_format_parity:"PASS"},{schema_types_sha256:"0".repeat(64)},
+        {schema_migration_count:303},{cleanup:"pending"},{operator_reported_markers:[]},
+        {replay_candidate_head_sha:"0".repeat(40)},{proof_profile:"other"}])
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
+    });
     it("binds the Artist #1479 pair to exact local evidence without hosted or partial claims", () => {
       const paths=["docs/engineering/replay-proofs/20261215060817_artist_identity_verification_authority_v1.sql.json", "docs/engineering/replay-proofs/20261215065613_artist_identity_verification_slug_batch_v1.sql.json"];
       const pair=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
