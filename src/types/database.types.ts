@@ -28665,7 +28665,10 @@ export type Database = {
         Returns: string
       }
       wk_norm: { Args: { value: string }; Returns: string }
-      wk_public_release_catalogue_v1: { Args: never; Returns: Json }
+      wk_public_release_catalogue_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       wk_safe_bigint: { Args: { value: string }; Returns: number }
       wk_safe_bool: { Args: { value: string }; Returns: boolean }
       wk_safe_date: { Args: { value: string }; Returns: string }
