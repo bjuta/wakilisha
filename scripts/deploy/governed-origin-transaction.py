@@ -451,7 +451,10 @@ def read_accepted_chain(state):
     chain=[genesis]
     while chain[-1][1] in children:
         row=children.pop(chain[-1][1]);a,pin,d=row;parent=chain[-1][0];c=a['checkpoint'];pc=parent['checkpoint']
-        check(c['rollbackRoot']==pc['activeRoot'] and c['rollbackConfigSha256']==pc['activeConfigSha256'] and c['rollbackRowsSha256']==pc['activeRowsSha256'],'Broken generation rollback lineage')
+        if 'forwardSupersession' in a:
+            original=forward_finish_binding(state,d,parent,chain[-1][1],a)
+            check(original in pending,'Superseded child absent or already resolved');pending.remove(original)
+        else:check(c['rollbackRoot']==pc['activeRoot'] and c['rollbackConfigSha256']==pc['activeConfigSha256'] and c['rollbackRowsSha256']==pc['activeRowsSha256'],'Broken generation rollback lineage')
         check(a['generation']==len(chain)+1,'Generation sequence mismatch')
         chain.append(row)
     check(not children,'Orphaned accepted generation')
@@ -465,7 +468,7 @@ def read_accepted_chain(state):
     return chain,pending
 
 
-def seal_repeat(*,state,site,site_section,child,accepted_parent_pin,receipt_bytes,result_bytes,evidence_bytes,evidence_pin,main,candidate_rows,old_rows,dump,validate,pending_bytes,capture_bytes,activation_bytes,candidate_path,retirement_bytes,workload_bytes=None,workload_pin=None):
+def seal_repeat(*,state,site,site_section,child,accepted_parent_pin,receipt_bytes,result_bytes,evidence_bytes,evidence_pin,main,candidate_rows,old_rows,dump,validate,pending_bytes,capture_bytes,activation_bytes,candidate_path,retirement_bytes,workload_bytes=None,workload_pin=None,forward_product_bytes=None,forward_product_pin=None):
     """Accept a completed child only after independent postflight, not activation.
 
     An incomplete/rejected child remains fenced for explicit recovery. No journal
@@ -479,21 +482,33 @@ def seal_repeat(*,state,site,site_section,child,accepted_parent_pin,receipt_byte
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         chain,pending=read_accepted_chain(state)
         replay=chain[-1][2]==child and len(chain)>1
-        check((replay and not pending) or pending==[child],'Unreconciled or ambiguous child transaction')
+        forward=(child/'forward-intent.json').exists()
+        check(forward==(forward_product_bytes is not None)==(forward_product_pin is not None),'Explicit forward Finish evidence required')
+        intent=json.loads(regular(child/'forward-intent.json').read_bytes()) if forward else None
+        check((replay and not pending) or (set(pending)=={child,state/intent['originalChild']} if forward else pending==[child]),'Unreconciled or ambiguous child transaction')
         parent,parent_pin,_=chain[-2] if replay else chain[-1]
         check(HEX.fullmatch(accepted_parent_pin) and parent_pin==accepted_parent_pin,'Independent parent checkpoint pin mismatch')
         check(child.parent==state and child.resolve()==child,'Unsafe child journal')
         check(json.loads(regular(child/'parent.json').read_bytes())=={'acceptedCheckpointSha256':parent_pin,'publicationActivationAuthority':False},'Parent journal drift')
         c=_verify_checkpoint_locked(state=child,site=site,receipt_bytes=receipt_bytes,result_bytes=result_bytes,evidence_bytes=evidence_bytes,evidence_pin=evidence_pin,main=main,candidate_rows=candidate_rows,old_rows=old_rows,dump=dump,site_section=site_section,validate=validate,repeat=True)
-        pc=parent['checkpoint'];check(c['rollbackRoot']==pc['activeRoot'] and c['rollbackConfigSha256']==pc['activeConfigSha256'] and c['rollbackRowsSha256']==pc['activeRowsSha256'],'Broken generation rollback lineage')
+        pc=parent['checkpoint']
+        if forward:
+            original,(bridge,successor)=forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes)
+            check(old_rows==bridge and forward_rows_pin(successor)==c['activeRowsSha256'],'Forward physical artifact mismatch')
+        else:check(c['rollbackRoot']==pc['activeRoot'] and c['rollbackConfigSha256']==pc['activeConfigSha256'] and c['rollbackRowsSha256']==pc['activeRowsSha256'],'Broken generation rollback lineage')
         check(child.name=='repeat-'+main+'-'+c['artifactSha256'][:16],'Generation journal name mismatch')
         local=bind_local_stage(pending_bytes=pending_bytes,receipt_bytes=receipt_bytes,result_bytes=result_bytes,capture_bytes=capture_bytes,activation_bytes=activation_bytes,evidence_bytes=evidence_bytes,candidate_path=candidate_path)
         check(json.loads(result_bytes)['retirementsSha256']==digest(retirement_bytes),'Retirement plan pin mismatch')
         plan_bytes=regular(child/'plan.json').read_bytes()
         check(json.loads(plan_bytes)=={'main':main,'artifactSha256':c['artifactSha256'],'retirementsSha256':digest(retirement_bytes),'publicationActivationAuthority':False},'Origin plan differs from accepted stage')
-        check(json.loads(regular(child/'pending.json').read_bytes())['nginxDumpSha256']==parent['activeNginxDumpSha256'],'Parent Nginx pin mismatch')
+        preimage_pin=json.loads(regular(child/'forward-bridge.json').read_bytes())['bridgeDumpSha256'] if forward else parent['activeNginxDumpSha256']
+        check(json.loads(regular(child/'pending.json').read_bytes())['nginxDumpSha256']==preimage_pin,'Parent Nginx pin mismatch')
         current=dump();before=regular(child/'before.conf').read_bytes();after=regular(child/'candidate.conf').read_bytes()
-        verify_full_dump_transition(current,site_section,before,after,parent['activeNginxDumpSha256'])
+        verify_full_dump_transition(current,site_section,before,after,preimage_pin)
+        if forward:
+            original_conf=regular(original/'candidate.conf').read_bytes()
+            verify_full_dump_transition(current,site_section,original_conf,after,json.loads(regular(child/'forward-bridge.json').read_bytes())['physicalDumpSha256'])
+            verify_full_dump_transition(current,site_section,regular(original/'before.conf').read_bytes(),after,parent['activeNginxDumpSha256'])
         encode=lambda b:base64.b64encode(b).decode('ascii')
         records={n:encode(b) for n,b in [('candidateReceipt',receipt_bytes),('stageResult',result_bytes),('operatorEvidence',evidence_bytes),('localPending',pending_bytes),('retirements',retirement_bytes)]}
         journal_records={n:encode(regular(child/n).read_bytes()) for n in c['journalSha256']}
@@ -501,13 +516,26 @@ def seal_repeat(*,state,site,site_section,child,accepted_parent_pin,receipt_byte
         check(regular(site).read_bytes()==after and dump()==current,'Origin changed before checkpoint commit')
         record={'format':1,'kind':'wakilisha-accepted-repeat','generation':len(chain) if replay else len(chain)+1,'parentSha256':parent_pin,'planSha256':digest(plan_bytes),'checkpoint':c,'localStageSha256':local,'activeNginxDumpSha256':digest(current),'records':records,'journalRecords':journal_records,'candidateRows':candidate_rows,'rollbackRows':old_rows,'publicationActivationAuthority':False}
         evidence=json.loads(evidence_bytes)
+        if forward:
+            ip=digest(regular(child/'forward-intent.json').read_bytes());forward_product(forward_product_bytes,forward_product_pin,intent,ip,evidence_bytes,evidence_pin)
+            check(evidence.get('workloadApprovalRequired') is True and evidence.get('forwardIntentSha256')==ip and isinstance(workload_bytes,bytes) and json.loads(workload_bytes).get('forwardProductSha256')==forward_product_pin,'Forward product/workload approval required')
+            record['forwardSupersession']={'intentSha256':ip,'approvalSha256':digest(regular(child/'forward-approval.json').read_bytes()),'bridgeSha256':digest(regular(child/'forward-bridge.json').read_bytes()),'productSha256':forward_product_pin,'originalChild':intent['originalChild'],'originalLocalSha256':intent['originalLocalSha256'],'logicalParent':parent_pin,'publicationActivationAuthority':False}
+            records['forwardProduct']=encode(forward_product_bytes)
         if evidence.get('workloadApprovalRequired') is True:
             check(isinstance(workload_bytes,bytes) and isinstance(workload_pin,str) and HEX.fullmatch(workload_pin) and digest(workload_bytes)==workload_pin,'Independent workload approval pin required')
             approval=json.loads(workload_bytes)
             check(approval.get('evidenceSha256')==evidence_pin and approval.get('parentCheckpointSha256')==parent_pin and approval.get('decision')=='accepted' and approval.get('main')==main and approval.get('publicationActivationAuthority') is False,'Workload approval binding differs')
             record['workloadAcceptanceSha256']=workload_pin;records['workloadAcceptance']=encode(workload_bytes)
-            accepted_record(child/'workload-acceptance.json',workload_bytes)
+            if not forward:accepted_record(child/'workload-acceptance.json',workload_bytes)
         else:check(workload_bytes is None and workload_pin is None,'Unexpected workload approval')
+        if forward:
+            # Validate everything before committing acceptance; partial evidence
+            # publication stays pending and identical replay is safe.
+            forward_finish_binding(state,child,parent,parent_pin,record,product_bytes=forward_product_bytes)
+            check(inventory(Path(intent['physicalRoot']))==intent['physicalRows'] and forward_rows_pin(inventory(Path(pc['activeRoot'])))==pc['activeRowsSha256'],'Original physical or accepted artifact drift before Finish')
+            accepted_record(child/'forward-product.json',forward_product_bytes)
+            accepted_record(child/'workload-acceptance.json',workload_bytes)
+            forward_finish_binding(state,child,parent,parent_pin,record)
         pin=accepted_record(child/'accepted.json',canonical_bytes(record))
         return {'acceptedCheckpointSha256':pin,'activeRoot':c['activeRoot'],'sourceEpoch':c['sourceEpoch'],'generation':record['generation'],'journalsRetained':True,'publicationActivationAuthority':False}
     finally:os.close(fd)
@@ -581,3 +609,206 @@ def seal_rejected_repeat(*,state,child,site,site_section,accepted_parent_pin,exp
         seal=accepted_record(child/'rejected.json',canonical_bytes(record))
         return {'rejectedCheckpointSha256':seal,'acceptedCheckpointSha256':pin,'activeRoot':str(active),'journalsRetained':True,'publicationActivationAuthority':False}
     finally:os.close(fd)
+
+# Explicit code-only supersession. The ordinary repeat transaction and Finish
+# do not infer this authority from an active, unaccepted generation.
+FORWARD_JOURNALS=('before.conf','candidate.conf','parent.json','pending.json','plan.json','result.json')
+FORWARD_RUNTIME=('.js','.mjs','.css','.wasm','.woff','.woff2','.ttf')
+FORWARD_EVIDENCE=('origin','postflight','failure','performance','compatibility')
+
+def forward_rows_pin(rows):
+    return digest(json.dumps(rows,sort_keys=True,separators=(',',':')).encode())
+
+def forward_pinned(raw,pin):
+    check(isinstance(raw,bytes) and isinstance(pin,str) and HEX.fullmatch(pin) and digest(raw)==pin,'Independent forward evidence pin mismatch')
+    return json.loads(raw)
+
+def forward_runtime(name):
+    return name.startswith('assets/') or name.lower().endswith(FORWARD_RUNTIME)
+
+def forward_config(raw,source,target):
+    # Exactly one root directive. No other routing/security directive is changed.
+    a=re.compile(rb'(?m)^([ \t]*root[ \t]+)'+re.escape(str(source).encode())+rb'([ \t]*;[ \t]*)$')
+    check(source!=target and len(list(a.finditer(raw)))==1,'Forward root directive mismatch')
+    return a.sub(lambda m:m[1]+str(target).encode()+m[2],raw,count=1)
+
+def forward_original(state,child,parent,parent_pin,evidence,pins):
+    """Verify retained review and successful but unaccepted original journal."""
+    check(set(evidence)==set(pins)==set(FORWARD_EVIDENCE),'Incomplete forward evidence')
+    x={k:forward_pinned(evidence[k],pins[k]) for k in FORWARD_EVIDENCE}
+    o,p,b,s,c=(x[k] for k in FORWARD_EVIDENCE);pc=parent['checkpoint'];origin=o['origin']
+    check(o['kind']=='gen12-origin-read-only-review' and o['format']==1 and o['productionWrites'] is False and o['publicationActivationAuthority'] is False and o['parentSha256']==p['parentCheckpointSha256']==parent_pin and o['parentGeneration']==parent.get('generation',1),'Forward logical parent mismatch')
+    check(child.parent==state and child.resolve()==child and child.is_dir() and not child.stat().st_mode&0o077 and set(f.name for f in child.iterdir())==set(FORWARD_JOURNALS),'Original successful journal changed or resolved')
+    raw={n:regular(child/n).read_bytes() for n in FORWARD_JOURNALS};j={n:digest(v) for n,v in raw.items()}
+    check(j==o['journalSha256'] and o['child']==child.name,'Original journal pin mismatch')
+    pj,pl,pn,res=map(json.loads,(raw['parent.json'],raw['plan.json'],raw['pending.json'],raw['result.json']))
+    check(pj=={'acceptedCheckpointSha256':parent_pin,'publicationActivationAuthority':False} and pl['publicationActivationAuthority'] is False and pn['publicationActivationAuthority'] is False and res['publicationActivationAuthority'] is False,'Original journal authority mismatch')
+    check(origin==p['origin'] and origin['status']=='verified' and origin['nginxHealthy'] is True and origin['journalRetained'] is True and p['publicationActivationAuthority'] is False,'Original postflight mismatch')
+    check(pl['main']==p['main']==b['main'] and pl['artifactSha256']==pn['candidateArtifactSha256']==p['candidateArtifactSha256']==origin['artifactSha256']==b['artifactSha256'] and child.name=='repeat-'+pl['main']+'-'+pl['artifactSha256'][:16],'Original release identity mismatch')
+    check(pn['release']==res['release']==origin['release'] and pn['oldRoot']==pc['activeRoot'] and pn['nginxDumpSha256']==parent['activeNginxDumpSha256'] and pn['beforeSha256']==digest(raw['before.conf'])==pc['activeConfigSha256']==origin['beforeSha256'] and pn['candidateSha256']==digest(raw['candidate.conf'])==res['configSha256']==origin['configSha256'] and res['result']=='origin-probe-passed' and res['retainedAssets']==origin['retainedAssets'] and origin['rollbackRowsSha256']==pc['activeRowsSha256'],'Original physical preimage mismatch')
+    import datetime as dt
+    instant=lambda v:dt.datetime.fromisoformat(v.replace('Z','+00:00'))
+    check(instant(p['recordedActivationAt'])<=instant(p['observedAt'])<=instant(b['startedAt'])<instant(b['endedAt']) and b['networkMode']=='fresh Chromium contexts; mutation guard; no mocked or substituted responses; routing disables browser cache' and b['statuses']['startup']==0,'Original live evidence chronology or mode mismatch')
+    check(b['parent']==parent_pin and b['postflightSha256']==pins['postflight'] and b['performanceSha256']==pins['performance'] and b['productionWrites'] is False and b['finish'] is False and b['statuses']['performance']!=0,'Original failure receipt mismatch')
+    check(isinstance(s,list) and sorted((v['width'],v['iteration']) for v in s)==[(390,1),(390,2),(390,3),(1440,1),(1440,2),(1440,3)] and all(v['failure'] is None and v['errors']==[] and type(v['firstCardMs']) in (int,float) and 2000<v['firstCardMs']<60000 and v['initialCards']==30 and v['initialRpc']==1 and v['initialRegistry']==0 and len(v['rpc'])==1 and v['rpc'][0]['status']==200 for v in s),'Original strict failure not established')
+    check(c['productionWrites'] is False and c['publicationActivationAuthority'] is False and c['retainedBuild'] is True and c['rebuild'] is False and c['servingRowsSha256']==origin['releaseRowsSha256'] and c['localStaticHttpOld']==c['localStaticHttpNew'] and c['localStaticHttpOld']>0 and c['integrityChecks'] and all(v is True for v in c['integrityChecks'].values()),'Compatibility receipt invalid')
+    return x,raw,pl,pn
+
+def forward_pair(physical,candidate):
+    successor=dict(candidate);bridge=dict(physical)
+    for n,v in physical.items():
+        if not forward_runtime(n):continue
+        if n.startswith('assets/'):
+            check(not n.lower().endswith(('.html','.htm')),'Unexpected historical asset HTML')
+            check(n not in successor or successor[n]==v,'Forward asset URL collision: '+n);successor[n]=v
+        else:check(successor.get(n)==v,'Serving non-asset runtime missing or changed: '+n)
+    for n,v in successor.items():
+        if not forward_runtime(n):continue
+        check(n not in bridge or bridge[n]==v,'Reverse asset URL collision: '+n);bridge[n]=v
+    check(physical.get('wk-theme-bootstrap-v1.js')==candidate.get('wk-theme-bootstrap-v1.js') and 'wk-theme-bootstrap-v1.js' in physical and 'wk-theme-bootstrap-v2.js' in candidate and candidate['wk-theme-bootstrap-v2.js']!=physical['wk-theme-bootstrap-v1.js'],'Versioned bootstrap mismatch')
+    return bridge,successor
+
+def forward_intent(*,state,child,parent,parent_pin,evidence,pins,main,candidate_rows,retained_candidate_rows,physical_rows,receipt_bytes,result_bytes,site,site_section,original_local):
+    import base64
+    x,raw,pl,pn=forward_original(state,child,parent,parent_pin,evidence,pins);c=x['compatibility'];o=x['origin']['origin']
+    check(re.fullmatch('[a-f0-9]{40}',main) and main!=pl['main'],'Invalid successor main')
+    check(forward_rows_pin(physical_rows)==o['releaseRowsSha256'],'Physical serving inventory mismatch')
+    order=lambda rows:{n:rows[n] for n in sorted(rows,key=lambda n:tuple(n.split('/')))}
+    candidate_rows=order(candidate_rows);retained_candidate_rows=order(retained_candidate_rows)
+    check(tree_seal(retained_candidate_rows)==c['restoredArtifactSha256'],'Retained build artifact mismatch')
+    old_bridge,old_successor=forward_pair(physical_rows,retained_candidate_rows)
+    check(forward_rows_pin(old_bridge)==c['reverseFixtureRowsSha256'] and forward_rows_pin(old_successor)==c['successorFixtureRowsSha256'],'Retained paired compatibility mismatch')
+    # A fresh governed publication capture may re-render documents. No runtime
+    # bytes may change without a new build and compatibility review.
+    delta={n for n in set(candidate_rows)|set(retained_candidate_rows) if candidate_rows.get(n)!=retained_candidate_rows.get(n)}
+    check(all(not forward_runtime(n) and n in candidate_rows and n in retained_candidate_rows and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json') for n in delta),'Fresh stage differs outside reviewed document material')
+    bridge,successor=forward_pair(physical_rows,candidate_rows);check(bridge==old_bridge,'Fresh stage changes reverse compatibility')
+    r,s=json.loads(receipt_bytes),json.loads(result_bytes);prior=json.loads(base64.b64decode(parent['records']['candidateReceipt'],validate=True))
+    check(all(r[k]==prior[k] for k in ('sourceEpoch','manifestSha256','routes','retired','surfaces')) and r['sourceEpoch']==x['postflight']['sourceEpoch'] and r['manifestSha256']==x['postflight']['manifestSha256'],'Not exact code-only publication parity')
+    check(s['result']=='staged' and s.get('codeOnlyReuse') is True and s['publicationActivationAuthority'] is False and r['publicationActivationAuthority'] is False and s['artifactSha256']==tree_seal(candidate_rows) and s['sourceEpoch']==r['sourceEpoch'] and s['receiptPin']==digest(receipt_bytes) and s['retirementsSha256']==pl['retirementsSha256'],'Successor stage identity mismatch')
+    check(str(site)==pn['site'] and isinstance(site_section,str) and site_section.startswith('/'),'Site identity mismatch')
+    required={'pending','receipt','result','capture','activation','activationRecord','postflight','retirements'}
+    check(set(original_local)==required and all(HEX.fullmatch(v) for v in original_local.values()) and original_local['receipt']==x['postflight']['candidateReceiptSha256'] and original_local['result']==x['postflight']['candidateResultSha256'] and original_local['activationRecord']==x['postflight']['activationRecordSha256'] and original_local['postflight']==pins['postflight'],'Original local stage binding mismatch')
+    name=main+'-'+s['artifactSha256'][:16];physical=Path(pn['release']);base=physical.parent;bridge_root=base/('forward-rollback-'+name);release=base/('governed-'+name)
+    check(all(p.is_absolute() and p.resolve()==p for p in (physical,bridge_root,release)) and len({physical,bridge_root,release,Path(parent['checkpoint']['activeRoot'])})==4,'Unsafe supersession roots')
+    bconf=forward_config(raw['candidate.conf'],physical,bridge_root);aconf=forward_config(bconf,bridge_root,release)
+    return {'format':1,'kind':'wakilisha-forward-intent-v1','logicalParent':parent_pin,'originalChild':child.name,'originalJournalSha256':x['origin']['journalSha256'],'originalLocalSha256':original_local,'evidencePins':pins,'evidence':{k:base64.b64encode(v).decode('ascii') for k,v in evidence.items()},'main':main,'artifactSha256':s['artifactSha256'],'receiptSha256':digest(receipt_bytes),'resultSha256':digest(result_bytes),'retirementsSha256':s['retirementsSha256'],'physicalRoot':str(physical),'bridgeRoot':str(bridge_root),'release':str(release),'site':str(site),'siteSection':site_section,'physicalRows':physical_rows,'retainedCandidateRows':retained_candidate_rows,'physicalRowsSha256':forward_rows_pin(physical_rows),'bridgeRowsSha256':forward_rows_pin(bridge),'successorRowsSha256':forward_rows_pin(successor),'physicalConfigSha256':digest(raw['candidate.conf']),'bridgeConfigSha256':digest(bconf),'successorConfigSha256':digest(aconf),'publicationActivationAuthority':False}
+
+def forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes):
+    import base64
+    original=state/intent['originalChild'];check(original.parent==state and original!=child,'Unsafe original child identity')
+    e={k:base64.b64decode(v,validate=True) for k,v in intent['evidence'].items()}
+    expected=forward_intent(state=state,child=original,parent=parent,parent_pin=parent_pin,evidence=e,pins=intent['evidencePins'],main=intent['main'],candidate_rows=candidate_rows,retained_candidate_rows=intent['retainedCandidateRows'],physical_rows=intent['physicalRows'],receipt_bytes=receipt_bytes,result_bytes=result_bytes,site=Path(intent['site']),site_section=intent['siteSection'],original_local=intent['originalLocalSha256'])
+    check(intent==expected and child.name=='repeat-'+intent['main']+'-'+intent['artifactSha256'][:16],'Forward intent drift')
+    return original,forward_pair(intent['physicalRows'],candidate_rows)
+
+def forward_approval(raw,pin,intent_pin):
+    check(forward_pinned(raw,pin)=={'format':1,'kind':'wakilisha-forward-approval','decision':'forward-supersede','intentSha256':intent_pin,'publicationActivationAuthority':False},'Separate forward approval required')
+
+def activate_forward_repeat(switch,*,state,site,site_section,child,intent,approval_bytes,approval_pin,candidate_rows,receipt_bytes,result_bytes,dump,validate,reload,probe_original,probe_bridge,probe_successor,fresh):
+    """Canonical locked two-switch primitive. No network/CLI, no inferred authority.
+    Caller must materialize immutable paired roots, independently acquire source
+    freshness and supply real serving probes. Unresolved intents always HOLD.
+    """
+    state,site,child=map(Path,(state,site,child));fd=os.open(regular(state/'origin.lock'),os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        chain,pending=read_accepted_chain(state);parent,parent_pin,_=chain[-1]
+        check(child.parent==state and child.resolve()==child and not child.exists() and not child.is_symlink(),'Existing forward attempt; incident review required')
+        original,(bridge_rows,successor_rows)=forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes)
+        check(pending==[original],'Forward requires unique original pending child')
+        raw=canonical_bytes(intent);pin=digest(raw);forward_approval(approval_bytes,approval_pin,pin)
+        physical,bridge,release=map(Path,(intent['physicalRoot'],intent['bridgeRoot'],intent['release']));before=regular(original/'candidate.conf').read_bytes();bconf=forward_config(before,physical,bridge);after=forward_config(bconf,bridge,release)
+        check(str(site)==intent['site'] and site_section==intent['siteSection'],'Forward site binding mismatch')
+        def artifacts():
+            pc=parent['checkpoint'];genesis=chain[0][0]
+            check(forward_rows_pin(inventory(Path(pc['activeRoot'])))==pc['activeRowsSha256'] and inventory(Path(pc['rollbackRoot']))==parent['rollbackRows'] and inventory(Path(genesis['checkpoint']['rollbackRoot']))==genesis['rollbackRows'],'Accepted historical artifact drift')
+            check(inventory(physical)==intent['physicalRows'] and inventory(bridge)==bridge_rows and inventory(release)==successor_rows,'Forward immutable paired artifact drift')
+            forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes)
+        import datetime as dt
+        receipt=json.loads(receipt_bytes)
+        def fresh_bound():
+            first,until=(dt.datetime.fromisoformat(receipt[k].replace('Z','+00:00')) for k in ('capturedAt','sourceEvidenceValidUntil'))
+            check(first<=dt.datetime.now(dt.timezone.utc)<until and until-first<=dt.timedelta(minutes=15),'Forward source evidence expired');fresh()
+        artifacts();fresh_bound();pre=dump();check(regular(site).read_bytes()==before,'Physical serving configuration drift');verify_full_dump_transition(pre,site_section,regular(original/'before.conf').read_bytes(),before,parent['activeNginxDumpSha256']);validate();probe_original();artifacts();check(dump()==pre and regular(site).read_bytes()==before,'Origin changed before supersession')
+        child.mkdir(mode=0o700);d=os.open(state,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(d)
+        finally:os.close(d)
+        accepted_record(child/'forward-intent.json',raw);accepted_record(child/'forward-approval.json',approval_bytes)
+        journal(child/'parent.json',{'acceptedCheckpointSha256':parent_pin,'publicationActivationAuthority':False});journal(child/'plan.json',{'main':intent['main'],'artifactSha256':intent['artifactSha256'],'retirementsSha256':intent['retirementsSha256'],'publicationActivationAuthority':False})
+        def old_probe():
+            artifacts();check(regular(site).read_bytes()==before and dump()==pre,'Original configuration restore mismatch');probe_original()
+        def bridge_probe():
+            artifacts();check(regular(site).read_bytes()==bconf,'Bridge configuration drift');verify_full_dump_transition(dump(),site_section,before,bconf,digest(pre));probe_bridge();artifacts();check(regular(site).read_bytes()==bconf,'Bridge configuration changed during probe');verify_full_dump_transition(dump(),site_section,before,bconf,digest(pre))
+        # Expose the old documents with both sets of assets BEFORE new documents.
+        switch.activate(site,bconf,digest(before),validate,reload,bridge_probe,old_probe)
+        bdump=dump();bridge_probe();check(dump()==bdump,'Bridge context drift')
+        accepted_record(child/'forward-bridge.json',canonical_bytes({'format':1,'intentSha256':pin,'approvalSha256':approval_pin,'physicalDumpSha256':digest(pre),'bridgeDumpSha256':digest(bdump),'bridgeConfigSha256':digest(bconf),'publicationActivationAuthority':False}))
+        durable_new(child/'before.conf',bconf);durable_new(child/'candidate.conf',after)
+        journal(child/'pending.json',{'format':1,'site':str(site),'oldRoot':str(bridge),'release':str(release),'beforeSha256':digest(bconf),'candidateSha256':digest(after),'candidateArtifactSha256':intent['artifactSha256'],'nginxDumpSha256':digest(bdump),'publicationActivationAuthority':False})
+        def new_probe():
+            artifacts();fresh_bound();check(regular(site).read_bytes()==after,'Successor configuration drift');verify_full_dump_transition(dump(),site_section,bconf,after,digest(bdump));probe_successor();artifacts();fresh_bound();check(regular(site).read_bytes()==after,'Successor configuration changed during probe');verify_full_dump_transition(dump(),site_section,bconf,after,digest(bdump))
+        def rollback_probe():
+            bridge_probe();check(dump()==bdump,'Reverse-compatible rollback drift')
+        fresh_bound()
+        active=switch.activate(site,after,digest(bconf),validate,reload,new_probe,rollback_probe)
+        journal(child/'result.json',{'result':'origin-probe-passed','configSha256':active,'release':str(release),'retainedAssets':len(set(successor_rows)-set(candidate_rows)),'publicationActivationAuthority':False})
+        return {'intentSha256':pin,'logicalAcceptedParent':parent_pin,'physicalRollbackRoot':str(bridge),'productAcceptance':'PENDING','publicationActivationAuthority':False}
+    finally:os.close(fd)
+
+def forward_product(raw,pin,intent,intent_pin,evidence_bytes,evidence_pin):
+    import datetime as dt
+    v=forward_pinned(raw,pin);e=forward_pinned(evidence_bytes,evidence_pin)
+    check(v['format']==1 and v['kind']=='wakilisha-forward-product-acceptance' and v['intentSha256']==intent_pin and v['postflightSha256']==evidence_pin and e.get('forwardIntentSha256')==intent_pin and e.get('parentCheckpointSha256')==intent['logicalParent'] and v['main']==e['main']==intent['main'] and v['artifactSha256']==e['candidateArtifactSha256']==intent['artifactSha256'] and v['freshContexts'] is True and v['unmocked'] is True and v['productionWrites'] is False and v['publicationActivationAuthority'] is False,'Forward product identity mismatch')
+    def when(x):
+        z=dt.datetime.fromisoformat(x.replace('Z','+00:00'));check(z.tzinfo is not None,'Offset-aware product observation required');return z
+    check(when(e['recordedActivationAt'])<=when(v['observedFrom'])<=when(v['observedThrough'])<=dt.datetime.now(dt.timezone.utc) and when(e['observedAt'])<=when(v['observedThrough']),'Product observation outside activation/postflight')
+    s=v['samples'];check(isinstance(s,list) and sorted((x['width'],x['iteration']) for x in s)==[(390,1),(390,2),(390,3),(1440,1),(1440,2),(1440,3)],'Incomplete successor cohort')
+    check(all(type(x['firstCardMs']) in (int,float) and 0<x['firstCardMs']<=2000 and x['failure'] is None and x['errors']==[] and x['initialCards']==30 and x['initialRegistry']==0 and x['initialRpc']==1 and x['firstRpcStatus']==200 and x['fullRpcCount']==1 and x['fullRpcStatus']==200 and x['fullAfterFirstPaint'] is True and x['fullCatalogueReady'] is True and x['canonicalParity'] is True and x['startupPassed'] is True and x['functionalPassed'] is True for x in s),'Strict successor product gate HOLD')
+    return v
+
+def forward_finish_binding(state,child,parent,parent_pin,record,product_bytes=None):
+    """Validate historical or prospective supersession; no live-state inference."""
+    import base64
+    link=record['forwardSupersession'];cp=record['checkpoint'];raw=regular(child/'forward-intent.json').read_bytes();intent=forward_pinned(raw,link['intentSha256'])
+    decode=lambda n:base64.b64decode(record['records'][n],validate=True)
+    original,(bridge,successor)=forward_validate_intent(state,child,parent,parent_pin,intent,record['candidateRows'],decode('candidateReceipt'),decode('stageResult'))
+    approval=regular(child/'forward-approval.json').read_bytes();forward_approval(approval,link['approvalSha256'],link['intentSha256'])
+    br=regular(child/'forward-bridge.json').read_bytes();b=forward_pinned(br,link['bridgeSha256']);check(b['format']==1 and b['intentSha256']==link['intentSha256'] and b['approvalSha256']==link['approvalSha256'] and b['bridgeConfigSha256']==intent['bridgeConfigSha256'] and b['publicationActivationAuthority'] is False,'Bridge evidence mismatch')
+    p=json.loads(regular(child/'pending.json').read_bytes());check(p['nginxDumpSha256']==b['bridgeDumpSha256'] and p['oldRoot']==intent['bridgeRoot'] and p['release']==intent['release'] and p['beforeSha256']==intent['bridgeConfigSha256'] and p['candidateSha256']==intent['successorConfigSha256'],'Physical rollback journal mismatch')
+    check(cp['rollbackRoot']==intent['bridgeRoot'] and cp['rollbackConfigSha256']==intent['bridgeConfigSha256'] and cp['rollbackRowsSha256']==intent['bridgeRowsSha256'] and cp['activeRoot']==intent['release'] and cp['activeConfigSha256']==intent['successorConfigSha256'] and cp['activeRowsSha256']==intent['successorRowsSha256'] and record['rollbackRows']==bridge and forward_rows_pin(successor)==cp['activeRowsSha256'],'Forward checkpoint physical lineage mismatch')
+    check(cp['main']==intent['main'] and cp['artifactSha256']==intent['artifactSha256'] and link['originalChild']==original.name and link['originalLocalSha256']==intent['originalLocalSha256'] and link['logicalParent']==parent_pin and link['publicationActivationAuthority'] is False,'Forward lineage mismatch')
+    product=regular(child/'forward-product.json').read_bytes() if product_bytes is None else product_bytes;check(product==decode('forwardProduct'),'Archived product evidence drift');v=forward_product(product,link['productSha256'],intent,link['intentSha256'],decode('operatorEvidence'),cp['acceptanceEvidenceSha256'])
+    workload=json.loads(decode('workloadAcceptance'));check(workload['format']==1 and workload['kind']=='wakilisha-repeat-workload-acceptance' and workload['resourceDisposition'] in ('accepted','accepted-with-recorded-qualification') and isinstance(workload['reference'],str) and workload['reference'].strip() and isinstance(workload['resourceEvidenceReference'],str) and workload['resourceEvidenceReference'].strip() and workload['forwardProductSha256']==link['productSha256'] and workload['decision']=='accepted' and workload['evidenceSha256']==cp['acceptanceEvidenceSha256'] and workload['parentCheckpointSha256']==parent_pin and workload['main']==cp['main'] and workload['publicationActivationAuthority'] is False,'Forward workload binding mismatch')
+    import datetime as dt
+    instant=lambda x:dt.datetime.fromisoformat(x.replace('Z','+00:00'))
+    e=json.loads(decode('operatorEvidence'));check(instant(workload['observedFrom'])<=instant(e['recordedActivationAt'])<instant(workload['observedThrough']) and instant(workload['observedFrom'])<=instant(v['observedFrom'])<=instant(v['observedThrough'])<=instant(workload['observedThrough'])<=instant(workload['acceptedAt'])<=dt.datetime.now(dt.timezone.utc),'Workload does not cover activation and product cohort')
+    return original
+
+def observe_forward_repeat(*,state,site,site_section,child,parent_pin,intent_pin,candidate_rows,receipt_bytes,result_bytes,dump,validate,probe_successor,probe_bridge_assets):
+    """Independent read-only origin observation under the canonical shared lock.
+    Caller supplies actual direct/public document and runtime probes. A failed
+    observation cannot create an accepted checkpoint or authorize activation.
+    """
+    import datetime as dt
+    state,site,child=map(Path,(state,site,child));fd=os.open(regular(state/'origin.lock'),os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        chain,pending=read_accepted_chain(state);parent,pin,_=chain[-1];check(pin==parent_pin,'Independent parent mismatch')
+        intent=forward_pinned(regular(child/'forward-intent.json').read_bytes(),intent_pin)
+        original,(bridge,successor)=forward_validate_intent(state,child,parent,pin,intent,candidate_rows,receipt_bytes,result_bytes)
+        check(set(pending)=={original,child} and str(site)==intent['site'] and site_section==intent['siteSection'],'No unique pending forward pair')
+        b=json.loads(regular(child/'forward-bridge.json').read_bytes());approval=regular(child/'forward-approval.json').read_bytes();forward_approval(approval,b['approvalSha256'],intent_pin)
+        p=json.loads(regular(child/'pending.json').read_bytes());r=json.loads(regular(child/'result.json').read_bytes())
+        before=regular(child/'before.conf').read_bytes();after=regular(child/'candidate.conf').read_bytes();cur=dump()
+        check(b['intentSha256']==intent_pin and b['publicationActivationAuthority'] is False and p['publicationActivationAuthority'] is False and r['publicationActivationAuthority'] is False and r['result']=='origin-probe-passed' and p['release']==r['release']==intent['release'] and p['oldRoot']==intent['bridgeRoot'] and p['candidateArtifactSha256']==intent['artifactSha256'] and sha_eq(before,intent['bridgeConfigSha256'],p['beforeSha256'],b['bridgeConfigSha256']) and sha_eq(after,intent['successorConfigSha256'],p['candidateSha256'],r['configSha256']) and p['nginxDumpSha256']==b['bridgeDumpSha256'] and r['retainedAssets']==len(set(successor)-set(candidate_rows)),'Forward origin journal mismatch')
+        check(regular(site).read_bytes()==after,'Successor not serving');verify_full_dump_transition(cur,site_section,before,after,b['bridgeDumpSha256']);verify_full_dump_transition(cur,site_section,regular(original/'before.conf').read_bytes(),after,parent['activeNginxDumpSha256'])
+        names=('parent.json','plan.json','before.conf','candidate.conf','pending.json','result.json','forward-intent.json','forward-approval.json','forward-bridge.json')
+        snapshot={n:digest(regular(child/n).read_bytes()) for n in names}
+        def parity():
+            check(inventory(Path(intent['physicalRoot']))==intent['physicalRows'] and inventory(Path(intent['bridgeRoot']))==bridge and inventory(Path(intent['release']))==successor and regular(site).read_bytes()==after and dump()==cur and {n:digest(regular(child/n).read_bytes()) for n in names}==snapshot,'Forward origin changed during observation');forward_validate_intent(state,child,parent,pin,intent,candidate_rows,receipt_bytes,result_bytes)
+        parity();validate();probe_successor();probe_bridge_assets();parity()
+        return {'status':'verified','release':p['release'],'nginxHealthy':True,'journalRetained':True,'artifactSha256':intent['artifactSha256'],'configSha256':r['configSha256'],'beforeSha256':p['beforeSha256'],'releaseRowsSha256':intent['successorRowsSha256'],'rollbackRowsSha256':intent['bridgeRowsSha256'],'retainedAssets':r['retainedAssets'],'originProbeRecordedAt':dt.datetime.fromtimestamp((child/'result.json').stat().st_mtime,dt.timezone.utc).isoformat()}
+    finally:os.close(fd)
+
+def sha_eq(raw,*pins):return all(digest(raw)==pin for pin in pins)

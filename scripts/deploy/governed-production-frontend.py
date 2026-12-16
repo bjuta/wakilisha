@@ -230,7 +230,7 @@ def failed_local_binding(t,current,rejected):
     return {n:sha(b) for n,b in data.items()}
 
 
-def local_attempt(t,generations,parent,generation,stop_pin=None):
+def local_attempt(t,generations,parent,generation,stop_pin=None,follow_forward=True):
     """Follow durable rejected-attempt links; never infer a fresh state from a directory name."""
     private_stage_directory(generations);current=generations/parent;previous=None;seen=set()
     for _ in range(1000):
@@ -239,7 +239,10 @@ def local_attempt(t,generations,parent,generation,stop_pin=None):
         if previous is not None:expected['rejectedCheckpointSha256']=previous
         require(json.loads(t.regular(current/'parent.json').read_bytes())==expected,'Local parent generation mismatch')
         marker=current/'rejected-generation.json'
-        if not marker.exists():return current
+        if not marker.exists():
+            if follow_forward and (current/'forward-generation.json').exists():return forward_resolved_local(t,generations,current,parent,generation)
+            return current
+        require(not (current/'forward-generation.json').exists(),'Conflicting local generation resolutions')
         raw=t.regular(marker).read_bytes();r=json.loads(raw);pin=r['rejectedCheckpointSha256'];remote=base64.b64decode(r['originRejection'],validate=True)
         require(raw==t.canonical_bytes(r) and HEX.fullmatch(pin) and sha(remote)==pin and pin not in seen,'Invalid local rejected attempt link')
         rr=json.loads(remote)
@@ -302,7 +305,9 @@ def reconcile_local_generation(t,stage_root,accepted_bytes,accepted_pin):
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         generations=stage_root/'generations'
         if generations.exists():private(generations)
-        current=stage_root if parent is None else local_attempt(t,generations,parent,generation)
+        original=None
+        if 'forwardSupersession' in record:original,current=forward_local_current(t,generations,parent,generation,record)
+        else:current=stage_root if parent is None else local_attempt(t,generations,parent,generation)
         private(current)
         require(not (current/'stage.lock').exists(),'Local staging lock retained; reconcile before accepting')
         raw=t.regular(current/'pending.json').read_bytes();pending=json.loads(raw);candidate=Path(pending['candidate']);private(candidate)
@@ -328,6 +333,7 @@ def reconcile_local_generation(t,stage_root,accepted_bytes,accepted_pin):
         if not (next_state/'parent.json').exists():
             require(not any(next_state.iterdir()),'Unbound next local generation directory')
         t.accepted_record(next_state/'parent.json',t.canonical_bytes(next_parent))
+        if original is not None:forward_local_link(t,generations,original,current,accepted_bytes,accepted_pin)
         for directory in (generations,stage_root):
             d=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
             try:os.fsync(d)
@@ -655,6 +661,47 @@ def local(main,preview,host,user,key,old_root,backup):
         process.stdin.close()
         if process.poll() is None:process.wait(timeout=240)
     print('GOVERNED_FRONTEND_ACTIVATION=PASS');print('PRODUCTION_FINISH=HOLD_WORKLOAD_AND_ACCEPTED_RECEIPT')
+
+
+# A forward attempt is separately staged and never consumes the old pending
+# stage. Only a verified accepted origin record can link the local lineage.
+def forward_local_path(generations,main,artifact):
+    require(re.fullmatch('[a-f0-9]{40}',main) and HEX.fullmatch(artifact),'Invalid local forward identity')
+    return generations/('forward-'+main+'-'+artifact[:16])
+
+def forward_original_local(t,current,binding):
+    private_stage_directory(current)
+    require(not (current/'stage.lock').exists() and not (current/'accepted-generation.json').exists() and not (current/'rejected-generation.json').exists(),'Original local stage is not unaccepted')
+    p=json.loads(t.regular(current/'pending.json').read_bytes());candidate=Path(p['candidate']);private_stage_directory(candidate)
+    require(candidate.parent==current and candidate.name.startswith('candidate-'),'Unsafe original local candidate')
+    names={'pending':current/'pending.json','receipt':candidate/'candidate-receipt.json','result':candidate/'result.json','capture':candidate/'capture.json','activation':candidate/'activation-source.json','activationRecord':candidate/'activation-record.json','postflight':candidate/('postflight-'+binding['postflight']+'.json'),'retirements':candidate/'retirements.conf'}
+    actual={n:sha(t.regular(path).read_bytes()) for n,path in names.items()};require(actual==binding,'Original local stage evidence drift')
+    result=json.loads(t.regular(names['result']).read_bytes());require(p['resultPin']==actual['result'] and result['receiptPin']==actual['receipt'] and result['retirementsSha256']==actual['retirements'] and t.tree_seal(t.inventory(candidate/'dist'))==result['artifactSha256'],'Original local artifact drift')
+    return actual
+
+def forward_local_current(t,generations,parent,generation,record):
+    link=record['forwardSupersession'];cp=record['checkpoint'];require(link['logicalParent']==record['parentSha256']==parent and record['generation']==generation and link['publicationActivationAuthority'] is False,'Local forward lineage mismatch')
+    original=local_attempt(t,generations,parent,generation,follow_forward=False)
+    forward_original_local(t,original,link['originalLocalSha256'])
+    current=forward_local_path(generations,cp['main'],cp['artifactSha256']);private_stage_directory(current)
+    require(current!=original and json.loads(t.regular(current/'parent.json').read_bytes())=={'acceptedCheckpointSha256':parent,'generation':generation,'forwardIntentSha256':link['intentSha256'],'publicationActivationAuthority':False},'Local forward attempt identity mismatch')
+    return original,current
+
+def forward_local_link(t,generations,original,current,accepted_bytes,accepted_pin):
+    record=json.loads(accepted_bytes);require(sha(accepted_bytes)==accepted_pin,'Independent forward accepted pin mismatch')
+    # The full archived remote record is read on future lineage traversals.
+    t.accepted_record(current/'forward-accepted.json',accepted_bytes)
+    marker={'format':1,'kind':'wakilisha-local-forward-generation','acceptedCheckpointSha256':accepted_pin,'forwardIntentSha256':record['forwardSupersession']['intentSha256'],'candidateState':current.name,'publicationActivationAuthority':False}
+    return t.accepted_record(original/'forward-generation.json',t.canonical_bytes(marker))
+
+def forward_resolved_local(t,generations,original,parent,generation):
+    raw=t.regular(original/'forward-generation.json').read_bytes();m=json.loads(raw)
+    require(raw==t.canonical_bytes(m) and m['format']==1 and m['kind']=='wakilisha-local-forward-generation' and m['publicationActivationAuthority'] is False and HEX.fullmatch(m['acceptedCheckpointSha256']),'Invalid forward local marker')
+    current=generations/m['candidateState'];require(current.parent==generations and current.resolve()==current,'Unsafe forward local path')
+    accepted=t.regular(current/'forward-accepted.json').read_bytes();require(sha(accepted)==m['acceptedCheckpointSha256'],'Forward accepted archive drift');a=json.loads(accepted)
+    old,expected=forward_local_current(t,generations,parent,generation,a);require(old==original and expected==current and a['forwardSupersession']['intentSha256']==m['forwardIntentSha256'],'Forward local linkage drift')
+    c=a['checkpoint'];marker=json.loads(t.regular(current/'accepted-generation.json').read_bytes());require(marker=={'format':1,'kind':'wakilisha-local-accepted-generation','acceptedCheckpointSha256':m['acceptedCheckpointSha256'],'generation':generation,'sourceEpoch':c['sourceEpoch'],'receiptSha256':c['receiptSha256'],'localStageSha256':a['localStageSha256'],'publicationActivationAuthority':False},'Forward accepted local marker drift')
+    return current
 
 if __name__=='__main__':
     try:

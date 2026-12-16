@@ -29,11 +29,11 @@ def verify_workload(approval,evidence,evidence_pin,parent_pin):
     require(instant(a['observedFrom'])<=instant(e['recordedActivationAt'])<instant(a['observedThrough']) and instant(e['observedAt'])<=instant(a['observedThrough'])<=instant(a['acceptedAt'])<=dt.datetime.now(dt.timezone.utc),'Workload observation does not cover activation and postflight')
     return a
 
-def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin):
+def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=None):
     require(HEX.fullmatch(parent_pin) and sha(parent_bytes)==parent_pin and HEX.fullmatch(evidence_pin) and sha(evidence_bytes)==evidence_pin,'Independent parent or postflight pin mismatch')
     parent=json.loads(parent_bytes);e=json.loads(evidence_bytes);pc=parent['checkpoint'];g=parent.get('generation',1)
     require(parent['publicationActivationAuthority'] is False and e['publicationActivationAuthority'] is False and e['parentCheckpointSha256']==parent_pin and e['parentReceiptSha256']==pc['receiptSha256'],'Finish parent binding mismatch')
-    state=c.local_attempt(t,stage_root/'generations',parent_pin,g+1);c.private_stage_directory(state)
+    state=c.local_attempt(t,stage_root/'generations',parent_pin,g+1) if explicit_state is None else explicit_state;c.private_stage_directory(state)
     require(not (state/'stage.lock').exists(),'Local stage lock retained')
     pending=read_pinned(t,state/'pending.json');p=json.loads(pending);candidate=Path(p['candidate']);c.private_stage_directory(candidate)
     require(candidate.parent==state and candidate.name.startswith('candidate-'),'Unsafe Finish candidate')
@@ -394,3 +394,47 @@ def local_recover(c,main,preview,host,user,key,old_root,backup):
         local=c.reconcile_local_rejection(t,stage,raw,pin,parent_pin,g)
         print('WK_REPEAT_RECOVERY_EVIDENCE='+json.dumps(local,sort_keys=True,separators=(',',':')));print('GOVERNED_REPEAT_RECOVERY=PASS');return local
     finally:os.close(fd)
+
+# Explicit forward Finish adapter. Same historical source, workload, byte and
+# local lineage validators as ordinary Finish. No implicit approval or CLI.
+def finish_forward_local(c,t,*,repo,stage,parent_bytes,parent_pin,evidence_bytes,evidence_pin,product_bytes,product_pin,approval_bytes,approval_pin,intent,intent_pin,observe_commit):
+    """Caller supplies an independently authenticated origin commit transport.
+    This is deliberately not reachable from the normal --finish-repeat action.
+    Acquire the existing repeat caller lock before invocation; the origin seal
+    takes its own lock. Production transport and probes require separate review.
+    """
+    require(HEX.fullmatch(parent_pin) and sha(parent_bytes)==parent_pin and HEX.fullmatch(evidence_pin) and sha(evidence_bytes)==evidence_pin and HEX.fullmatch(approval_pin) and sha(approval_bytes)==approval_pin and HEX.fullmatch(intent_pin) and sha(t.canonical_bytes(intent))==intent_pin,'Independent forward Finish pins required')
+    parent=json.loads(parent_bytes);e=json.loads(evidence_bytes);pc=parent['checkpoint'];g=parent.get('generation',1)+1
+    require(e['forwardIntentSha256']==intent_pin and e['parentCheckpointSha256']==intent['logicalParent']==parent_pin and e['main']==intent['main'] and e['candidateArtifactSha256']==intent['artifactSha256'] and e['workloadApprovalRequired'] is True,'Forward Finish identity mismatch')
+    product=t.forward_product(product_bytes,product_pin,intent,intent_pin,evidence_bytes,evidence_pin)
+    approval=verify_workload(approval_bytes,evidence_bytes,evidence_pin,parent_pin)
+    require(approval.get('forwardProductSha256')==product_pin and instant(approval['observedFrom'])<=instant(product['observedFrom'])<=instant(product['observedThrough'])<=instant(approval['observedThrough']),'Workload coverage does not include strict product cohort')
+    generations=stage/'generations';original=c.local_attempt(t,generations,parent_pin,g,follow_forward=False);c.forward_original_local(t,original,intent['originalLocalSha256'])
+    current=c.forward_local_path(generations,intent['main'],intent['artifactSha256']);c.private_stage_directory(current)
+    require(json.loads(read_pinned(t,current/'parent.json'))=={'acceptedCheckpointSha256':parent_pin,'generation':g,'forwardIntentSha256':intent_pin,'publicationActivationAuthority':False},'Forward local stage binding mismatch')
+    candidate,prior,names,data,rows,logical_rows=retained_inputs(c,t,stage,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=current)
+    require(sha(data['receipt_bytes'])==intent['receiptSha256'] and sha(data['result_bytes'])==intent['resultSha256'],'Forward stage bytes differ from intent')
+    bridge,successor=t.forward_pair(intent['physicalRows'],rows);require(t.forward_rows_pin(bridge)==intent['bridgeRowsSha256'] and t.forward_rows_pin(successor)==intent['successorRowsSha256'],'Forward paired inventory drift')
+    # Run the canonical historical JS verifier, never accept a caller-supplied PASS string.
+    import tempfile
+    safe={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')}
+    with tempfile.TemporaryDirectory(prefix='wk-forward-finish-',dir=current) as tmp:
+        p=Path(tmp)/'postflight.json';p.write_bytes(evidence_bytes)
+        out=c.capture(['node',repo/'scripts/seo/historical-repeat-audit.mjs',repo,candidate,prior,p],cwd=repo,env=safe,timeout=180)
+        require(out.decode().splitlines()==['HISTORICAL_JS_SOURCE_AND_ARTIFACT=PASS'],'Historical forward source audit failed')
+    require(all(read_pinned(t,f)==data[n] for n,f in names.items()) and t.inventory(candidate/'dist')==rows,'Forward stage changed after audit')
+    c.forward_original_local(t,original,intent['originalLocalSha256'])
+    # The transport must invoke the canonical forward-aware seal_repeat with
+    # these exact bytes; read back its independently authenticated record.
+    accepted,result=observe_commit(candidate_path=candidate,rows=rows,old_rows=bridge,files={**data,'evidence_bytes':evidence_bytes},evidence_pin=evidence_pin,approval_bytes=approval_bytes,approval_pin=approval_pin,forward_product_bytes=product_bytes,forward_product_pin=product_pin)
+    pin=result['acceptedCheckpointSha256'];a=json.loads(accepted)
+    require(HEX.fullmatch(pin) and sha(accepted)==pin and a['parentSha256']==parent_pin and a['checkpoint']['main']==intent['main'] and a['checkpoint']['artifactSha256']==intent['artifactSha256'] and a['forwardSupersession']['intentSha256']==intent_pin and a['forwardSupersession']['productSha256']==product_pin and a['checkpoint']['acceptanceEvidenceSha256']==evidence_pin and a['workloadAcceptanceSha256']==approval_pin,'Forward accepted response mismatch')
+    return c.reconcile_local_generation(t,stage,accepted,pin)
+
+def remote_forward_commit(t,*,state,site,site_section,child,parent_pin,main,candidate_path,rows,old_rows,files,evidence_pin,approval_bytes,approval_pin,forward_product_bytes,forward_product_pin,dump,validate):
+    """Canonical remote-side callback, not connected to SSH or a CLI here."""
+    require(HEX.fullmatch(approval_pin) and sha(approval_bytes)==approval_pin and HEX.fullmatch(evidence_pin) and sha(files['evidence_bytes'])==evidence_pin,'Independent forward approval/postflight pin required')
+    e=json.loads(files['evidence_bytes']);require(e.get('workloadApprovalRequired') is True and e['main']==main and e['parentCheckpointSha256']==parent_pin,'Forward postflight identity mismatch')
+    a=verify_workload(approval_bytes,files['evidence_bytes'],evidence_pin,parent_pin);require(a.get('forwardProductSha256')==forward_product_pin,'Forward workload/product pin mismatch')
+    result=t.seal_repeat(state=state,site=site,site_section=site_section,child=child,accepted_parent_pin=parent_pin,main=main,candidate_path=candidate_path,candidate_rows=rows,old_rows=old_rows,dump=dump,validate=validate,evidence_pin=evidence_pin,workload_bytes=approval_bytes,workload_pin=approval_pin,forward_product_bytes=forward_product_bytes,forward_product_pin=forward_product_pin,**files)
+    accepted=t.regular(child/'accepted.json').read_bytes();require(sha(accepted)==result['acceptedCheckpointSha256'],'Forward accepted response drift');return accepted,result
