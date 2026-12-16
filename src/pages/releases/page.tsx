@@ -2,9 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { AlbumModal } from "@/components/design-system/releases/AlbumModal";
 import type { ModalRelease } from "@/components/design-system/releases/AlbumModal";
-import { ShareButton } from "@/components/design-system/share/ShareSheet";
 import { WkIcon } from "@/components/design-system/Icon";
-import { WkMetricCard, WkMetricStrip } from "@/components/design-system/primitives/Metric";
 import {
   listReleasesPaginated,
   getReleaseCatalogStats,
@@ -17,8 +15,6 @@ import {
   type ReleaseCatalogStats,
 } from "@/services/publicContent/client";
 import {
-  buildReleaseHeroIntro,
-  buildReleaseSeoDescription,
   releaseEmptyStateCopy,
 } from "@/services/cultureContext/releaseAdapters";
 import { WkSelect } from "@/components/design-system/primitives/Select";
@@ -57,7 +53,7 @@ export default function Releases() {
   const [filterYears, setFilterYears] = useState<string[]>([]);
   const [featuredReleases, setFeaturedReleases] = useState<Release[]>([]);
 
-  const [pageLoading, setPageLoading] = useState(false);
+  const [pageLoading, setPageLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [metaLoading, setMetaLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -68,13 +64,17 @@ export default function Releases() {
 
   const [reloadKey, setReloadKey] = useState(0);
 
-  // Reset data when filters change
-  useEffect(() => {
-    setReleases([]);
-    setTotalCount(0);
-    setPageError(null);
-    setReloadKey((prev) => prev + 1);
-  }, [typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+  const guideHeading = useRef<HTMLHeadingElement>(null);
+  const catalogueHeading = useRef<HTMLHeadingElement>(null);
+  const requestGeneration = useRef(0);
+  const moveTo = (heading: HTMLHeadingElement | null) => {
+    heading?.focus({preventScroll: true});
+    heading?.scrollIntoView({block: "start", behavior: "auto"});
+  };
+  const startBrowsing = (type: ReleaseTypeFilter) => {
+    setSearchInput(""); setYearFilter(ALL); setArtistFilter(ALL); setSortKey("newest"); setTypeFilter(type);
+    moveTo(catalogueHeading.current);
+  };
 
   const loadMeta = useCallback(async () => {
     setMetaLoading(true);
@@ -92,7 +92,7 @@ export default function Releases() {
       const withArtwork = featuredData.releases.filter(
         (r) => r.artworkUrl && !r.artworkUrl.startsWith("data:image/svg")
       );
-      setFeaturedReleases(withArtwork.slice(0, 10));
+      setFeaturedReleases(withArtwork);
     } catch (err) {
       setMetaError("Could not load release details.");
     } finally {
@@ -104,32 +104,16 @@ export default function Releases() {
     loadMeta();
   }, [loadMeta]);
 
-  const loadInitial = useCallback(async () => {
-    setPageLoading(true);
-    setPageError(null);
-    try {
-      const result = await listReleasesPaginated({
-        offset: 0,
-        limit: INITIAL_LIMIT,
-        typeFilter: typeFilter === "All" ? undefined : typeFilter,
-        yearFilter: yearFilter === ALL ? undefined : yearFilter,
-        artistFilter: artistFilter === ALL ? undefined : artistFilter,
-        search: debouncedSearch || undefined,
-        sortKey,
-      });
-      setReleases(result.releases);
-      setTotalCount(result.totalCount);
-    } catch (err) {
-      setPageError("Could not load releases.");
-    } finally {
-      setPageLoading(false);
-    }
-  }, [reloadKey, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+  const loadInitial = () => setReloadKey(prev => prev + 1);
 
   useEffect(() => {
     let cancelled = false;
+    const generation = ++requestGeneration.current;
     const run = async () => {
       setPageLoading(true);
+      setIsLoadingMore(false);
+      setReleases([]);
+      setTotalCount(0);
       setPageError(null);
       try {
         const result = await listReleasesPaginated({
@@ -154,7 +138,7 @@ export default function Releases() {
       }
     };
     run();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; if (requestGeneration.current === generation) requestGeneration.current++; };
   }, [reloadKey, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
 
   useEffect(() => {
@@ -163,7 +147,8 @@ export default function Releases() {
       return;
     }
 
-    const artistSlug = slugify(modalRelease.artist);
+    setModalReleaseDetail(null);
+    const artistSlug = modalRelease.artistSlug || slugify(modalRelease.artist);
     let cancelled = false;
 
     getRelease(artistSlug, modalRelease.slug).then((detail) => {
@@ -196,7 +181,8 @@ export default function Releases() {
   }, [modalRelease]);
 
   const loadMore = useCallback(async () => {
-    if (isLoadingMore || releases.length >= totalCount) return;
+    if (pageLoading || isLoadingMore || releases.length >= totalCount) return;
+    const generation = requestGeneration.current;
     setIsLoadingMore(true);
     setPageError(null);
     try {
@@ -209,13 +195,13 @@ export default function Releases() {
         search: debouncedSearch || undefined,
         sortKey,
       });
-      setReleases((prev) => [...prev, ...result.releases]);
+      if (requestGeneration.current === generation) setReleases((prev) => [...prev, ...result.releases]);
     } catch (err) {
-      setPageError("Could not load more releases.");
+      if (requestGeneration.current === generation) setPageError("Could not load more releases.");
     } finally {
-      setIsLoadingMore(false);
+      if (requestGeneration.current === generation) setIsLoadingMore(false);
     }
-  }, [releases.length, totalCount, isLoadingMore, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+  }, [releases.length, totalCount, pageLoading, isLoadingMore, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
 
   const releaseTypes: ReleaseTypeFilter[] = useMemo(() => ["All", "Single", "EP", "Album"], []);
 
@@ -229,142 +215,49 @@ export default function Releases() {
   const hasMore = releases.length < totalCount && totalCount > 0;
   const showingTo = releases.length;
 
-  const catalogStats = useMemo(() => ({
-    total: stats.total,
-    visible: totalCount,
-    singles: stats.singles,
-    albums: stats.albums,
-    eps: stats.eps,
-  }), [stats, totalCount]);
-
-  if (metaLoading) {
-    return <ReleasesLoading />;
-  }
-
-  if (metaError && !featuredReleases.length) {
-    return (
-      <main className="min-h-screen wk-container px-6 py-20 bg-[var(--wk-bg)]">
-        <div className="max-w-2xl mx-auto rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-8 text-center">
-          <WkIcon name="Disc3" size={42} className="mx-auto mb-4 text-[var(--wk-text-faint)]" />
-          <h1 className="wk-h-section mb-2">Could not load releases</h1>
-          <p className="text-[var(--wk-text-muted)] mb-6">{metaError}</p>
-          <button onClick={loadMeta} className="wk-button wk-button-primary cursor-pointer">
-            <i className="ri-refresh-line" /> Retry
-          </button>
-        </div>
-      </main>
-    );
-  }
+  const heroRelease = featuredReleases.find(r => r.id === APPROVED_HERO_RELEASE && releaseUrl(r) !== "/releases")
+    || featuredReleases.find(r => releaseUrl(r) !== "/releases");
 
   return (
     <main className="min-h-screen bg-[var(--wk-bg)]">
-      <FeaturedReleaseCarousel
-        releases={featuredReleases}
-        catalogStats={catalogStats}
-        onPreview={setModalRelease}
+      <CinematicReleaseHero
+        key={heroRelease ? `${heroRelease.id}:${heroRelease.artworkUrl}` : "empty"}
+        release={heroRelease}
+        onGuide={() => moveTo(guideHeading.current)}
+        onBrowse={() => startBrowsing("All")}
       />
-
-      <div className="wk-container-wide px-4 py-10 md:px-6">
-        <WkMetricStrip className="mb-10">
-          <WkMetricCard value={stats.total} label="Releases" />
-          <WkMetricCard value={totalCount} label="Showing" />
-          <WkMetricCard value={stats.singles} label="Singles" />
-          <WkMetricCard value={stats.eps} label="EPs" />
-          <WkMetricCard value={stats.albums} label="Albums" />
-        </WkMetricStrip>
-
-        <section className="mb-10 rounded-2xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 md:p-5">
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between mb-5">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--wk-brand)]/20 bg-[var(--wk-brand-soft)]/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[var(--wk-brand)] mb-3">
-                <WkIcon name="Search" size={12} />
-                Discovery
-              </div>
-              <h2 className="text-[clamp(22px,3vw,32px)] font-black leading-[0.92] tracking-[-0.04em] text-[var(--wk-text)]">
-                Find releases
-              </h2>
-            </div>
-            <div className="flex items-center gap-1.5 p-1 rounded-full border border-[var(--wk-border)] bg-[var(--wk-bg)]">
-              {releaseTypes.map((f) => (
-                <button
-                  key={f}
-                  onClick={() => setTypeFilter(f)}
-                  className={`rounded-full px-4 py-1.5 text-[12px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    typeFilter === f
-                      ? "bg-[var(--wk-brand)] text-white"
-                      : "text-[var(--wk-text-muted)] hover:text-[var(--wk-text)]"
-                  }`}
-                >
-                  {f}
-                  <span className={`ml-1 text-[11px] ${typeFilter === f ? "text-white/60" : "text-[var(--wk-text-faint)]"}`}>
-                    {typeCounts[f]}
-                  </span>
-                </button>
-              ))}
-            </div>
+      <div className="wk-container-wide px-4 py-8 md:px-6 lg:py-10">
+        <ListeningGuide headingRef={guideHeading} releases={featuredReleases} onSelect={startBrowsing} />
+        <section aria-labelledby="release-catalogue-heading" className="mb-6 border-t border-[var(--wk-border)] pt-7">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 ref={catalogueHeading} id="release-catalogue-heading" tabIndex={-1} className="scroll-mt-20 font-[var(--wk-font-display)] text-[clamp(28px,3vw,38px)] font-extrabold leading-tight tracking-[-0.045em] text-[var(--wk-text)]">{typeFilter === "All" ? "All Releases" : typeFilter === "EP" ? "EPs" : `${typeFilter}s`}</h2>
+            {!pageLoading && !pageError && <p role="status" className="text-[13px] text-[var(--wk-text-muted)]">{totalCount > 0 ? `Showing ${showingTo} of ${totalCount}` : "No releases found"}</p>}
           </div>
-
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,0.8fr))]">
-            <label className="block">
+          <p className="mt-1.5 text-[14px] text-[var(--wk-text-muted)]">Keep looking. There’s always more to hear.</p>
+          <div aria-label="Release format" className="my-4 flex flex-wrap items-center gap-1.5">
+            {releaseTypes.map((f) => (
+              <button type="button" key={f} aria-pressed={typeFilter === f} onClick={() => setTypeFilter(f)} className={`min-h-11 rounded-full px-4 py-2 text-[13px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] ${typeFilter === f ? "bg-[var(--wk-brand)] text-[var(--wk-brand-on)]" : "border border-[var(--wk-border)] text-[var(--wk-text-muted)] hover:text-[var(--wk-text)]"}`}>
+                {f === "All" ? "All" : f === "EP" ? "EPs" : `${f}s`}
+                {!metaLoading && !metaError && <span className="ml-1 text-[11px]">{typeCounts[f]}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
+            <label className="col-span-2 block min-w-0 lg:col-span-1">
               <span className="sr-only">Search releases</span>
-              <div className="flex items-center gap-2 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-bg)] px-3 py-2.5">
-                <WkIcon name="Search" size={15} className="text-[var(--wk-text-faint)]" />
-                <input
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  placeholder="Search title, artist, label..."
-                  className="w-full bg-transparent text-[14px] font-semibold text-[var(--wk-text)] outline-none placeholder:text-[var(--wk-text-faint)]"
-                />
-                {searchInput && (
-                  <button
-                    onClick={() => setSearchInput("")}
-                    className="text-[var(--wk-text-faint)] hover:text-[var(--wk-text)] cursor-pointer"
-                    aria-label="Clear search"
-                  >
-                    <WkIcon name="X" size={14} />
-                  </button>
-                )}
+              <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] px-3 py-2.5">
+                <WkIcon name="Search" size={16} className="shrink-0 text-[var(--wk-text-faint)]" />
+                <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search title, artist, label..." className="min-w-0 w-full bg-transparent text-[16px] text-[var(--wk-text)] outline-none placeholder:text-[var(--wk-text-faint)]" />
+                {searchInput && <button type="button" onClick={() => setSearchInput("")} className="shrink-0 text-[var(--wk-text-muted)]" aria-label="Clear search"><WkIcon name="X" size={16} /></button>}
               </div>
             </label>
             <FilterSelect label="Year" value={yearFilter} options={[ALL, ...filterYears]} onChange={setYearFilter} />
             <FilterSelect label="Sort" value={sortKey} options={["newest", "updated", "artist", "title"]} onChange={(value) => setSortKey(value as SortKey)} />
+            <div className="col-span-2 min-w-0 lg:col-span-1"><FilterSelect label="Artist" value={artistFilter} options={[ALL, ...filterArtists]} onChange={setArtistFilter} /></div>
           </div>
-
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {filterArtists.map((artist) => (
-              <button
-                key={artist}
-                onClick={() => setArtistFilter(artist)}
-                className={`rounded-full px-3 py-1 text-[11px] font-bold transition-all whitespace-nowrap border cursor-pointer ${
-                  artistFilter === artist
-                    ? "bg-[var(--wk-brand)] border-[var(--wk-brand)] text-white"
-                    : "border-[var(--wk-border)] bg-[var(--wk-bg)] text-[var(--wk-text-muted)] hover:text-[var(--wk-text)] hover:border-[var(--wk-border-2)]"
-                }`}
-              >
-                {artist}
-              </button>
-            ))}
-          </div>
+          {metaError && <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[var(--wk-text-muted)]"><span>{metaError}</span><button type="button" onClick={loadMeta} className="wk-button wk-button-sm wk-button-ghost">Retry</button></div>}
         </section>
-
-        <section>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between mb-6">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--wk-brand)]/20 bg-[var(--wk-brand-soft)]/40 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-[var(--wk-brand)] mb-3">
-                <WkIcon name="Disc3" size={12} />
-                Release shelf
-              </div>
-              <h2 className="text-[clamp(22px,3vw,32px)] font-black leading-[0.92] tracking-[-0.04em] text-[var(--wk-text)]">
-                All releases
-              </h2>
-            </div>
-            <p className="text-[12px] font-semibold text-[var(--wk-text-muted)]">
-              {totalCount > 0
-                ? `Showing ${showingTo} of ${totalCount}`
-                : "No releases found"}
-            </p>
-          </div>
-
+        <section aria-label="Release results" aria-busy={pageLoading}>
           {pageLoading ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
               {Array.from({ length: INITIAL_LIMIT }).map((_, i) => (
@@ -388,7 +281,7 @@ export default function Releases() {
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
                 {releases.map((release) => (
                   <ReleaseArtworkCard
-                    key={`${release.artist}-${release.slug}`}
+                    key={release.id}
                     release={release}
                     onPreview={setModalRelease}
                   />
@@ -447,8 +340,9 @@ function ReleaseArtworkCard({ release, onPreview }: { release: Release; onPrevie
   const href = releaseUrl(release);
 
   return (
-    <div className="group flex flex-col">
-      <Link to={href} className="relative aspect-square rounded-xl overflow-hidden bg-[var(--wk-bg)] border border-[var(--wk-border)] mb-3">
+    <div data-wk-release-card className="group flex min-w-0 flex-col">
+      <div className="relative mb-3">
+      <Link to={href} className="relative block aspect-square rounded-xl overflow-hidden bg-[var(--wk-bg)] border border-[var(--wk-border)]">
         <ReleaseArtworkImage release={release} />
         <div className="absolute top-2.5 left-2.5">
           <span className="inline-flex items-center rounded-full bg-black/50 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.12em] text-white backdrop-blur-sm">
@@ -462,18 +356,13 @@ function ReleaseArtworkCard({ release, onPreview }: { release: Release; onPrevie
             </span>
           </div>
         )}
-        {release.trackCount > 1 ? (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-colors duration-300">
-            <button
-              onClick={(e) => { e.preventDefault(); onPreview(release); }}
-              className="opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3.5 py-2 text-[11px] font-extrabold text-black backdrop-blur cursor-pointer whitespace-nowrap"
-            >
-              <WkIcon name="Eye" size={12} />
-              Look inside
-            </button>
-          </div>
-        ) : null}
       </Link>
+        {release.trackCount > 1 && (
+          <button type="button" aria-label={`Look inside ${release.title}`} onClick={() => onPreview(release)} className="absolute left-2.5 bottom-2.5 inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-full bg-black/80 px-2.5 text-white hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+            <WkIcon name="Eye" size={15} /><span className="sr-only">Look Inside</span>
+          </button>
+        )}
+      </div>
 
       <Link to={href} className="text-[13px] font-extrabold text-[var(--wk-text)] group-hover:text-[var(--wk-brand)] transition-colors leading-tight truncate">
         {release.title}
@@ -506,12 +395,14 @@ function ReleaseEmptyState({ onClear }: { onClear: () => void }) {
 
 function ReleaseArtworkImage({ release }: { release: Release }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [release.artworkUrl]);
 
   if (release.artworkUrl && !failed) {
     return (
       <img
         src={release.artworkUrl}
         alt={release.title}
+        loading="lazy"
         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         onError={() => setFailed(true)}
       />
@@ -532,165 +423,146 @@ function ReleaseArtworkImage({ release }: { release: Release }) {
   );
 }
 
-function FeaturedReleaseCarousel({ releases, catalogStats, onPreview }: { releases: Release[]; catalogStats: { total: number; visible: number; singles: number; albums: number; eps: number }; onPreview: (release: Release) => void }) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const active = releases[activeIndex] || releases[0];
+const APPROVED_HERO_RELEASE = "d61991ac-3a79-5334-833e-7d6e2dde5d8e";
+const FORMAT_GUIDES = [
+  { type: "Single", label: "Singles", title: "A Song to Start With", description: "Start with one track. Follow the artist if it stays with you." },
+  { type: "EP", label: "EPs", title: "A Little More Time", description: "A shorter release, with room to hear more of an artist’s sound." },
+  { type: "Album", label: "Albums", title: "Stay for the Record", description: "Spend time with a collection of songs at your own pace." },
+] as const;
 
-  useEffect(() => setActiveIndex(0), [releases]);
+const DEFAULT_HERO_COLOR = "20,37,28";
 
-  const scrollTo = (index: number) => {
-    const nextIndex = Math.max(0, Math.min(index, releases.length - 1));
-    setActiveIndex(nextIndex);
-    const slide = scrollerRef.current?.children[nextIndex] as HTMLElement | undefined;
-    slide?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+// Read a bounded sample of the actual cover, favouring its dominant chromatic
+// midtone over black, white and isolated highlights. All output channels stay
+// below 59 to preserve the existing light typography and controls.
+function sampleArtworkAtmosphere(image: HTMLImageElement): string | null {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    const ctx = canvas.getContext("2d", {willReadFrequently: true});
+    if (!ctx) return null;
+    ctx.drawImage(image, 0, 0, 48, 48);
+    const pixels = ctx.getImageData(0, 0, 48, 48).data;
+    const bins = Array.from({length: 12}, () => ({weight: 0, r: 0, g: 0, b: 0}));
+    const neutral = {weight: 0, r: 0, g: 0, b: 0};
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r, g, b, a] = [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
+      const hi = Math.max(r, g, b), lo = Math.min(r, g, b), chroma = hi - lo;
+      if (a < 192 || hi < 38 || lo > 230) continue;
+      neutral.weight++; neutral.r += r; neutral.g += g; neutral.b += b;
+      if (chroma < 24 || chroma / hi < 0.18) continue;
+      const hue = (hi === r ? (g - b) / chroma : hi === g ? 2 + (b - r) / chroma : 4 + (r - g) / chroma) * 60;
+      const bin = bins[Math.floor(((hue + 360) % 360) / 30)];
+      const weight = chroma / hi;
+      bin.weight += weight; bin.r += r * weight; bin.g += g * weight; bin.b += b * weight;
+    }
+    const strongest = bins.reduce((best, bin) => bin.weight > best.weight ? bin : best);
+    // A handful of coloured pixels should not recolour a monochrome cover.
+    const chosen = strongest.weight >= Math.max(12, neutral.weight * 0.035) ? strongest : neutral;
+    if (!chosen.weight) return null;
+    const rgb = [chosen.r, chosen.g, chosen.b].map(value => value / chosen.weight);
+    const scale = 48 / Math.max(48, ...rgb);
+    return rgb.map(value => Math.round(10 + value * scale)).join(",");
+  } catch {
+    // Canvas reads may be blocked by the artwork host's CORS policy.
+    return null;
+  }
+}
+
+function loadArtworkAtmosphere(url: string, onColor: (color: string) => void) {
+  const image = new Image();
+  let active = true;
+  image.crossOrigin = "anonymous";
+  image.onload = () => {
+    const color = sampleArtworkAtmosphere(image);
+    if (active && color) onColor(color);
   };
+  // Keep the original visible artwork independent of this optional read.
+  image.onerror = () => {};
+  image.src = url;
+  return () => { active = false; image.onload = null; image.onerror = null; };
+}
 
-  if (!active) return null;
-
-  const activeIntro = buildReleaseHeroIntro(active);
-  const shareDescription = buildReleaseSeoDescription(active);
-
+function CinematicReleaseHero({ release, onGuide, onBrowse }: {
+  release?: Release;
+  onGuide: () => void;
+  onBrowse: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const artworkUrl = release?.artworkUrl;
+  const [sampled, setSampled] = useState<{url: string; color: string} | null>(null);
+  useEffect(() => {
+    if (!artworkUrl || failed) return;
+    return loadArtworkAtmosphere(artworkUrl, color => setSampled({url: artworkUrl, color}));
+  }, [artworkUrl, failed]);
+  const hasArt = Boolean(artworkUrl) && !failed;
+  const heroColor = hasArt && sampled && sampled.url === artworkUrl ? sampled.color : DEFAULT_HERO_COLOR;
+  const tint = (alpha: number) => `rgba(${heroColor},${alpha})`;
   return (
-    <section className="relative min-h-[78vh] overflow-hidden border-b border-[var(--wk-border)] bg-[#0d120a] text-white">
-      <CarouselBackground release={active} />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_12%_20%,rgba(133,196,65,0.32),transparent_34%),linear-gradient(90deg,rgba(0,0,0,0.82)_0%,rgba(0,0,0,0.58)_42%,rgba(0,0,0,0.24)_100%)]" />
-      <div className="relative z-10 flex min-h-[78vh] flex-col justify-end">
-        <div className="wk-container-wide w-full px-4 pb-8 pt-24 md:px-6 lg:pb-12 lg:pt-32">
-          <div className="grid items-end gap-8 lg:grid-cols-[minmax(0,1fr)_420px]">
-            <div className="max-w-4xl">
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-[0.18em] text-white/85 backdrop-blur">
-                <WkIcon name="Sparkles" size={13} /> Release shelf
-              </div>
-              <h1 className="font-[var(--wk-font-display)] text-[clamp(56px,9vw,128px)] font-black leading-[0.82] tracking-[-0.075em] text-white drop-shadow-2xl">
-                Singles, EPs, and albums
-              </h1>
-              <p className="mt-6 max-w-2xl text-[17px] font-semibold leading-[1.75] text-white/74 md:text-[19px]">
-                Browse the records moving through WAKILISHA. New drops, older gems, and releases that deserve more love.
-              </p>
-              <div className="mt-7 flex flex-wrap items-center gap-3 text-[12px] font-extrabold text-white/82">
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/16 bg-white/10 px-3 py-2 backdrop-blur">
-                  <WkIcon name="Disc3" size={14} /> {catalogStats.total} releases
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/16 bg-white/10 px-3 py-2 backdrop-blur">
-                  <WkIcon name="ListFilter" size={14} /> {catalogStats.visible} showing
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/16 bg-white/10 px-3 py-2 backdrop-blur">
-                  <WkIcon name="Music" size={14} /> {catalogStats.singles} singles
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/16 bg-white/10 px-3 py-2 backdrop-blur">
-                  <WkIcon name="ListMusic" size={14} /> {catalogStats.eps} EPs
-                </span>
-                <span className="inline-flex items-center gap-2 rounded-full border border-white/16 bg-white/10 px-3 py-2 backdrop-blur">
-                  <WkIcon name="Album" size={14} /> {catalogStats.albums} albums
-                </span>
-              </div>
-            </div>
-            <div className="rounded-[28px] border border-white/16 bg-black/24 p-4 shadow-2xl backdrop-blur-xl">
-              <div className="aspect-square overflow-hidden rounded-2xl bg-white/10">
-                <ReleaseArtworkImage release={active} />
-              </div>
-              <div className="mt-4">
-                <div className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[var(--wk-brand)]">Featured release</div>
-                <h2 className="mt-1 line-clamp-2 text-[30px] font-black leading-[0.95] tracking-[-0.05em] text-white">{active.title}</h2>
-                <div className="mt-3 text-[13px] font-bold text-white/70">
-                  {active.artist} \u00b7 {yearValue(active.year) || "Unknown year"} \u00b7 {trackCountLabel(active.trackCount)}
-                </div>
-                <p className="mt-3 line-clamp-3 text-[13px] font-semibold leading-relaxed text-white/72">
-                  {activeIntro}
-                </p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {active.trackCount > 1 ? (
-                    <button onClick={() => onPreview(active)} className="wk-button wk-button-primary cursor-pointer whitespace-nowrap">
-                      <WkIcon name="Eye" size={15} /> Look inside
-                    </button>
-                  ) : null}
-                  <Link to={releaseUrl(active)} className="wk-button wk-button-ghost border-white/20 bg-white/10 text-white hover:bg-white/16 whitespace-nowrap">
-                    <WkIcon name="ArrowUpRight" size={15} /> {active.trackCount === 1 ? "Open track" : "Open"}
-                  </Link>
-                  <ShareButton item={{ title: active.title, subtitle: active.artist, description: shareDescription, imageUrl: active.artworkUrl, type: "album" }} />
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="mt-10">
-            <div ref={scrollerRef} className="flex snap-x gap-3 overflow-x-auto pb-3 scrollbar-hide">
-              {releases.map((r, index) => (
-                <button
-                  key={`${r.artist}-${r.slug}`}
-                  onClick={() => scrollTo(index)}
-                  className={`group relative h-28 w-[220px] shrink-0 snap-start overflow-hidden rounded-2xl border text-left transition-all md:w-[260px] cursor-pointer ${
-                    activeIndex === index
-                      ? "border-[var(--wk-brand)] shadow-[0_0_0_1px_var(--wk-brand)]"
-                      : "border-white/16 hover:border-white/35"
-                  }`}
-                >
-                  <div className="absolute inset-0"><ReleaseArtworkImage release={r} /></div>
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/38 to-transparent" />
-                  <div className="absolute inset-x-0 bottom-0 p-3">
-                    <div className="line-clamp-1 text-[14px] font-black text-white">{r.title}</div>
-                    <div className="line-clamp-1 text-[11px] font-bold text-white/70">{r.artist}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 flex items-center justify-between gap-4">
-              <div className="flex gap-2">
-                {releases.map((r, index) => (
-                  <button
-                    key={`dot-${r.slug}-${index}`}
-                    aria-label={`Show ${r.title}`}
-                    onClick={() => scrollTo(index)}
-                    className={`h-2 rounded-full transition-all cursor-pointer ${
-                      activeIndex === index ? "w-8 bg-[var(--wk-brand)]" : "w-2 bg-white/35 hover:bg-white/65"
-                    }`}
-                  />
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => scrollTo(activeIndex - 1)} className="rounded-full border border-white/18 bg-white/10 p-2 text-white backdrop-blur hover:bg-white/16 cursor-pointer" aria-label="Previous featured release">
-                  <WkIcon name="ChevronLeft" size={18} />
-                </button>
-                <button onClick={() => scrollTo(activeIndex + 1)} className="rounded-full border border-white/18 bg-white/10 p-2 text-white backdrop-blur hover:bg-white/16 cursor-pointer" aria-label="Next featured release">
-                  <WkIcon name="ChevronRight" size={18} />
-                </button>
-              </div>
-            </div>
+    <section data-wk-release-hero style={{backgroundColor: `rgb(${heroColor})`}} className="relative isolate overflow-hidden bg-[#14251c] text-[#f7f6ef] lg:flex lg:min-h-[435px] lg:items-center">
+      <div className="relative z-10 min-w-0 px-5 pt-24 pb-5 sm:px-8 lg:w-full lg:px-[3.5%] lg:pb-16 lg:pt-24">
+        <div className="lg:max-w-[54%]">
+          <p className="mb-4 text-[12px] font-bold uppercase tracking-[0.13em] text-[#c0d3af]">Chimba · To Dig</p>
+          <h1 className="font-[var(--wk-font-display)] text-[clamp(40px,11vw,64px)] font-extrabold leading-[0.98] tracking-[-0.065em] text-[#f7f6ef] lg:text-[clamp(48px,5.2vw,88px)]">One record leads to another.</h1>
+          <p className="mt-5 max-w-[470px] text-[15px] leading-relaxed text-[#d2ded0] md:text-[17px]">Start with a song you know, or an artist you’ve never heard. Find something worth coming back to.</p>
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <button type="button" onClick={onGuide} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#dceab7] px-4 py-3 text-[13px] font-bold text-[#20331d] hover:bg-[#eff5db] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
+              Find Your Starting Point <WkIcon name="ArrowRight" size={17} />
+            </button>
+            <button type="button" onClick={onBrowse} className="min-h-11 rounded-full border border-[#a3b3a0] px-4 py-3 text-[13px] font-bold text-[#f7f6ef] hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">Browse All Releases</button>
           </div>
         </div>
       </div>
+      {release && (
+        <div data-wk-release-hero-art className={`relative min-w-0 ${hasArt ? "h-[285px] sm:h-[360px]" : "h-[112px]"} lg:absolute lg:inset-y-0 lg:right-0 lg:h-auto lg:w-[62%]`}>
+          {hasArt && (
+            <>
+              <img src={release.artworkUrl} alt="" fetchPriority="high" className="absolute inset-0 h-full w-full object-cover object-[50%_38%]" onError={() => setFailed(true)} />
+              <div aria-hidden="true" className="absolute inset-0 lg:hidden" style={{background: `linear-gradient(180deg,${tint(1)} 0%,${tint(.68)} 17%,transparent 45%,${tint(.35)} 100%)`}} />
+              <div aria-hidden="true" className="absolute inset-0 hidden lg:block" style={{background: `linear-gradient(90deg,${tint(1)} 0%,${tint(.96)} 11%,${tint(.68)} 33%,${tint(.07)} 72%),linear-gradient(0deg,${tint(.58)},transparent 30%)`}} />
+            </>
+          )}
+          <Link data-wk-release-hero-link to={releaseUrl(release)} style={{boxShadow: `0 12px 32px ${tint(.75)}`}} className="absolute z-20 inset-x-5 bottom-5 flex min-w-0 items-center gap-3 rounded-md bg-[#132017] px-3 py-3 text-left text-white shadow-lg hover:bg-[#213329] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white lg:left-auto lg:right-[5.5%] lg:bottom-7 lg:max-w-[390px]">
+            <div className="h-14 w-14 shrink-0 overflow-hidden rounded-sm"><ReleaseArtworkImage key={release.id} release={release} /></div>
+            <span className="min-w-0 flex-1"><strong className="block break-words text-[14px] leading-tight">{release.title}</strong><span className="mt-1 block break-words text-[12px] text-[#c2cdbb]">{release.artist} · {release.releaseType}</span></span>
+            <WkIcon name="ArrowRight" size={18} className="shrink-0" />
+          </Link>
+        </div>
+      )}
     </section>
   );
 }
 
-function ReleasesLoading() {
+function ListeningGuide({ headingRef, releases, onSelect }: {
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  releases: Release[];
+  onSelect: (type: ReleaseTypeFilter) => void;
+}) {
   return (
-    <main className="min-h-screen bg-[var(--wk-bg)]">
-      <section className="relative overflow-hidden border-b border-[var(--wk-border)] bg-[var(--wk-bg)]">
-        <div className="wk-container-wide px-4 py-20 md:px-6 lg:py-28">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="space-y-4">
-              <div className="h-4 w-40 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-              <div className="h-16 w-3/4 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-              <div className="h-4 w-1/2 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-              <div className="h-4 w-2/3 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-            </div>
-            <div className="h-72 rounded-2xl bg-[var(--wk-surface-raised)] animate-pulse" />
-          </div>
-        </div>
-      </section>
-      <div className="wk-container-wide px-4 py-10 md:px-6">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {Array.from({ length: 15 }).map((_, i) => (
-            <div key={i} className="space-y-3">
-              <div className="aspect-square rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] animate-pulse" />
-              <div className="h-3 w-3/4 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-              <div className="h-3 w-1/2 rounded bg-[var(--wk-surface-raised)] animate-pulse" />
-            </div>
-          ))}
-        </div>
+    <section aria-labelledby="release-guide-heading" className="mb-10">
+      <h2 ref={headingRef} id="release-guide-heading" tabIndex={-1} className="scroll-mt-20 font-[var(--wk-font-display)] text-[clamp(28px,3vw,38px)] font-extrabold leading-tight tracking-[-0.045em] text-[var(--wk-text)]">How Do You Want to Listen?</h2>
+      <p className="mt-1.5 text-[14px] leading-relaxed text-[var(--wk-text-muted)]">Three ways into the music. Start wherever you like.</p>
+      <div className="mt-5 grid min-w-0 gap-3 md:grid-cols-3">
+        {FORMAT_GUIDES.map(({type, label, title, description}) => {
+          const example = releases.find(release => release.releaseType === type);
+          return (
+            <button key={type} type="button" aria-label={`Browse ${label}`} onClick={() => onSelect(type)} className="group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 text-left transition-colors hover:border-[var(--wk-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] md:flex md:flex-col md:items-stretch md:gap-0 md:p-5">
+              <div className="min-w-0 flex-1">
+                <div className="mb-2 flex items-center justify-between gap-2 text-[12px] font-bold text-[var(--wk-brand)]"><span>{label}</span><WkIcon name="ArrowRight" size={16} className="shrink-0" /></div>
+                <h3 className="text-[20px] font-extrabold leading-tight tracking-[-0.035em] text-[var(--wk-text)] md:text-[24px]">{title}</h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--wk-text-muted)]">{description}</p>
+              </div>
+              {example && (
+                <div className="flex min-w-0 items-center gap-3 md:mt-4 md:border-t md:border-[var(--wk-border)] md:pt-3">
+                  <div className="h-[66px] w-[66px] shrink-0 overflow-hidden rounded-md md:h-12 md:w-12"><ReleaseArtworkImage release={example} /></div>
+                  <div className="hidden min-w-0 md:block"><span className="block break-words text-[12px] font-bold text-[var(--wk-text)]">{example.title}</span><span className="block break-words text-[12px] text-[var(--wk-text-muted)]">{example.artist}</span></div>
+                </div>
+              )}
+            </button>
+          );
+        })}
       </div>
-    </main>
+    </section>
   );
 }
 
@@ -699,6 +571,7 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
     <label className="block">
       <span className="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.16em] text-[var(--wk-text-faint)]">{label}</span>
       <WkSelect
+        ariaLabel={label}
         value={value}
         onChange={(value) => onChange(value)}
         triggerClassName="w-full rounded-xl border border-[var(--wk-border)] bg-[var(--wk-bg)] px-3 py-2.5 text-[13px] font-bold text-[var(--wk-text)] outline-none cursor-pointer"
@@ -723,24 +596,6 @@ function optionLabel(value: string): string {
   if (value === "artist") return "Artist A-Z";
   if (value === "title") return "Title A-Z";
   return value;
-}
-
-function trackCountLabel(count: number): string {
-  if (!count) return "Tracklist coming soon";
-  return `${count} track${count === 1 ? "" : "s"}`;
-}
-
-function CarouselBackground({ release }: { release: Release }) {
-  const [failed, setFailed] = useState(false);
-  if (!release.artworkUrl || failed) {
-    return <div className="absolute inset-0 bg-[radial-gradient(circle_at_18%_75%,rgba(133,196,65,0.42),transparent_32%),radial-gradient(circle_at_82%_16%,rgba(255,255,255,0.20),transparent_30%),linear-gradient(135deg,#101510,#1d2f12)]" />;
-  }
-  return (
-    <>
-      <img src={release.artworkUrl} alt="" className="hidden" onError={() => setFailed(true)} />
-      <div className="absolute inset-0 scale-105 bg-cover bg-center opacity-75 blur-[2px]" style={{ backgroundImage: `url("${release.artworkUrl}")` }} />
-    </>
-  );
 }
 
 function formatDurationSeconds(seconds: number): string {
