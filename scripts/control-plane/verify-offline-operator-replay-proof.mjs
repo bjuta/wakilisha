@@ -484,9 +484,108 @@ function validateArtist1479RepositoryState(changedActive,proofs,mergeBase) {
 
 // Validates the declared operator receipt against the migration; not an
 // independent attestation that the operator actually executed the tests.
+// Gen12: full 303 -> 304 unlinked replay; generated declaration materialized
+// after the frozen replay source. No hosted JWT or hosted formatter claim.
+const GEN12_OFFLINE_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "gen12_public_release_catalogue_v1",
+  "migration_file": "supabase/migrations/20261216115653_wk_public_release_catalogue_v1.sql",
+  "migration_sha256": "28bbeddea2c8aafb2a5e928cdf2ffe3c574ef866f1d151e5df9f5f4684b253de",
+  "base_main_sha": "b2159ffff17a2762869e1ea322f21c9452645a04",
+  "replay_candidate_head_sha": "50d1b8da4cb9bb2f6cf5d2ada43872ebb7e88294",
+  "replay_candidate_tree_sha": "d33a6b2e3ed1f40b2adcc1264140a8d6db90263e",
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "production_mutation": false,
+  "github_ci_claimed": false,
+  "hosted_schema_generator_format_parity": "UNVERIFIED_LOCAL_DELTA_ONLY",
+  "authenticated_transport": "synthetic-local-sql-role",
+  "hosted_browser_execution": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1487#issuecomment-7770406675",
+  "verified_at": "2026-12-16T12:18:53.653482+00:00",
+  "runner_file": "WAKILISHA-gen12-schema-replay.py",
+  "runner_sha256": "e3b94ce32fdd66ed63be1ec48f950534e3c5db3fad24807d4b76d302a026ec3e",
+  "local_stack_id": "wkgen12schema_8d9117ded0",
+  "supabase_cli_version": "2.121.0",
+  "schema_generator_version": "2.107.0",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "baseline_migration_count": 303,
+  "schema_migration_count": 304,
+  "schema_migration_head": "20261216115653",
+  "schema_types_sha256": "3ce8614c80a3ed0cc9d91fcc286ea7534d75b0562ca5e3965cd6be11cd0507de",
+  "prior_schema_types_sha256": "d23d54c85ead8e10bd6998b787f9d7f320096e333b6945df9de4ffe80668517d",
+  "generated_baseline_types_sha256": "4fc8f6dc2ab5f776cce5212cf3729f2437570e653a945ef788a09ef157f194b3",
+  "generated_candidate_types_sha256": "1baeda1d804123c882edadff6d31b922d183cb962d96d26d4e91956981ad032e",
+  "generated_schema_delta": {
+    "added": [
+      "public.Functions.wk_public_release_catalogue_v1"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "migration_ledger_sha256": "5031716002b3a1db06525b1a9d9c6df003e553d42512fb33f00c4608f44be96d",
+  "table_acl_sha256": "19d2352cb1ac1ba1d2aac9b7fd1502c93ad44e272f9929a9172f8c0233401db2",
+  "schema_receipt_sha256": "8d3b6fd7be0a74d27fe3a3b98e0e1bf3f38d979de0e0218efc96330ca0b2344e",
+  "operator_reported_markers": [
+    "GEN12_SCHEMA_PREFLIGHT=PASS",
+    "GEN12_LOCAL_CRON_FENCE=PASS",
+    "GEN12_EXACT_LOCAL_LEDGER=303/303",
+    "GEN12_BASELINE_REPLAY=PASS",
+    "GEN12_EXACT_LOCAL_LEDGER=304/304",
+    "GEN12_CANDIDATE_REPLAY=PASS",
+    "GEN12_TABLE_RLS_UNCHANGED=PASS",
+    "GEN12_FUNCTION_AUTHORITY=PASS",
+    "GEN12_REAL_SCHEMA_ROLE_READS=PASS",
+    "GEN12_EXACT_SCHEMA_DELTA=PASS",
+    "GEN12_SCHEMA_DOCKER_CLEANUP=PASS",
+    "GEN12_SCHEMA_REPLAY=PASS",
+    "PRODUCTION_SQL_APPLIED=NONE",
+    "PROMOTION_AUTHORITY=NONE"
+  ]
+};
+const GEN12_EVIDENCE_FILES = new Set(["docs/engineering/live-schema-baseline.json", "docs/engineering/replay-proofs/20261216115653_wk_public_release_catalogue_v1.sql.json", "scripts/control-plane/verify-offline-operator-replay-proof.mjs", "src/types/database.types.ts", "test/control-plane/migration-replay-contract.test.ts"]);
+function validateGen12OfflineProof({proof,migrationFile,migrationSha256,baseMainSha}) {
+  const expected=GEN12_OFFLINE_EXPECTED;
+  const errors=[];
+  if(migrationFile!==expected.migration_file || migrationSha256!==expected.migration_sha256 || baseMainSha!==expected.base_main_sha)
+    errors.push("Gen12 exact migration/base mismatch");
+  for(const [key,value] of Object.entries(expected)){
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value)) errors.push("Gen12 retained evidence mismatch: "+key);
+  }
+  if(Object.keys(proof??{}).some(key=>!Object.hasOwn(expected,key))) errors.push("Gen12 unexpected evidence field");
+  return errors;
+}
+function validateGen12RepositoryDelta({changedActive,mergeBase,actualTypesSha256}) {
+  const expected=GEN12_OFFLINE_EXPECTED, errors=[];
+  const candidate=expected.replay_candidate_head_sha;
+  if(JSON.stringify(changedActive.map(e=>[e.status,e.path]))!==JSON.stringify([["A",expected.migration_file]]))
+    errors.push("Gen12 must bind exactly one added active migration");
+  const tree=git(["rev-parse",candidate+"^{tree}"],{allowFailure:true});
+  if(tree.status!==0||tree.stdout.trim()!==expected.replay_candidate_tree_sha)errors.push("Gen12 frozen tree mismatch");
+  const prior=spawnSync("git",["show",candidate+":src/types/database.types.ts"],{maxBuffer:32*1024*1024});
+  if(prior.status!==0||createHash("sha256").update(prior.stdout??Buffer.alloc(0)).digest("hex")!==expected.prior_schema_types_sha256)
+    errors.push("Gen12 frozen types mismatch");
+  if(actualTypesSha256!==expected.schema_types_sha256||createHash("sha256").update(readFileSync("src/types/database.types.ts")).digest("hex")!==expected.schema_types_sha256)
+    errors.push("Gen12 generated declaration bytes mismatch");
+  const added=git(["diff","--name-status",mergeBase,candidate,"--","supabase/migrations"],{allowFailure:true});
+  if(added.status!==0||added.stdout.trim()!=="A\t"+expected.migration_file)errors.push("Gen12 frozen migration delta mismatch");
+  for(const args of [["diff","--name-only",candidate,"--"],["diff","--name-only",candidate,"HEAD","--"]]){
+    const drift=git(args,{allowFailure:true});
+    if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(p=>!GEN12_EVIDENCE_FILES.has(p)))
+      errors.push("Gen12 accepted product or migration source changed");
+  }
+  return errors;
+}
+
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===GEN12_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile)
+    return validateGen12OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(ARTIST1479_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===ARTIST1479_EXPECTED.proof_profile)
     return validateArtist1479OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(REPORTING1471_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===REPORTING1471_OFFLINE_EXPECTED.proof_profile)
@@ -603,7 +702,9 @@ export function validateOfflineOperatorReplayRepositoryState({
     errors.push("offline migration bytes changed after acceptance");
   const typesAtCandidate=git(["rev-parse",candidate+":src/types/database.types.ts"],{allowFailure:true});
   const typesAtHead=git(["hash-object","src/types/database.types.ts"],{allowFailure:true});
-  if(typesAtCandidate.status!==0 || typesAtHead.status!==0 ||
+  if(latest.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile){
+    errors.push(...validateGen12RepositoryDelta({changedActive,mergeBase,actualTypesSha256}));
+  }else if(typesAtCandidate.status!==0 || typesAtHead.status!==0 ||
      typesAtCandidate.stdout.trim()!==typesAtHead.stdout.trim())
     errors.push("offline database types changed after acceptance");
   const candidateNames=git(["ls-tree","-r","--name-only",candidate,"--","supabase/migrations"],
