@@ -1,14 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-16T13:30:53Z",
-  "typesSha256": "9906400f2b3e0b88f49b296ac0a4bf63b6f6119131f8906f4fa2021391570b73",
+  "generatedAt": "2026-12-16T14:23:33.955654+00:00",
+  "typesSha256": "44d13dbb27b91cf1e0545bd37ca420a9ea7c183b80b3876e25cf9eed17f7ff4b",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 304,
-  "latestMigration": "20261216115653_wk_public_release_catalogue_v1.sql",
+  "migrationCount": 305,
+  "latestMigration": "20261216142117_wk_public_release_catalogue_first_v1.sql",
   "schemaSeal": {
-    "mode": "production",
-    "sourceProjectRef": "pgzizndxdyhqmtyywjmt",
-    "migrationHead": "20261216115653"
+    "mode": "offline_operator",
+    "sourceProjectRef": "unlinked-local-operator",
+    "migrationHead": "20261216142117",
+    "baseMainSha": "a626c8b81cf4007e2dae496790d65450f17c5515",
+    "replayCandidateHeadSha": "f56fd62c398514446644dd44d3e4c958bda1d6f3",
+    "operatorReceiptUrl": "https://github.com/bjuta/wakilisha/pull/1488#issuecomment-7774772619"
   }
 }

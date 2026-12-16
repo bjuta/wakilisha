@@ -581,9 +581,102 @@ function validateGen12RepositoryDelta({changedActive,mergeBase,actualTypesSha256
   return errors;
 }
 
+const FIRST_PAINT_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "first_paint_catalogue_v1",
+  "migration_file": "supabase/migrations/20261216142117_wk_public_release_catalogue_first_v1.sql",
+  "migration_sha256": "8f13478b23dd5dbd4af2ee5fd958f6619f549400078f24f3ac2e1db7747d4d59",
+  "base_main_sha": "a626c8b81cf4007e2dae496790d65450f17c5515",
+  "replay_candidate_head_sha": "f56fd62c398514446644dd44d3e4c958bda1d6f3",
+  "replay_candidate_tree_sha": "6b2cd33bb96f64eb8bab7fe6f98a0b9c546f9fdd",
+  "candidate_commit_materialized_after_rehearsal": true,
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "production_mutation": false,
+  "github_ci_claimed": false,
+  "hosted_schema_generator_format_parity": "PREDICTED_FROM_PREVIOUS_HOSTED_FORMAT_NOT_VERIFIED",
+  "authenticated_transport": "synthetic-local-sql-role",
+  "hosted_browser_execution": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1488#issuecomment-7774772619",
+  "verified_at": "2026-12-16T14:23:33.955654+00:00",
+  "runner_file": "WAKILISHA-first-paint-governed.py",
+  "runner_sha256": "693cc196660806a63527b5c007f400a435e1487fe3a1ef85c0d535263bf92ee8",
+  "local_stack_id": "wkfirstpaint_7c433b6f92",
+  "supabase_cli_version": "2.121.0",
+  "schema_generator_version": "2.107.0",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "baseline_migration_count": 304,
+  "schema_migration_count": 305,
+  "schema_migration_head": "20261216142117",
+  "schema_types_sha256": "44d13dbb27b91cf1e0545bd37ca420a9ea7c183b80b3876e25cf9eed17f7ff4b",
+  "prior_schema_types_sha256": "9906400f2b3e0b88f49b296ac0a4bf63b6f6119131f8906f4fa2021391570b73",
+  "generated_baseline_types_sha256": "1baeda1d804123c882edadff6d31b922d183cb962d96d26d4e91956981ad032e",
+  "generated_candidate_types_sha256": "58df3cb6dcdc465af65665c424a92437f560ee7b339402f943ff9ba5cb74fd37",
+  "proposed_local_types_sha256": "e721891ceab1da544cbd694578cda41befaf7ac7fc70e6ce0b1af966e7c9ccfb",
+  "generated_schema_delta": {
+    "added": [
+      "public.Functions.wk_public_release_catalogue_first_v1"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "migration_ledger_sha256": "cc638208372e6bb1783e0a1bf6eef72263f4ef0993bd1390998260beea11a492",
+  "table_acl_sha256": "19d2352cb1ac1ba1d2aac9b7fd1502c93ad44e272f9929a9172f8c0233401db2",
+  "schema_receipt_sha256": "6692bf085f40f0986769e88c9fa97979e34f9ca095ae5cc447430873503bc83c",
+  "governed_receipt_sha256": "f7146c66d30d16c3dc49c166a2d2c0cf7963fd8292890ede619bc5a024f355b4",
+  "release_patch_sha256": "f94ec5bda4543b3b2dfcbac831e69086a1639fdb7084025baf80cafa2701a1af",
+  "operator_reported_markers": [
+    "FIRST_PAINT_GOVERNED_PREFLIGHT=PASS",
+    "FIRST_PAINT_LOCAL_CRON_FENCE=PASS",
+    "FIRST_PAINT_EXACT_LOCAL_LEDGER=304/304",
+    "FIRST_PAINT_BASELINE_REPLAY=PASS",
+    "FIRST_PAINT_EXACT_LOCAL_LEDGER=305/305",
+    "FIRST_PAINT_FULL_SCHEMA_REPLAY=PASS",
+    "FIRST_PAINT_TABLE_RLS_UNCHANGED=PASS",
+    "FIRST_PAINT_FUNCTION_AUTHORITY=PASS",
+    "FIRST_PAINT_REAL_SCHEMA_ROLE_READS=PASS",
+    "FIRST_PAINT_EXACT_SCHEMA_DELTA=PASS",
+    "FIRST_PAINT_DOCKER_CLEANUP=PASS",
+    "FIRST_PAINT_GOVERNED_LOCAL_ACCEPTANCE=PASS",
+    "PRODUCTION_WRITES=NONE",
+    "PROMOTION_AUTHORITY=NONE"
+  ]
+};
+const FIRST_PAINT_SEAL_FILES = new Set(["docs/engineering/live-schema-baseline.json", "docs/engineering/replay-proofs/20261216142117_wk_public_release_catalogue_first_v1.sql.json", "scripts/control-plane/verify-offline-operator-replay-proof.mjs", "test/control-plane/migration-replay-contract.test.ts"]);
+
+function validateFirstPaintProof({proof,migrationFile,migrationSha256,baseMainSha}) {
+  const e=FIRST_PAINT_EXPECTED, errors=[];
+  if(migrationFile!==e.migration_file || migrationSha256!==e.migration_sha256 || baseMainSha!==e.base_main_sha) errors.push("First-paint migration/base mismatch");
+  for(const [key,value] of Object.entries(e)) if(JSON.stringify(proof?.[key])!==JSON.stringify(value)) errors.push("First-paint retained evidence mismatch: "+key);
+  if(Object.keys(proof??{}).some(key=>!Object.hasOwn(e,key))) errors.push("First-paint unexpected evidence field");
+  return errors;
+}
+function validateFirstPaintRepositoryDelta({changedActive,mergeBase,actualTypesSha256}) {
+  const e=FIRST_PAINT_EXPECTED, errors=[], candidate=e.replay_candidate_head_sha;
+  if(JSON.stringify(changedActive.map(x=>[x.status,x.path]))!==JSON.stringify([["A",e.migration_file]])) errors.push("First-paint must bind exactly one added migration");
+  const tree=git(["rev-parse",candidate+"^{tree}"],{allowFailure:true});
+  if(tree.status!==0||tree.stdout.trim()!==e.replay_candidate_tree_sha) errors.push("First-paint frozen tree mismatch");
+  const prior=spawnSync("git",["show",mergeBase+":src/types/database.types.ts"],{maxBuffer:32*1024*1024});
+  if(prior.status!==0||createHash("sha256").update(prior.stdout??Buffer.alloc(0)).digest("hex")!==e.prior_schema_types_sha256) errors.push("First-paint prior types mismatch");
+  const patch=spawnSync("git",["diff","--binary",mergeBase,candidate],{maxBuffer:32*1024*1024});
+  if(patch.status!==0||createHash("sha256").update(patch.stdout??Buffer.alloc(0)).digest("hex")!==e.release_patch_sha256) errors.push("First-paint retained release patch mismatch");
+  if(actualTypesSha256!==e.schema_types_sha256||createHash("sha256").update(readFileSync("src/types/database.types.ts")).digest("hex")!==e.schema_types_sha256) errors.push("First-paint predicted type bytes mismatch");
+  for(const args of [["diff","--name-only",candidate,"--"],["diff","--name-only",candidate,"HEAD","--"]]){
+    const drift=git(args,{allowFailure:true});
+    if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(p=>!FIRST_PAINT_SEAL_FILES.has(p))) errors.push("First-paint accepted source changed");
+  }
+  return errors;
+}
+
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===FIRST_PAINT_EXPECTED.migration_file||proof?.proof_profile===FIRST_PAINT_EXPECTED.proof_profile)
+    return validateFirstPaintProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===GEN12_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile)
     return validateGen12OfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(ARTIST1479_MIGRATIONS.includes(migrationFile)||proof?.proof_profile===ARTIST1479_EXPECTED.proof_profile)
@@ -702,7 +795,10 @@ export function validateOfflineOperatorReplayRepositoryState({
     errors.push("offline migration bytes changed after acceptance");
   const typesAtCandidate=git(["rev-parse",candidate+":src/types/database.types.ts"],{allowFailure:true});
   const typesAtHead=git(["hash-object","src/types/database.types.ts"],{allowFailure:true});
-  if(latest.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile){
+  if(latest.proof_profile===FIRST_PAINT_EXPECTED.proof_profile){
+    errors.push(...validateFirstPaintRepositoryDelta({changedActive,mergeBase,actualTypesSha256}));
+    if(typesAtCandidate.status!==0 || typesAtHead.status!==0 || typesAtCandidate.stdout.trim()!==typesAtHead.stdout.trim()) errors.push("First-paint frozen types changed");
+  }else if(latest.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile){
     errors.push(...validateGen12RepositoryDelta({changedActive,mergeBase,actualTypesSha256}));
   }else if(typesAtCandidate.status!==0 || typesAtHead.status!==0 ||
      typesAtCandidate.stdout.trim()!==typesAtHead.stdout.trim())
