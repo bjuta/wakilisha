@@ -39,7 +39,41 @@ def exact_shell(t,shell,build,compat):
     require(not(set(rows)&forbidden) and all(n=='index.html' or not n.endswith('/index.html') for n in rows),'Rendered SEO snapshot is not a fresh shell')
     return rows
 
-def stage_forward(c,t,*,repo,stage,accepted_bytes,parent_pin,original_binding,shell,build,compat,env,main,retained_rows,physical_rows):
+
+def repository_epoch_proof(t,*,repo,parent,main,candidate,retained_rows,reviewed_paths,physical_rows,original,original_binding):
+    """Read only. Build exact proof from three Git commits and retained captures.
+    Caller explicitly chooses the reviewed path set. No source acquisition.
+    The result is not approval, and may be reviewed after its freshness expires.
+    """
+    repo=Path(repo);candidate=Path(candidate);oldmain=parent['checkpoint']['main'];original=private(Path(original))
+    op=t.forward_pinned(t.regular(original/'pending.json').read_bytes(),original_binding['pending']);phys=private(Path(op['candidate']))
+    require(phys.parent==original and phys.name.startswith('candidate-'),'Original local candidate identity mismatch')
+    post=t.forward_pinned(t.regular(phys/('postflight-'+original_binding['postflight']+'.json')).read_bytes(),original_binding['postflight']);physmain=post['main']
+    require(set(reviewed_paths)==t.FORWARD_STATIC_REVIEW,'Explicit Gen12 static review required')
+    def git(*args):return subprocess.check_output(['git','-C',str(repo),*args],stderr=subprocess.PIPE,timeout=30)
+    require(all(re.fullmatch('[a-f0-9]{40}',m) and git('rev-parse',m).decode().strip()==m for m in (oldmain,physmain,main)),'Exact repository revisions required')
+    collector='scripts/seo/collect-governed-publication-source.mjs'
+    def paths(m):
+        source=git('show',m+':'+collector).decode();match=re.search(r'const STATIC_INPUTS = Object\.freeze\(\[([\s\S]*?)\]\)',source)
+        require(match is not None,'Static input contract not found');return re.findall(r"'([^']+)'",match[1])
+    names=paths(oldmain);require(names==paths(physmain)==paths(main) and len(names)==len(set(names)),'Static authority allowlist changed')
+    manifest=[{'path':n,'acceptedSha256':sha(git('show',oldmain+':'+n)),'physicalSha256':sha(git('show',physmain+':'+n)),'successorSha256':sha(git('show',main+':'+n))} for n in names]
+    priorpath=Path(json.loads(base64.b64decode(parent['records']['localPending'],validate=True))['candidate']);private(priorpath);private(candidate)
+    get=lambda p:t.regular(p).read_bytes()
+    proof={'format':1,'kind':'wakilisha-forward-repository-epoch-v1','main':main,'acceptedMain':oldmain,'physicalMain':physmain,'staticInputs':manifest,**FALSE}
+    for key,p in [('oldCapture',priorpath/'capture.json'),('physicalCapture',phys/'capture.json'),('physicalReceipt',phys/'candidate-receipt.json'),('newCapture',candidate/'capture.json'),('scan',candidate/'second-scan.json'),('oldInventory',priorpath/'dist/governed-seo-inventory.json'),('physicalInventory',phys/'dist/governed-seo-inventory.json'),('newInventory',candidate/'dist/governed-seo-inventory.json'),('oldFallback',priorpath/'dist/public-magazine-fallback.json'),('newFallback',candidate/'dist/public-magazine-fallback.json')]:proof[key]=t.forward_proof_blob(get(p))
+    prior=json.loads(base64.b64decode(parent['records']['candidateReceipt'],validate=True));r=json.loads(get(candidate/'candidate-receipt.json'));s=json.loads(get(candidate/'result.json'));rows=t.inventory(candidate/'dist')
+    t.forward_repository_epoch(parent,main,prior,r,s,retained_rows,rows,proof,physical_rows=physical_rows,original_local=original_binding,postflight=post)
+    return proof
+
+def origin_callbacks(c):
+    """Callbacks shared by the real embedded dispatcher and activation adapter."""
+    def dump():return c.capture(['nginx','-T'],timeout=30)
+    def validate():c.capture(['nginx','-t'],timeout=30);c.capture(['systemctl','is-active','--quiet','nginx'],timeout=30)
+    def reload():c.capture(['systemctl','reload','nginx'],timeout=30)
+    return dump,validate,reload
+
+def stage_forward(c,t,*,repo,stage,accepted_bytes,parent_pin,original_binding,shell,build,compat,env,main,retained_rows,physical_rows,reviewed_static_paths=None):
     """Caller holds locks. Stage in scratch using existing JS source validators.
     No activation capture here: that is independent and obtained near activation.
     Keep the scratch evidence; copy the candidate into its final identity path.
@@ -55,17 +89,26 @@ def stage_forward(c,t,*,repo,stage,accepted_bytes,parent_pin,original_binding,sh
     require(staged['status']=='staged','Forward stage not staged')
     candidate=Path(staged['candidate']);private(candidate);require(candidate.parent==scratch,'Unsafe scratch candidate')
     p=json.loads(t.regular(scratch/'pending.json').read_bytes());r=json.loads(t.regular(candidate/'candidate-receipt.json').read_bytes());s=json.loads(t.regular(candidate/'result.json').read_bytes());rows=t.inventory(candidate/'dist')
-    require(r['sourceEpoch']==parent['checkpoint']['sourceEpoch'] and s.get('codeOnlyReuse') is True and not s.get('retirementEvidenceSha256') and sha(t.regular(candidate/'retirements.conf').read_bytes())==s['retirementsSha256'] and t.tree_seal(rows)==s['artifactSha256'],'Fresh source differs from reviewed code-only publication')
-    delta={n for n in set(rows)|set(retained_rows) if rows.get(n)!=retained_rows.get(n)}
-    require(all(n in rows and n in retained_rows and not t.forward_runtime(n) and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json') for n in delta),'Fresh stage changes retained runtime or authority')
+    require(not s.get('retirementEvidenceSha256') and sha(t.regular(candidate/'retirements.conf').read_bytes())==s['retirementsSha256'] and t.tree_seal(rows)==s['artifactSha256'],'Fresh stage integrity or retirement mismatch')
+    transition=None
+    if r['sourceEpoch']==parent['checkpoint']['sourceEpoch']:
+        require(s.get('codeOnlyReuse') is True,'Same-epoch stage is not code-only reuse')
+    else:
+        require(reviewed_static_paths is not None and s['retirementsSha256']==original_binding['retirements'],'Repository epoch transition requires explicit review and identical retirement plan')
+        transition=repository_epoch_proof(t,repo=repo,parent=parent,main=main,candidate=candidate,retained_rows=retained_rows,reviewed_paths=reviewed_static_paths,physical_rows=physical_rows,original=original,original_binding=original_binding)
+    t.forward_artifact_delta(retained_rows,rows,transition is not None)
     bridge,successor=t.forward_pair(physical_rows,rows);require(t.forward_rows_pin(bridge)==compat['reverseFixtureRowsSha256'],'Reverse compatibility changed')
     current=c.forward_local_path(gens,main,s['artifactSha256']);require(not current.exists() and not current.is_symlink(),'Existing forward stage; review instead of retry');current.mkdir(mode=0o700)
     final=current/candidate.name;shutil.copytree(candidate,final);require(t.inventory(final)==t.inventory(candidate),'Stage copy mismatch');require(p['candidate']==str(candidate) and p['resultPin']==sha(t.regular(final/'result.json').read_bytes()),'Scratch pending mismatch')
     t.accepted_record(current/'stage-provenance.json',raw({'scratch':str(scratch),'scratchPendingSha256':sha(t.regular(scratch/'pending.json').read_bytes()),'artifactSha256':s['artifactSha256'],'main':main,**FALSE}));t.accepted_record(current/'pending.json',raw({**p,'candidate':str(final)}));c.forward_original_local(t,original,original_binding)
+    if transition is not None:t.accepted_record(current/'epoch-transition.json',raw(transition))
     return current,final,rows,bridge,successor
 
 def bind_stage(t,current,intent,intent_pin,generation):
     require(sha(t.canonical_bytes(intent))==intent_pin,'Independent intent pin mismatch');require(current.name=='forward-'+intent['main']+'-'+intent['artifactSha256'][:16],'Stage identity mismatch')
+    proof=current/'epoch-transition.json'
+    require(proof.exists()==('epochTransition' in intent),'Local repository epoch proof missing or unexpected')
+    if 'epochTransition' in intent:require(t.regular(proof).read_bytes()==raw(intent['epochTransition']),'Local repository epoch proof differs from intent')
     return t.accepted_record(current/'parent.json',t.canonical_bytes({'acceptedCheckpointSha256':intent['logicalParent'],'generation':generation,'forwardIntentSha256':intent_pin,**FALSE}))
 
 def activation_source(c,t,receipt_bytes,capture_bytes,activation_bytes):
@@ -311,9 +354,8 @@ def remote_activate(t,s,c,*,state,site,site_section,child,intent,intent_pin,appr
     require(candidate_root==package_root/'dist' and t.tree_seal(t.inventory(package_root))==package_seal,'Transfer seal mismatch');require(sha(t.canonical_bytes(intent))==intent_pin,'Intent pin mismatch');t.forward_approval(approval,approval_pin,intent_pin)
     require(all(t.regular(package_root/n).read_bytes()==b for n,b in [('capture.json',capture_bytes),('activation-source.json',activation_bytes),('candidate-receipt.json',receipt_bytes),('result.json',result_bytes)]),'Transfer source bytes mismatch')
     rows=t.inventory(candidate_root);fresh,deadline=activation_source(c,t,receipt_bytes,capture_bytes,activation_bytes);sp=sha(activation_bytes)
-    dump=lambda:c.capture(['nginx','-T'],timeout=30)
-    def validate():c.capture(['nginx','-t'],timeout=30);c.capture(['systemctl','is-active','--quiet','nginx'],timeout=30)
-    reload=lambda:c.capture(['systemctl','reload','nginx'],timeout=30)
+    if 'epochTransition' in intent:require(capture_bytes==t.forward_proof_bytes(intent['epochTransition']['newCapture']),'Forward activation capture differs from epoch proof')
+    dump,validate,reload=origin_callbacks(c)
     fd=os.open(t.regular(state/'origin.lock'),os.O_RDONLY|os.O_NOFOLLOW)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);chain,pending=t.read_accepted_chain(state);parent,pin,_=chain[-1];require(pin==intent['logicalParent'],'Parent drift');original,(bridge,successor)=t.forward_validate_intent(state,child,parent,pin,intent,rows,receipt_bytes,result_bytes);require(pending==[original] and not child.exists(),'Unresolved attempt');physical=Path(intent['physicalRoot']);require(t.inventory(physical)==intent['physicalRows'],'Serving physical drift');require(site==Path(intent['site']) and site_section==intent['siteSection'] and sha(t.regular(site).read_bytes())==intent['physicalConfigSha256'],'Serving config drift');t.verify_full_dump_transition(dump(),site_section,t.regular(original/'before.conf').read_bytes(),t.regular(site).read_bytes(),parent['activeNginxDumpSha256']);fresh();materialize(t,Path(intent['bridgeRoot']),bridge,physical,candidate_root);materialize(t,Path(intent['release']),successor,candidate_root,physical);fresh()
@@ -356,6 +398,7 @@ mods={}
 for k,v in SOURCES.items():
  m=types.ModuleType('wk_forward_'+k);exec(compile(base64.b64decode(v,validate=True),k,'exec'),m.__dict__);mods[k]=m
 t,s,c,f,a=(mods[k] for k in ('t','s','c','f','a'))
+dump,validate,reload=a.origin_callbacks(c)
 from pathlib import Path
 import os,json
 assert os.geteuid()==0
@@ -366,7 +409,7 @@ dec=lambda k:base64.b64decode(x[k],validate=True)
 intent=x['intent'];ip=x['intentPin'];a.require(a.sha(t.canonical_bytes(intent))==ip and intent['site']==str(site) and intent['siteSection']==c.SITE_SECTION,'Remote intent mismatch')
 receipt=dec('receipt');result=dec('result');rows={n:x['candidateRows'][n] for n in sorted(x['candidateRows'],key=lambda n:tuple(n.split('/')))};parent=x['parentPin']
 a.require(parent==intent['logicalParent'] and t.tree_seal(rows)==intent['artifactSha256'] and a.sha(receipt)==intent['receiptSha256'] and a.sha(result)==intent['resultSha256'],'Remote stage mismatch')
-common=dict(state=state,site=site,child=child,intent=intent,intent_pin=ip,parent_pin=parent,candidate_rows=rows,receipt_bytes=receipt,result_bytes=result,dump=f.dump,validate=f.validate,snapshot=a.linux_workers)
+common=dict(state=state,site=site,child=child,intent=intent,intent_pin=ip,parent_pin=parent,candidate_rows=rows,receipt_bytes=receipt,result_bytes=result,dump=dump,validate=validate,snapshot=a.linux_workers)
 mode=x['mode']
 if mode=='activate':
  package=a.private(Path(x['packageRoot']));a.require(t.inventory(package/'dist')==rows,'Package candidate drift')
@@ -374,15 +417,15 @@ if mode=='activate':
 elif mode=='inspect':
  value=a.inspect_recovery(t,**common,serving_probe=lambda rows,roots,workers:rf.probe('identify-serving',{'rows':rows,'roots':roots,'workers':workers}))
 elif mode=='observe':
- value=t.observe_forward_repeat(state=state,site=site,site_section=c.SITE_SECTION,child=child,parent_pin=parent,intent_pin=ip,candidate_rows=rows,receipt_bytes=receipt,result_bytes=result,dump=f.dump,validate=f.validate,probe_successor=lambda:rf.probe('successor'),probe_bridge_assets=lambda:rf.probe('bridge-assets'))
+ value=t.observe_forward_repeat(state=state,site=site,site_section=c.SITE_SECTION,child=child,parent_pin=parent,intent_pin=ip,candidate_rows=rows,receipt_bytes=receipt,result_bytes=result,dump=dump,validate=validate,probe_successor=lambda:rf.probe('successor'),probe_bridge_assets=lambda:rf.probe('bridge-assets'))
 elif mode=='recover-result':
  stamp=a.recover_result(t,**common,inspection=x['inspection'],inspection_pin=x['inspectionPin'],approval=dec('approval'),approval_pin=x['approvalPin'],activation_source_pin=x['activationSourcePin'],probe_successor=lambda:rf.probe('successor'))
  value=x['inspection']['activationProof'];a.require(value['recordedActivationAt']==stamp and value['activationSourceSha256']==x['activationSourcePin'],'Recovery activation proof mismatch')
 elif mode=='recover-bridge':
- value=a.recover_bridge(t,s,**common,inspection=x['inspection'],inspection_pin=x['inspectionPin'],approval=dec('approval'),approval_pin=x['approvalPin'],reload=lambda:f.command(['systemctl','reload','nginx']),probe_bridge=lambda:rf.probe('bridge'),probe_successor=lambda:rf.probe('successor'))
+ value=a.recover_bridge(t,s,**common,inspection=x['inspection'],inspection_pin=x['inspectionPin'],approval=dec('approval'),approval_pin=x['approvalPin'],reload=reload,probe_bridge=lambda:rf.probe('bridge'),probe_successor=lambda:rf.probe('successor'))
 elif mode=='finish':
  files={n:base64.b64decode(b,validate=True) for n,b in x['files'].items()};a.require(files['receipt_bytes']==receipt and files['result_bytes']==result,'Finish transport stage drift')
- record,out=f.remote_forward_commit(t,state=state,site=site,site_section=c.SITE_SECTION,child=child,parent_pin=parent,main=intent['main'],candidate_path=x['candidatePath'],rows=rows,old_rows=x['oldRows'],files=files,evidence_pin=x['evidencePin'],approval_bytes=dec('approval'),approval_pin=x['approvalPin'],forward_product_bytes=dec('product'),forward_product_pin=x['productPin'],dump=f.dump,validate=f.validate)
+ record,out=f.remote_forward_commit(t,state=state,site=site,site_section=c.SITE_SECTION,child=child,parent_pin=parent,main=intent['main'],candidate_path=x['candidatePath'],rows=rows,old_rows=x['oldRows'],files=files,evidence_pin=x['evidencePin'],approval_bytes=dec('approval'),approval_pin=x['approvalPin'],forward_product_bytes=dec('product'),forward_product_pin=x['productPin'],dump=dump,validate=validate)
  value={'record':base64.b64encode(record).decode(),'result':out}
 else:raise RuntimeError('Unknown forward transport mode')
 rf.result(value)
