@@ -770,7 +770,7 @@ def forward_repository_epoch(parent,main,prior,r,s,retained_rows,rows,proof,*,ph
 
 def forward_artifact_delta(retained_rows,rows,repository_epoch=False):
     delta={n for n in set(rows)|set(retained_rows) if rows.get(n)!=retained_rows.get(n)}
-    check(all(n in rows and n in retained_rows and not forward_runtime(n) and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json' or (repository_epoch and n=='governed-seo-inventory.json')) for n in delta),'Fresh stage changes retained runtime or authority')
+    check(all(n in rows and n in retained_rows and not forward_runtime(n) and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json' or (repository_epoch and n=='governed-seo-inventory.json')) for n in delta),'Fresh stage changes retained runtime or authority outside reviewed document material')
     return delta
 
 def forward_intent(*,state,child,parent,parent_pin,evidence,pins,main,candidate_rows,retained_candidate_rows,physical_rows,receipt_bytes,result_bytes,site,site_section,original_local,epoch_transition=None):
