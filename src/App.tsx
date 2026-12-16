@@ -34,13 +34,7 @@ function App() {
               <div className="page-transition">
                 <Suspense
                   fallback={
-                    <div
-                      role="status"
-                      aria-live="polite"
-                      className="flex min-h-[40vh] items-center justify-center px-6 text-sm text-foreground-600"
-                    >
-                      Loading page.
-                    </div>
+                    <div role="status" aria-live="polite" aria-label="Loading WAKILISHA" className="wk-startup-state" />
                   }
                 >
                   {__WK_TERMS_V2_ENACTED__ && TERMS_V2_RELEASE && TermsAcceptanceBoundary ? <TermsAcceptanceBoundary release={TERMS_V2_RELEASE}><AppRoutes /></TermsAcceptanceBoundary> : <AppRoutes />}

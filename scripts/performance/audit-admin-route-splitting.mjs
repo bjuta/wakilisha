@@ -169,7 +169,7 @@ if (!lazyAdmin.includes("export const AdminTrackIntakePage")) {
 // accessible fallback as well, rather than requiring a particular import layout.
 const importsSuspense = [...app.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*["']react["']/g)]
   .some((match) => match[1].split(",").some((name) => name.trim() === "Suspense"));
-const hasAccessibleFallback = /<Suspense\s+fallback=\{\s*<div\s+role="status"\s+aria-live="polite"[\s\S]*?>\s*Loading page\.\s*<\/div>\s*\}/.test(app);
+const hasAccessibleFallback = /<Suspense\s+fallback=\{\s*<div\s+role="status"\s+aria-live="polite"\s+aria-label="Loading WAKILISHA"\s+className="wk-startup-state"\s*\/\s*>\s*\}/.test(app);
 
 if (!importsSuspense || !hasAccessibleFallback) {
   fail(
