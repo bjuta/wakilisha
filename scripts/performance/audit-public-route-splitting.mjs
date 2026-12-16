@@ -126,6 +126,14 @@ const directLazyImports = [
   ),
 ].map((match) => match[1]);
 
+// Releases retains a lazy import while warming its first-page acquisition.
+// Count only this exact authorised wrapper, not arbitrary eager imports.
+const warmedReleases = [...lazyPublic.matchAll(/export const Releases = lazy\(\(\) => \{\s*warmFirstCatalogue\(\);\s*return import\("\.\.\/pages\/releases\/page"\);\s*\}\);/g)];
+if (warmedReleases.length !== 1 || directLazyImports.includes("../pages/releases/page")) {
+  fail("expected exactly one lazy Releases acquisition wrapper");
+}
+directLazyImports.push("../pages/releases/page");
+
 /*
  * The accepted authority was 51 direct lazy public imports.
  * Following added one direct lazy public import.
@@ -622,10 +630,7 @@ if (
   );
 }
 
-if (
-  !app.includes("<Suspense") ||
-  !app.includes("Loading page.")
-) {
+if (!/<Suspense\s+fallback=\{\s*<div\s+role="status"\s+aria-live="polite"\s+aria-label="Loading WAKILISHA"\s+className="wk-startup-state"\s*\/\s*>\s*\}/.test(app)) {
   fail(
     "application Suspense boundary is missing",
   );

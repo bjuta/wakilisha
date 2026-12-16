@@ -1307,6 +1307,13 @@ async function listReleasesFromRegistry(): Promise<PublicRelease[]> {
 }
 
 // Scalar versioned JSON response avoids PostgREST's table row cap. No silent legacy fallback.
+export async function loadReleaseCatalogueFirstPaint(): Promise<PublicRelease[]> {
+  const { takeFirstCatalogue } = await import("./firstCatalogue");
+  const rows = await mapReleaseCatalogueSnapshot(await takeFirstCatalogue());
+  if (rows.length > 30) throw new Error("First catalogue page exceeds bound.");
+  return rows;
+}
+
 export async function loadReleaseCatalogue(): Promise<PublicRelease[]> {
   const { data, error } = await supabase.rpc("wk_public_release_catalogue_v1");
   if (error) throw new Error("Could not load the complete release catalogue.");

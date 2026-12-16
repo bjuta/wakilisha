@@ -1,10 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
+import { supabase } from "@/lib/supabase";
+import { currentCatalogueScope } from "@/services/publicContent/firstCatalogue";
 import { AlbumModal } from "@/components/design-system/releases/AlbumModal";
 import type { ModalRelease } from "@/components/design-system/releases/AlbumModal";
 import { WkIcon } from "@/components/design-system/Icon";
 import {
   loadReleaseCatalogue,
+  loadReleaseCatalogueFirstPaint,
   selectReleaseCataloguePage,
   selectReleaseCatalogStats,
   selectReleaseFilterArtists,
@@ -48,6 +51,8 @@ export default function Releases() {
 
   const [catalogue, setCatalogue] = useState<Release[]>([]);
   const [pageLoading, setPageLoading] = useState(true);
+  const [catalogueComplete, setCatalogueComplete] = useState(false);
+  const [fullError, setFullError] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({key: "", limit: INITIAL_LIMIT});
 
@@ -70,16 +75,44 @@ export default function Releases() {
   const loadInitial = () => setReloadKey(prev => prev + 1);
   useEffect(() => {
     let cancelled = false;
+    let token: string | null | undefined;
+    let frame = 0;
+    let secondFrame = 0;
     setPageLoading(true);
     setPageError(null);
-    loadReleaseCatalogue().then(rows => {
-      if (!cancelled) setCatalogue(rows);
-    }).catch(() => {
-      if (!cancelled) setPageError("Could not load releases.");
-    }).finally(() => {
-      if (!cancelled) setPageLoading(false);
+    setFullError(false);
+    setCatalogueComplete(false);
+    setCatalogue([]);
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (token !== undefined && (session?.access_token ?? null) !== token && !cancelled) {
+        cancelled = true;
+        setCatalogue([]); setPageLoading(true); setCatalogueComplete(false);
+        setReloadKey(key => key + 1);
+      }
     });
-    return () => { cancelled = true; };
+    const first = async () => {
+      token = await currentCatalogueScope();
+      if (cancelled) return;
+      const rows = await loadReleaseCatalogueFirstPaint();
+      if (cancelled) return;
+      if (await currentCatalogueScope() !== token) throw new Error("Catalogue identity changed.");
+      if (cancelled) return;
+      setCatalogue(rows);
+      setPageLoading(false);
+      frame = requestAnimationFrame(() => {
+        secondFrame = requestAnimationFrame(() => {
+          if (cancelled) return;
+          loadReleaseCatalogue().then(async full => {
+            if (await currentCatalogueScope() !== token) throw new Error("Catalogue identity changed.");
+            if (!cancelled) { setCatalogue(full); setCatalogueComplete(true); }
+          }).catch(() => { if (!cancelled) setFullError(true); });
+        });
+      });
+    };
+    first().catch(() => {
+      if (!cancelled) { setPageError("Could not load releases."); setPageLoading(false); }
+    });
+    return () => { cancelled = true; listener.subscription.unsubscribe(); cancelAnimationFrame(frame); cancelAnimationFrame(secondFrame); };
   }, [reloadKey]);
 
   const stats = useMemo(() => selectReleaseCatalogStats(catalogue), [catalogue]);
@@ -147,7 +180,7 @@ export default function Releases() {
     Album: stats.albums,
   }), [stats]);
 
-  const hasMore = releases.length < totalCount && totalCount > 0;
+  const hasMore = catalogueComplete && releases.length < totalCount && totalCount > 0;
   const showingTo = releases.length;
 
   const heroRelease = featuredReleases.find(r => r.id === APPROVED_HERO_RELEASE && releaseUrl(r) !== "/releases")
@@ -162,18 +195,19 @@ export default function Releases() {
         onBrowse={() => startBrowsing("All")}
       />
       <div className="wk-container-wide px-4 py-8 md:px-6 lg:py-10">
-        <ListeningGuide headingRef={guideHeading} releases={featuredReleases} onSelect={startBrowsing} />
+        <ListeningGuide headingRef={guideHeading} releases={featuredReleases} onSelect={startBrowsing} disabled={!catalogueComplete} />
         <section aria-labelledby="release-catalogue-heading" className="mb-6 border-t border-[var(--wk-border)] pt-7">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 ref={catalogueHeading} id="release-catalogue-heading" tabIndex={-1} className="scroll-mt-20 font-[var(--wk-font-display)] text-[clamp(28px,3vw,38px)] font-extrabold leading-tight tracking-[-0.045em] text-[var(--wk-text)]">{typeFilter === "All" ? "All Releases" : typeFilter === "EP" ? "EPs" : `${typeFilter}s`}</h2>
-            {!pageLoading && !pageError && <p role="status" className="text-[13px] text-[var(--wk-text-muted)]">{totalCount > 0 ? `Showing ${showingTo} of ${totalCount}` : "No releases found"}</p>}
+            {!pageLoading && !pageError && <p role="status" className="text-[13px] text-[var(--wk-text-muted)]">{!catalogueComplete ? `Showing ${showingTo} releases${fullError ? "" : " · Loading full catalogue"}` : totalCount > 0 ? `Showing ${showingTo} of ${totalCount}` : "No releases found"}</p>}
           </div>
           <p className="mt-1.5 text-[14px] text-[var(--wk-text-muted)]">Keep looking. There’s always more to hear.</p>
+          {fullError && <p role="alert" className="text-sm text-[var(--wk-text)]">Full catalogue unavailable. <button type="button" className="underline" onClick={loadInitial}>Retry</button></p>}
           <div aria-label="Release format" className="my-4 flex flex-wrap items-center gap-1.5">
             {releaseTypes.map((f) => (
-              <button type="button" key={f} aria-pressed={typeFilter === f} onClick={() => setTypeFilter(f)} className={`min-h-11 rounded-full px-4 py-2 text-[13px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] ${typeFilter === f ? "bg-[var(--wk-brand)] text-[var(--wk-brand-on)]" : "border border-[var(--wk-border)] text-[var(--wk-text-muted)] hover:text-[var(--wk-text)]"}`}>
+              <button type="button" key={f} disabled={!catalogueComplete} aria-pressed={typeFilter === f} onClick={() => setTypeFilter(f)} className={`min-h-11 rounded-full px-4 py-2 text-[13px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] ${typeFilter === f ? "bg-[var(--wk-brand)] text-[var(--wk-brand-on)]" : "border border-[var(--wk-border)] text-[var(--wk-text-muted)] hover:text-[var(--wk-text)]"}`}>
                 {f === "All" ? "All" : f === "EP" ? "EPs" : `${f}s`}
-                {!pageLoading && !pageError && <span className="ml-1 text-[11px]">{typeCounts[f]}</span>}
+                {catalogueComplete && !pageLoading && !pageError && <span className="ml-1 text-[11px]">{typeCounts[f]}</span>}
               </button>
             ))}
           </div>
@@ -182,13 +216,13 @@ export default function Releases() {
               <span className="sr-only">Search releases</span>
               <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] px-3 py-2.5">
                 <WkIcon name="Search" size={16} className="shrink-0 text-[var(--wk-text-faint)]" />
-                <input value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search title, artist, label..." className="min-w-0 w-full bg-transparent text-[16px] text-[var(--wk-text)] outline-none placeholder:text-[var(--wk-text-faint)]" />
+                <input disabled={!catalogueComplete} value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search title, artist, label..." className="min-w-0 w-full bg-transparent text-[16px] text-[var(--wk-text)] outline-none placeholder:text-[var(--wk-text-faint)]" />
                 {searchInput && <button type="button" onClick={() => setSearchInput("")} className="shrink-0 text-[var(--wk-text-muted)]" aria-label="Clear search"><WkIcon name="X" size={16} /></button>}
               </div>
             </label>
-            <FilterSelect label="Year" value={yearFilter} options={[ALL, ...filterYears]} onChange={setYearFilter} />
-            <FilterSelect label="Sort" value={sortKey} options={["newest", "updated", "artist", "title"]} onChange={(value) => setSortKey(value as SortKey)} />
-            <div className="col-span-2 min-w-0 lg:col-span-1"><FilterSelect label="Artist" value={artistFilter} options={[ALL, ...filterArtists]} onChange={setArtistFilter} /></div>
+            <FilterSelect disabled={!catalogueComplete} label="Year" value={yearFilter} options={[ALL, ...filterYears]} onChange={setYearFilter} />
+            <FilterSelect disabled={!catalogueComplete} label="Sort" value={sortKey} options={["newest", "updated", "artist", "title"]} onChange={(value) => setSortKey(value as SortKey)} />
+            <div className="col-span-2 min-w-0 lg:col-span-1"><FilterSelect disabled={!catalogueComplete} label="Artist" value={artistFilter} options={[ALL, ...filterArtists]} onChange={setArtistFilter} /></div>
           </div>
         </section>
         <section aria-label="Release results" aria-busy={pageLoading}>
@@ -233,7 +267,7 @@ export default function Releases() {
                 </div>
               )}
 
-              {releases.length === 0 && (
+              {catalogueComplete && releases.length === 0 && (
                 <ReleaseEmptyState onClear={() => { setSearchInput(""); setTypeFilter("All"); setYearFilter(ALL); setArtistFilter(ALL); setSortKey("newest"); }} />
               )}
             </>
@@ -457,10 +491,11 @@ function CinematicReleaseHero({ release, onGuide, onBrowse }: {
   );
 }
 
-function ListeningGuide({ headingRef, releases, onSelect }: {
+function ListeningGuide({ headingRef, releases, onSelect, disabled }: {
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   releases: Release[];
   onSelect: (type: ReleaseTypeFilter) => void;
+  disabled: boolean;
 }) {
   return (
     <section aria-labelledby="release-guide-heading" className="mb-10">
@@ -470,7 +505,7 @@ function ListeningGuide({ headingRef, releases, onSelect }: {
         {FORMAT_GUIDES.map(({type, label, title, description}) => {
           const example = releases.find(release => release.releaseType === type);
           return (
-            <button key={type} type="button" aria-label={`Browse ${label}`} onClick={() => onSelect(type)} className="group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 text-left transition-colors hover:border-[var(--wk-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] md:flex md:flex-col md:items-stretch md:gap-0 md:p-5">
+            <button key={type} type="button" disabled={disabled} aria-label={`Browse ${label}`} onClick={() => onSelect(type)} className="group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[var(--wk-border)] bg-[var(--wk-surface)] p-4 text-left transition-colors hover:border-[var(--wk-brand)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] md:flex md:flex-col md:items-stretch md:gap-0 md:p-5">
               <div className="min-w-0 flex-1">
                 <div className="mb-2 flex items-center justify-between gap-2 text-[12px] font-bold text-[var(--wk-brand)]"><span>{label}</span><WkIcon name="ArrowRight" size={16} className="shrink-0" /></div>
                 <h3 className="text-[20px] font-extrabold leading-tight tracking-[-0.035em] text-[var(--wk-text)] md:text-[24px]">{title}</h3>
@@ -490,12 +525,13 @@ function ListeningGuide({ headingRef, releases, onSelect }: {
   );
 }
 
-function FilterSelect({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (value: string) => void }) {
+function FilterSelect({ label, value, options, onChange, disabled }: { disabled: boolean; label: string; value: string; options: string[]; onChange: (value: string) => void }) {
   return (
     <label className="block">
       <span className="mb-1 block text-[10px] font-extrabold uppercase tracking-[0.16em] text-[var(--wk-text-faint)]">{label}</span>
       <WkSelect
         ariaLabel={label}
+        disabled={disabled}
         value={value}
         onChange={(value) => onChange(value)}
         triggerClassName="w-full rounded-xl border border-[var(--wk-border)] bg-[var(--wk-bg)] px-3 py-2.5 text-[13px] font-bold text-[var(--wk-text)] outline-none cursor-pointer"

@@ -28665,6 +28665,10 @@ export type Database = {
         Returns: string
       }
       wk_norm: { Args: { value: string }; Returns: string }
+      wk_public_release_catalogue_first_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       wk_public_release_catalogue_v1: {
         Args: Record<PropertyKey, never>
         Returns: Json
