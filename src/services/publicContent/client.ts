@@ -671,22 +671,86 @@ function firstPrimaryArtistFromTrackRows(
   return null;
 }
 
+async function catalogueBatches<T>(ids: string[], read: (ids: string[]) => PromiseLike<T>, parallel: boolean): Promise<T[]> {
+  const batches = chunkArray(ids);
+  const results: T[] = [];
+  const width = parallel ? 4 : 1;
+  for (let i = 0; i < batches.length; i += width) {
+    results.push(...await Promise.all(batches.slice(i, i + width).map(read)));
+  }
+  return results;
+}
+
+function checkedCatalogueRows<T>(response: { data: T[] | null; error: { message: string } | null; count: number | null }, strict: boolean): T[] {
+  if (response.error) {
+    if (strict) throw new Error("Could not load the complete release catalogue.");
+    console.warn(`WAKILISHA catalogue lookup failed: ${response.error.message}`);
+    return [];
+  }
+  const rows = response.data || [];
+  if (strict && (response.count === null || response.count !== rows.length)) {
+    throw new Error("Incomplete release catalogue response.");
+  }
+  return rows;
+}
+
+const catalogueSnapshotKeys = ["releases", "memberships", "tracks", "releaseArtists", "trackArtists", "labels"] as const;
+type CatalogueSnapshotKey = typeof catalogueSnapshotKeys[number];
+type CatalogueSnapshot = Record<CatalogueSnapshotKey, GenericRow[]>;
+
+function parseCatalogueSnapshot(value: unknown): CatalogueSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid release catalogue snapshot.");
+  const raw = value as Record<string, unknown>;
+  if (raw.version !== 1 || !raw.counts || typeof raw.counts !== "object") throw new Error("Unsupported release catalogue snapshot.");
+  const counts = raw.counts as Record<string, unknown>;
+  const snapshot = {} as CatalogueSnapshot;
+  for (const key of catalogueSnapshotKeys) {
+    const rows = raw[key];
+    if (!Array.isArray(rows) || !Number.isSafeInteger(counts[key]) || counts[key] !== rows.length ||
+        rows.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
+      throw new Error("Incomplete release catalogue snapshot: " + key);
+    }
+    snapshot[key] = rows as GenericRow[];
+  }
+  // Reject missing or duplicate release/track identities rather than displaying partial data.
+  for (const key of ["releases", "tracks", "labels"] as const) {
+    const ids = snapshot[key].map(row => textValue(row, ["id"]));
+    if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error("Invalid catalogue identities: " + key);
+  }
+  const releaseIds = new Set(snapshot.releases.map(row => textValue(row, ["id"])));
+  const trackIds = new Set(snapshot.memberships.map(row => textValue(row, ["track_id"])));
+  if (snapshot.memberships.some(row => !releaseIds.has(textValue(row, ["release_id"])) || !textValue(row, ["track_id"])) ||
+      snapshot.releaseArtists.some(row => !releaseIds.has(textValue(row, ["release_id"]))) ||
+      snapshot.trackArtists.some(row => !trackIds.has(textValue(row, ["track_id"]))) ||
+      snapshot.tracks.some(row => !trackIds.has(textValue(row, ["id"])))) {
+    throw new Error("Invalid release catalogue relationships.");
+  }
+  return snapshot;
+}
+
+function snapshotResponse(rows: GenericRow[]) {
+  return [{ data: rows, error: null, count: rows.length }];
+}
+
 async function resolvePrimaryArtistsForReleases(
   releaseIds: string[],
   releaseMetadataById = new Map<string, Record<string, unknown>>(),
+  strictCatalogue = false,
+  snapshot?: CatalogueSnapshot,
 ): Promise<Map<string, ResolvedReleaseArtist>> {
   const uniqueReleaseIds = Array.from(new Set(releaseIds.filter(Boolean)));
   const artistsByRelease = new Map<string, ResolvedReleaseArtist>();
 
   if (!uniqueReleaseIds.length) return artistsByRelease;
 
-  for (const ids of chunkArray(uniqueReleaseIds)) {
-    const { data: releaseArtistRows, error } = await supabase
+  for (const response of snapshot ? snapshotResponse(snapshot.releaseArtists) : await catalogueBatches(uniqueReleaseIds, ids => supabase
       .from("registry_release_artists")
-      .select("release_id, artist_id, artist_name_text, artist_slug, is_primary, credit_order, confidence")
+      .select("release_id, artist_id, artist_name_text, artist_slug, is_primary, credit_order, confidence", strictCatalogue ? { count: "exact" } : undefined)
       .in("release_id", ids)
       .eq("status", "active")
-      .order("credit_order", { ascending: true });
+      .order("credit_order", { ascending: true }), strictCatalogue)) {
+    const { data: releaseArtistRows, error } = response;
+    if (strictCatalogue) checkedCatalogueRows(response, true);
 
     if (error) {
       console.warn(`Release artist lookup failed: ${error.message}`);
@@ -767,12 +831,13 @@ async function resolvePrimaryArtistsForReleases(
   if (!missingReleaseIds.length) return artistsByRelease;
 
   const releaseTrackRows: GenericRow[] = [];
-  for (const ids of chunkArray(missingReleaseIds)) {
-    const { data, error } = await supabase
+  for (const response of snapshot ? snapshotResponse(snapshot.memberships.filter(row => missingReleaseIds.includes(textValue(row, ["release_id"])))) : await catalogueBatches(missingReleaseIds, ids => supabase
       .from("registry_release_tracks")
-      .select("release_id, track_id, track_number")
+      .select("release_id, track_id, track_number", strictCatalogue ? { count: "exact" } : undefined)
       .in("release_id", ids)
-      .eq("status", "active");
+      .eq("status", "active"), strictCatalogue)) {
+    const { data, error } = response;
+    if (strictCatalogue) checkedCatalogueRows(response, true);
 
     if (error) {
       console.warn(`Release track artist fallback lookup failed: ${error.message}`);
@@ -785,13 +850,14 @@ async function resolvePrimaryArtistsForReleases(
   const trackIds = Array.from(new Set(releaseTrackRows.map((row) => textValue(row, ["track_id"])).filter(Boolean)));
   const artistsByTrack = new Map<string, Array<{ name: string; slug: string; isPrimary: boolean; isFeatured: boolean; creditOrder: number | null }>>();
 
-  for (const ids of chunkArray(trackIds)) {
-    const { data, error } = await supabase
+  for (const response of snapshot ? snapshotResponse(snapshot.trackArtists.filter(row => trackIds.includes(textValue(row, ["track_id"])))) : await catalogueBatches(trackIds, ids => supabase
       .from("registry_track_artists")
-      .select("track_id, artist_name_text, display_credit, artist_slug, is_primary, is_featured, credit_order")
+      .select("track_id, artist_name_text, display_credit, artist_slug, is_primary, is_featured, credit_order", strictCatalogue ? { count: "exact" } : undefined)
       .in("track_id", ids)
       .eq("status", "active")
-      .order("credit_order", { ascending: true });
+      .order("credit_order", { ascending: true }), strictCatalogue)) {
+    const { data, error } = response;
+    if (strictCatalogue) checkedCatalogueRows(response, true);
 
     if (error) {
       console.warn(`Track artist fallback lookup failed: ${error.message}`);
@@ -1108,7 +1174,7 @@ async function listReleasesFromRegistry(): Promise<PublicRelease[]> {
     .from("registry_releases")
     .select("id, slug, title, release_date, release_type, artwork_url, label_id, metadata, description")
     .eq("status", "active")
-    .order("release_date", { ascending: false });
+    .order("release_date", { ascending: false, nullsFirst: true }).order("id", { ascending: true });
 
   if (releaseError || !releaseRows?.length) {
     console.warn(`WAKILISHA registry release list failed: ${releaseError?.message || "No releases"}`);
@@ -1237,9 +1303,104 @@ async function listReleasesFromRegistry(): Promise<PublicRelease[]> {
     }
   }
 
+  return mapReleaseCatalogue(releases, artistsByRelease, trackCountByRelease, trackIdsByRelease, singleTrackSlugById, singleTrackArtistSlugById, labelNameMap);
+}
+
+// Scalar versioned JSON response avoids PostgREST's table row cap. No silent legacy fallback.
+export async function loadReleaseCatalogue(): Promise<PublicRelease[]> {
+  const { data, error } = await supabase.rpc("wk_public_release_catalogue_v1");
+  if (error) throw new Error("Could not load the complete release catalogue.");
+  return mapReleaseCatalogueSnapshot(data);
+}
+
+export async function mapReleaseCatalogueSnapshot(value: unknown): Promise<PublicRelease[]> {
+  const snapshot = parseCatalogueSnapshot(value);
+  const releases = deepDecode(snapshot.releases);
+  const releaseIds = releases.map(row => textValue(row, ["id"])).filter(Boolean);
+  const metadata = new Map<string, Record<string, unknown>>(releases.map(row => [textValue(row, ["id"]), (row.metadata || {}) as Record<string, unknown>]));
+  const artistsByRelease = await resolvePrimaryArtistsForReleases(releaseIds, metadata, true, snapshot);
+  const labelNameMap = new Map<string, string>(snapshot.labels.map(row => [String(row.id), String(row.name || "")]));
+  const singleTrackSlugById = new Map<string, string>(snapshot.tracks.map(row => [String(row.id), String(row.slug || "")]));
+  const trackCountByRelease = new Map<string, number>();
+  const trackIdsByRelease = new Map<string, string[]>();
+  for (const row of snapshot.memberships) {
+    const trackId = String(row.track_id || ""), releaseId = String(row.release_id || "");
+    if (!singleTrackSlugById.has(trackId)) continue;
+    trackCountByRelease.set(releaseId, (trackCountByRelease.get(releaseId) || 0) + 1);
+    const ids = trackIdsByRelease.get(releaseId) || [];
+    ids.push(trackId);
+    trackIdsByRelease.set(releaseId, ids);
+  }
+  const singleTrackIds = new Set([...trackIdsByRelease.values()].filter(ids => ids.length === 1).map(ids => ids[0]));
+  const singleTrackArtistSlugById = new Map<string, string>();
+  for (const credit of snapshot.trackArtists) {
+    const trackId = String(credit.track_id || ""), artistSlug = String(credit.artist_slug || "");
+    if (singleTrackIds.has(trackId) && artistSlug && (credit.is_primary || !singleTrackArtistSlugById.has(trackId))) {
+      singleTrackArtistSlugById.set(trackId, artistSlug);
+    }
+  }
+  return mapReleaseCatalogue(releases, artistsByRelease, trackCountByRelease, trackIdsByRelease, singleTrackSlugById, singleTrackArtistSlugById, labelNameMap);
+}
+
+// Retained measured reader for parity comparison; not a runtime fallback.
+export async function loadReleaseCatalogueBatched(): Promise<PublicRelease[]> {
+  const releaseResponse = await supabase.from("registry_releases")
+    .select("id, slug, title, release_date, release_type, artwork_url, label_id, metadata, description", { count: "exact" })
+    .eq("status", "active").order("release_date", { ascending: false, nullsFirst: true }).order("id", { ascending: true });
+  const releases = deepDecode(checkedCatalogueRows(releaseResponse, true) as GenericRow[]);
+  const releaseIds = releases.map(row => textValue(row, ["id"])).filter(Boolean);
+  if (!releaseIds.length) return [];
+  const metadata = new Map<string, Record<string, unknown>>(releases.map(row => [textValue(row, ["id"]), (row.metadata || {}) as Record<string, unknown>]));
+  const labelIds = releases.map(row => textValue(row, ["label_id"])).filter(Boolean);
+  // Run independent phases together, with at most four requests per batch wave.
+  const [artistsByRelease, membershipResponses, labelResponses] = await Promise.all([
+    resolvePrimaryArtistsForReleases(releaseIds, metadata, true),
+    catalogueBatches(releaseIds, ids => supabase.from("registry_release_tracks")
+      .select("release_id, track_id", { count: "exact" }).in("release_id", ids).eq("status", "active"), true),
+    catalogueBatches(labelIds, ids => supabase.from("registry_labels")
+      .select("id, name", { count: "exact" }).in("id", ids), true),
+  ]);
+  const trackRows = membershipResponses.flatMap(response => checkedCatalogueRows(response, true));
+  const labelNameMap = new Map<string, string>();
+  for (const response of labelResponses) for (const row of checkedCatalogueRows(response, true)) labelNameMap.set(row.id, String(row.name || ""));
+  const membershipIds = trackRows.map(row => String(row.track_id || "")).filter(Boolean);
+  const activeTracks = (await catalogueBatches(membershipIds, ids => supabase.from("registry_tracks")
+    .select("id, slug", { count: "exact" }).in("id", ids).eq("status", "active"), true))
+    .flatMap(response => checkedCatalogueRows(response, true));
+  const singleTrackSlugById = new Map<string, string>(activeTracks.map(row => [String(row.id), String(row.slug || "")]));
+  const trackCountByRelease = new Map<string, number>();
+  const trackIdsByRelease = new Map<string, string[]>();
+  for (const row of trackRows) {
+    if (!singleTrackSlugById.has(String(row.track_id || ""))) continue;
+    trackCountByRelease.set(row.release_id, (trackCountByRelease.get(row.release_id) || 0) + 1);
+    const ids = trackIdsByRelease.get(row.release_id) || [];
+    ids.push(row.track_id);
+    trackIdsByRelease.set(row.release_id, ids);
+  }
+  const singleTrackIds = [...trackIdsByRelease.values()].filter(ids => ids.length === 1).map(ids => ids[0]);
+  const singleTrackArtistSlugById = new Map<string, string>();
+  const creditResponses = await catalogueBatches(singleTrackIds, ids => supabase.from("registry_track_artists")
+    .select("track_id, artist_slug, is_primary, credit_order", { count: "exact" })
+    .in("track_id", ids).eq("status", "active").order("credit_order", { ascending: true }), true);
+  for (const response of creditResponses) for (const credit of checkedCatalogueRows(response, true)) {
+    const trackId = String(credit.track_id || ""), artistSlug = String(credit.artist_slug || "");
+    if (trackId && artistSlug && (credit.is_primary || !singleTrackArtistSlugById.has(trackId))) singleTrackArtistSlugById.set(trackId, artistSlug);
+  }
+  return mapReleaseCatalogue(releases, artistsByRelease, trackCountByRelease, trackIdsByRelease, singleTrackSlugById, singleTrackArtistSlugById, labelNameMap);
+}
+
+function mapReleaseCatalogue(releases: GenericRow[], artistsByRelease: Map<string, ResolvedReleaseArtist>, trackCountByRelease: Map<string, number>, trackIdsByRelease: Map<string, string[]>, singleTrackSlugById: Map<string, string>, singleTrackArtistSlugById: Map<string, string>, labelNameMap: Map<string, string>): PublicRelease[] {
   // 5. Releases is the collective public catalogue.
   // Singles stay in the collection but resolve to their one canonical Track.
-  return releases
+  // Explicit date ties: database execution plans must not determine page membership.
+  const orderedReleases = [...releases].sort((a, b) => {
+    const ad = textValue(a, ["release_date"]), bd = textValue(b, ["release_date"]);
+    if (!ad !== !bd) return ad ? 1 : -1;
+    if (ad !== bd) return ad > bd ? -1 : 1;
+    const ai = textValue(a, ["id"]), bi = textValue(b, ["id"]);
+    return ai < bi ? -1 : ai > bi ? 1 : 0;
+  });
+  return orderedReleases
     .filter((row) => {
       const id = textValue(row, ["id"]);
       return (trackCountByRelease.get(id) || 0) > 0;
@@ -1314,10 +1475,12 @@ export interface ReleasePaginatedParams {
 }
 
 export async function listReleasesPaginated(params: ReleasePaginatedParams): Promise<PaginatedReleasesResult> {
-  const { offset, limit, typeFilter, yearFilter, artistFilter, search, sortKey } = params;
+  return selectReleaseCataloguePage(await listReleasesFromRegistry(), params);
+}
 
-  const allReleases = await listReleasesFromRegistry();
-  let filtered = allReleases;
+export function selectReleaseCataloguePage(allReleases: readonly PublicRelease[], params: ReleasePaginatedParams): PaginatedReleasesResult {
+  const { offset, limit, typeFilter, yearFilter, artistFilter, search, sortKey } = params;
+  let filtered = [...allReleases];
 
   if (typeFilter === "Single") {
     filtered = filtered.filter((r) => r.trackCount === 1);
@@ -1370,7 +1533,10 @@ export interface ReleaseCatalogStats {
 }
 
 export async function getReleaseCatalogStats(): Promise<ReleaseCatalogStats> {
-  const allReleases = await listReleasesFromRegistry();
+  return selectReleaseCatalogStats(await listReleasesFromRegistry());
+}
+
+export function selectReleaseCatalogStats(allReleases: readonly PublicRelease[]): ReleaseCatalogStats {
   const total = allReleases.length;
   const singles = allReleases.filter((r) => r.trackCount === 1).length;
   const eps = allReleases.filter((r) => r.trackCount >= 2 && r.trackCount <= 6).length;
@@ -1379,7 +1545,10 @@ export async function getReleaseCatalogStats(): Promise<ReleaseCatalogStats> {
 }
 
 export async function getReleaseFilterArtists(limit = 30): Promise<string[]> {
-  const allReleases = await listReleasesFromRegistry();
+  return selectReleaseFilterArtists(await listReleasesFromRegistry(), limit);
+}
+
+export function selectReleaseFilterArtists(allReleases: readonly PublicRelease[], limit = 30): string[] {
   const seen = new Set<string>();
   const artists: string[] = [];
   for (const release of allReleases) {
@@ -1394,7 +1563,10 @@ export async function getReleaseFilterArtists(limit = 30): Promise<string[]> {
 }
 
 export async function getReleaseFilterYears(): Promise<string[]> {
-  const allReleases = await listReleasesFromRegistry();
+  return selectReleaseFilterYears(await listReleasesFromRegistry());
+}
+
+export function selectReleaseFilterYears(allReleases: readonly PublicRelease[]): string[] {
   const years = new Set<string>();
   for (const release of allReleases) {
     const y = (release.year || "").match(/\d{4}/)?.[0];

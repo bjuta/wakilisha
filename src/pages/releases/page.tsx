@@ -1,18 +1,18 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { AlbumModal } from "@/components/design-system/releases/AlbumModal";
 import type { ModalRelease } from "@/components/design-system/releases/AlbumModal";
 import { WkIcon } from "@/components/design-system/Icon";
 import {
-  listReleasesPaginated,
-  getReleaseCatalogStats,
-  getReleaseFilterArtists,
-  getReleaseFilterYears,
+  loadReleaseCatalogue,
+  selectReleaseCataloguePage,
+  selectReleaseCatalogStats,
+  selectReleaseFilterArtists,
+  selectReleaseFilterYears,
   getRelease,
   releaseUrl,
   slugify,
   type PublicRelease,
-  type ReleaseCatalogStats,
 } from "@/services/publicContent/client";
 import {
   releaseEmptyStateCopy,
@@ -46,18 +46,10 @@ export default function Releases() {
 
   const debouncedSearch = useDebouncedValue(searchInput, 350);
 
-  const [releases, setReleases] = useState<Release[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [stats, setStats] = useState<ReleaseCatalogStats>({ total: 0, singles: 0, albums: 0, eps: 0 });
-  const [filterArtists, setFilterArtists] = useState<string[]>([]);
-  const [filterYears, setFilterYears] = useState<string[]>([]);
-  const [featuredReleases, setFeaturedReleases] = useState<Release[]>([]);
-
+  const [catalogue, setCatalogue] = useState<Release[]>([]);
   const [pageLoading, setPageLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [metaLoading, setMetaLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
-  const [metaError, setMetaError] = useState<string | null>(null);
+  const [pagination, setPagination] = useState({key: "", limit: INITIAL_LIMIT});
 
   const [modalRelease, setModalRelease] = useState<Release | null>(null);
   const [modalReleaseDetail, setModalReleaseDetail] = useState<ModalRelease | null>(null);
@@ -66,7 +58,6 @@ export default function Releases() {
 
   const guideHeading = useRef<HTMLHeadingElement>(null);
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
-  const requestGeneration = useRef(0);
   const moveTo = (heading: HTMLHeadingElement | null) => {
     heading?.focus({preventScroll: true});
     heading?.scrollIntoView({block: "start", behavior: "auto"});
@@ -76,70 +67,35 @@ export default function Releases() {
     moveTo(catalogueHeading.current);
   };
 
-  const loadMeta = useCallback(async () => {
-    setMetaLoading(true);
-    setMetaError(null);
-    try {
-      const [statsData, artists, years, featuredData] = await Promise.all([
-        getReleaseCatalogStats(),
-        getReleaseFilterArtists(30),
-        getReleaseFilterYears(),
-        listReleasesPaginated({ offset: 0, limit: 20, sortKey: "newest" }),
-      ]);
-      setStats(statsData);
-      setFilterArtists(artists);
-      setFilterYears(years);
-      const withArtwork = featuredData.releases.filter(
-        (r) => r.artworkUrl && !r.artworkUrl.startsWith("data:image/svg")
-      );
-      setFeaturedReleases(withArtwork);
-    } catch (err) {
-      setMetaError("Could not load release details.");
-    } finally {
-      setMetaLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadMeta();
-  }, [loadMeta]);
-
   const loadInitial = () => setReloadKey(prev => prev + 1);
-
   useEffect(() => {
     let cancelled = false;
-    const generation = ++requestGeneration.current;
-    const run = async () => {
-      setPageLoading(true);
-      setIsLoadingMore(false);
-      setReleases([]);
-      setTotalCount(0);
-      setPageError(null);
-      try {
-        const result = await listReleasesPaginated({
-          offset: 0,
-          limit: INITIAL_LIMIT,
-          typeFilter: typeFilter === "All" ? undefined : typeFilter,
-          yearFilter: yearFilter === ALL ? undefined : yearFilter,
-          artistFilter: artistFilter === ALL ? undefined : artistFilter,
-          search: debouncedSearch || undefined,
-          sortKey,
-        });
-        if (!cancelled) {
-          setReleases(result.releases);
-          setTotalCount(result.totalCount);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setPageError("Could not load releases.");
-        }
-      } finally {
-        if (!cancelled) setPageLoading(false);
-      }
-    };
-    run();
-    return () => { cancelled = true; if (requestGeneration.current === generation) requestGeneration.current++; };
-  }, [reloadKey, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+    setPageLoading(true);
+    setPageError(null);
+    loadReleaseCatalogue().then(rows => {
+      if (!cancelled) setCatalogue(rows);
+    }).catch(() => {
+      if (!cancelled) setPageError("Could not load releases.");
+    }).finally(() => {
+      if (!cancelled) setPageLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [reloadKey]);
+
+  const stats = useMemo(() => selectReleaseCatalogStats(catalogue), [catalogue]);
+  const filterArtists = useMemo(() => selectReleaseFilterArtists(catalogue, 30), [catalogue]);
+  const filterYears = useMemo(() => selectReleaseFilterYears(catalogue), [catalogue]);
+  const featuredReleases = useMemo(() => selectReleaseCataloguePage(catalogue, {offset: 0, limit: 20, sortKey: "newest"}).releases.filter(r => r.artworkUrl && !r.artworkUrl.startsWith("data:image/svg")), [catalogue]);
+  const filterKey = JSON.stringify([reloadKey, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+  // Reset pagination as soon as filters change, with no refetch or skeleton.
+  useEffect(() => { setPagination({key: filterKey, limit: INITIAL_LIMIT}); }, [filterKey]);
+  const limit = pagination.key === filterKey ? pagination.limit : INITIAL_LIMIT;
+  const {releases, totalCount} = useMemo(() => selectReleaseCataloguePage(catalogue, {
+    offset: 0, limit, typeFilter: typeFilter === "All" ? undefined : typeFilter,
+    yearFilter: yearFilter === ALL ? undefined : yearFilter,
+    artistFilter: artistFilter === ALL ? undefined : artistFilter,
+    search: debouncedSearch || undefined, sortKey,
+  }), [catalogue, limit, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
 
   useEffect(() => {
     if (!modalRelease) {
@@ -180,28 +136,7 @@ export default function Releases() {
     return () => { cancelled = true; };
   }, [modalRelease]);
 
-  const loadMore = useCallback(async () => {
-    if (pageLoading || isLoadingMore || releases.length >= totalCount) return;
-    const generation = requestGeneration.current;
-    setIsLoadingMore(true);
-    setPageError(null);
-    try {
-      const result = await listReleasesPaginated({
-        offset: releases.length,
-        limit: LOAD_MORE_LIMIT,
-        typeFilter: typeFilter === "All" ? undefined : typeFilter,
-        yearFilter: yearFilter === ALL ? undefined : yearFilter,
-        artistFilter: artistFilter === ALL ? undefined : artistFilter,
-        search: debouncedSearch || undefined,
-        sortKey,
-      });
-      if (requestGeneration.current === generation) setReleases((prev) => [...prev, ...result.releases]);
-    } catch (err) {
-      if (requestGeneration.current === generation) setPageError("Could not load more releases.");
-    } finally {
-      if (requestGeneration.current === generation) setIsLoadingMore(false);
-    }
-  }, [releases.length, totalCount, pageLoading, isLoadingMore, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+  const loadMore = () => setPagination({key: filterKey, limit: limit + LOAD_MORE_LIMIT});
 
   const releaseTypes: ReleaseTypeFilter[] = useMemo(() => ["All", "Single", "EP", "Album"], []);
 
@@ -238,7 +173,7 @@ export default function Releases() {
             {releaseTypes.map((f) => (
               <button type="button" key={f} aria-pressed={typeFilter === f} onClick={() => setTypeFilter(f)} className={`min-h-11 rounded-full px-4 py-2 text-[13px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--wk-brand)] ${typeFilter === f ? "bg-[var(--wk-brand)] text-[var(--wk-brand-on)]" : "border border-[var(--wk-border)] text-[var(--wk-text-muted)] hover:text-[var(--wk-text)]"}`}>
                 {f === "All" ? "All" : f === "EP" ? "EPs" : `${f}s`}
-                {!metaLoading && !metaError && <span className="ml-1 text-[11px]">{typeCounts[f]}</span>}
+                {!pageLoading && !pageError && <span className="ml-1 text-[11px]">{typeCounts[f]}</span>}
               </button>
             ))}
           </div>
@@ -255,7 +190,6 @@ export default function Releases() {
             <FilterSelect label="Sort" value={sortKey} options={["newest", "updated", "artist", "title"]} onChange={(value) => setSortKey(value as SortKey)} />
             <div className="col-span-2 min-w-0 lg:col-span-1"><FilterSelect label="Artist" value={artistFilter} options={[ALL, ...filterArtists]} onChange={setArtistFilter} /></div>
           </div>
-          {metaError && <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-[var(--wk-text-muted)]"><span>{metaError}</span><button type="button" onClick={loadMeta} className="wk-button wk-button-sm wk-button-ghost">Retry</button></div>}
         </section>
         <section aria-label="Release results" aria-busy={pageLoading}>
           {pageLoading ? (
@@ -292,18 +226,9 @@ export default function Releases() {
                 <div className="mt-10 flex justify-center">
                   <button
                     onClick={loadMore}
-                    disabled={isLoadingMore}
                     className="wk-button wk-button-primary cursor-pointer whitespace-nowrap disabled:opacity-50"
                   >
-                    {isLoadingMore ? (
-                      <>
-                        <i className="ri-loader-4-line animate-spin" /> Loading...
-                      </>
-                    ) : (
-                      <>
-                        <i className="ri-arrow-down-line" /> Load more
-                      </>
-                    )}
+                    <i className="ri-arrow-down-line" /> Load more
                   </button>
                 </div>
               )}
@@ -502,7 +427,6 @@ function CinematicReleaseHero({ release, onGuide, onBrowse }: {
     <section data-wk-release-hero style={{backgroundColor: `rgb(${heroColor})`}} className="relative isolate overflow-hidden bg-[#14251c] text-[#f7f6ef] lg:flex lg:min-h-[435px] lg:items-center">
       <div className="relative z-10 min-w-0 px-5 pt-24 pb-5 sm:px-8 lg:w-full lg:px-[3.5%] lg:pb-16 lg:pt-24">
         <div className="lg:max-w-[54%]">
-          <p className="mb-4 text-[12px] font-bold uppercase tracking-[0.13em] text-[#c0d3af]">Chimba · To Dig</p>
           <h1 className="font-[var(--wk-font-display)] text-[clamp(40px,11vw,64px)] font-extrabold leading-[0.98] tracking-[-0.065em] text-[#f7f6ef] lg:text-[clamp(48px,5.2vw,88px)]">One record leads to another.</h1>
           <p className="mt-5 max-w-[470px] text-[15px] leading-relaxed text-[#d2ded0] md:text-[17px]">Start with a song you know, or an artist you’ve never heard. Find something worth coming back to.</p>
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
@@ -599,8 +523,9 @@ function optionLabel(value: string): string {
 }
 
 function formatDurationSeconds(seconds: number): string {
-  if (!seconds || seconds <= 0) return "";
-  const min = Math.floor(seconds / 60);
-  const sec = seconds % 60;
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const whole = Math.round(seconds);
+  const min = Math.floor(whole / 60);
+  const sec = whole % 60;
   return `${min}:${String(sec).padStart(2, "0")}`;
 }
