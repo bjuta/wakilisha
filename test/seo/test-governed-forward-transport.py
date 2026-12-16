@@ -88,6 +88,94 @@ class Cases(unittest.TestCase):
         f=self.f;before=(f.orig_stage/'pending.json').read_bytes();current,candidate,rows,bridge,successor=self.stage_fixture();self.assertEqual(rows,f.nrows);self.assertEqual(bridge,f.brows);self.assertEqual(successor,f.srows);self.assertEqual((f.orig_stage/'pending.json').read_bytes(),before);self.assertEqual(json.loads((current/'pending.json').read_bytes())['candidate'],str(candidate));a.bind_stage(t,current,f.intent,f.ip,2);self.assertEqual(json.loads((current/'parent.json').read_bytes())['forwardIntentSha256'],f.ip)
     def test_fresh_stage_rejects_changed_runtime(self):
         with self.assertRaisesRegex(RuntimeError,'changes retained runtime'):self.stage_fixture(changed=True)
+
+    def test_repository_epoch_and_callback_contract(self):
+        # Actual retained-evidence verification is run separately by the local
+        # operator. This deterministic fixture owns the positive/negative rule.
+        import base64,copy
+        from types import SimpleNamespace
+        f=self.f;newmain=f.main;oldmain=f.oldmain;epoch=lambda q:t.digest(t.forward_stable({'protocol':q['protocol'],'project':q['projectRef'],'surfaces':q['surfaces'],'statementBinding':q['statementBinding']}))
+        static=[{'path':n,'acceptedSha256':'1'*64,'physicalSha256':('3' if n in t.FORWARD_PHYSICAL_STATIC_REVIEW else '1')*64,'successorSha256':'2'*64} for n in sorted(t.FORWARD_STATIC_REVIEW)]
+        binding={'inputSha256':'3'*64,'metadataSha256':'4'*64,'articleSha256':'5'*64}
+        tables={n:{'rowCount':1,'digest':'6'*64} for defs in t.FORWARD_STATIC_SURFACES.values() for n,_ in defs}
+        ev={'protocol':'fixture','observedAt':'old','validUntil':'old','people':{'count':1,'digest':'7'*64},'playlists':{'count':1,'digest':'8'*64},'publicationActivationAuthority':False}
+        def scan(key):
+            st={'rowCount':len(static),'digest':t.digest(t.forward_stable([{'path':v['path'],'sha256':v[key]} for v in static]))}
+            surfaces={}
+            for n,defs in t.FORWARD_STATIC_SURFACES.items():
+                refs=[{'table':table,**tables[k]} for k,table in defs]+[{'table':'repository.static-SEO-authority',**st}]
+                surfaces[n]={'rowCount':sum(v['rowCount'] for v in refs),'digest':t.digest(t.forward_stable(refs)),'tableCount':len(refs)}
+            q={'tables':tables,'static':st,'surfaces':surfaces,'statementBinding':binding,'protocol':'fixture','querySha256':'9'*64,'projectRef':'fixture','origin':'https://wakilisha.africa','databaseRole':'fixture','isolation':'fixture','queryCount':1,'rowCount':len(tables),'readOnly':True,'completeAllowlistScan':True,'publicationActivationAuthority':False,'publicationEvidence':ev,'capturedAt':f.stage}
+            q['sourceEpoch']=epoch(q);return q
+        a0,h0,b0=scan('acceptedSha256'),scan('physicalSha256'),scan('successorSha256')
+        def capture(q):return {'format':1,'kind':'wakilisha-governed-public-projection','publicationActivationAuthority':False,'first':q,'second':q,'validUntil':f.deadline,'metadata':{},'metadataSha256':binding['metadataSha256'],'article':{'stories':[1]},'articleSha256':binding['articleSha256']}
+        def receipt(q):return {**f.pub,'sourceEpoch':q['sourceEpoch'],'surfaces':{n:{'complete':True,'sourceEpoch':q['sourceEpoch'],'rowCount':v['rowCount'],'digest':v['digest']} for n,v in q['surfaces'].items()},'capturedAt':f.stage,'sourceEvidenceValidUntil':f.deadline}
+        old,phys,new=map(a.raw,(capture(a0),capture(h0),capture(b0)));scanraw=a.raw(b0);prior,pr,r=receipt(a0),receipt(h0),receipt(b0);prraw=a.raw(pr)
+        oi={'format':1,'sourceEpoch':a0['sourceEpoch'],'manifestSha256':prior['manifestSha256'],'routes':[]};hi={**oi,'sourceEpoch':h0['sourceEpoch']};ni={**oi,'sourceEpoch':b0['sourceEpoch']};oldinv,physinv,newinv=map(a.raw,(oi,hi,ni));name='governed-seo-inventory.json';row=lambda raw:{'sha256':a.sha(raw),'size':len(raw)}
+        oldfallback,newfallback=map(a.raw,({'stories':[1],'generatedAt':'old'},{'stories':[1],'generatedAt':'new'}));fb='public-magazine-fallback.json'
+        accepted_rows={name:row(oldinv),'assets/a.js':row(b'a'),fb:row(oldfallback),'seo-metadata-manifest.json':row(f.manifest)};retained={**accepted_rows,name:row(physinv)};rows={**retained,name:row(newinv),fb:row(newfallback)}
+        physical_rows={**f.physicalrows,name:row(physinv)}
+        original_local={**f.binding,'capture':a.sha(phys),'receipt':a.sha(prraw)}
+        post={**json.loads(f.ev['postflight']),'sourceEpoch':h0['sourceEpoch'],'candidateReceiptSha256':a.sha(prraw),'manifestSha256':prior['manifestSha256'],'origin':{**f.origin,'releaseRowsSha256':t.forward_rows_pin(physical_rows)}}
+        parent={'checkpoint':{'main':oldmain,'sourceEpoch':a0['sourceEpoch']},'localStageSha256':{'capture':a.sha(old)},'candidateRows':accepted_rows}
+        result={'sourceEpoch':b0['sourceEpoch'],'scanPin':a.sha(scanraw)};proof={'format':1,'kind':'wakilisha-forward-repository-epoch-v1','main':newmain,'acceptedMain':oldmain,'physicalMain':f.physmain,'staticInputs':static,**a.FALSE}
+        proof.update({k:t.forward_proof_blob(v) for k,v in [('oldCapture',old),('physicalCapture',phys),('physicalReceipt',prraw),('newCapture',new),('scan',scanraw),('oldInventory',oldinv),('physicalInventory',physinv),('newInventory',newinv),('oldFallback',oldfallback),('newFallback',newfallback)]})
+        verify=lambda p,rr=r,ss=result,nr=rows:t.forward_repository_epoch(parent,newmain,prior,rr,ss,retained,nr,p,physical_rows=physical_rows,original_local=original_local,postflight=post)
+        self.assertEqual(verify(proof),a.sha(new));self.assertEqual(t.forward_artifact_delta(retained,rows,True),{name,fb})
+        with self.assertRaises(RuntimeError):t.forward_artifact_delta(retained,rows)
+        for rr,ss,nr in [({**r,'routes':[{'path':'/changed'}]},result,rows),(r,{**result,'codeOnlyReuse':True},rows),(r,{**result,'retirementEvidenceSha256':'1'*64},rows),(r,result,{**rows,name:row(b'wrong')})]:
+            with self.assertRaises(RuntimeError):verify(proof,rr,ss,nr)
+        for key,value in [('oldCapture',t.forward_proof_blob(b'{}')),('physicalCapture',t.forward_proof_blob(b'{}')),('physicalReceipt',t.forward_proof_blob(b'{}')),('physicalInventory',t.forward_proof_blob(oldinv)),('physicalMain',oldmain),('scan',t.forward_proof_blob(b'{}')),('staticInputs',static+[{'path':'unreviewed','acceptedSha256':'1'*64,'physicalSha256':'1'*64,'successorSha256':'2'*64}])]:
+            with self.assertRaises(RuntimeError):verify({**proof,key:value})
+        # New capture drift is rejected even if its scan has been resealed.
+        for k in ('tables','statementBinding','publicationEvidence'):
+            x=copy.deepcopy(capture(b0));q=copy.deepcopy(b0)
+            if k=='tables':q[k]['seo_overrides']['digest']='0'*64
+            elif k=='statementBinding':q[k]['inputSha256']='0'*64
+            else:q[k]['people']['digest']='0'*64
+            x['first']=q;x['second']=q;bb=a.raw(q)
+            with self.assertRaises(RuntimeError):verify({**proof,'newCapture':t.forward_proof_blob(a.raw(x)),'scan':t.forward_proof_blob(bb)},r,{**result,'scanPin':a.sha(bb)})
+        with self.assertRaises(RuntimeError):t.forward_artifact_delta(retained,{**rows,'assets/a.js':row(b'bad')},True)
+        # Exercise the real intent constructor and its revalidator using the
+        # existing origin fixture; the earlier incident-journal contract is
+        # already owned by the integration suite. Mock only that prerequisite.
+        order=lambda rr:{n:rr[n] for n in sorted(rr,key=lambda n:tuple(n.split('/')))}
+        oldrows=order({**f.nrows,**retained});newrows=order({**f.nrows,**rows})
+        oldbridge,oldsuccessor=t.forward_pair(physical_rows,oldrows)
+        priorbytes=a.raw(prior);receiptbytes=a.raw(r);artifact=t.tree_seal(newrows)
+        ss={**result,'result':'staged','publicationActivationAuthority':False,'artifactSha256':artifact,'receiptPin':a.sha(receiptbytes),'retirementsSha256':a.sha(f.retirement)};resultbytes=a.raw(ss)
+        pp={**f.parent,**parent,'checkpoint':{**f.parent['checkpoint'],**parent['checkpoint']},'candidateRows':{**oldrows,**accepted_rows},'records':{**f.parent['records'],'candidateReceipt':base64.b64encode(priorbytes).decode()}}
+        evs={k:json.loads(v) for k,v in f.ev.items()};evs['postflight']=post;evs['origin']['origin']=post['origin']
+        evs['compatibility'].update(restoredArtifactSha256=t.tree_seal(oldrows),reverseFixtureRowsSha256=t.forward_rows_pin(oldbridge),successorFixtureRowsSha256=t.forward_rows_pin(oldsuccessor))
+        jr={n:(f.original/n).read_bytes() for n in t.FORWARD_JOURNALS};pl=json.loads(jr['plan.json']);pn=json.loads(jr['pending.json'])
+        inputs=dict(parent=pp,candidate_rows=newrows,retained_candidate_rows=oldrows,physical_rows=physical_rows,original_local=original_local,receipt_bytes=receiptbytes,result_bytes=resultbytes)
+        with patch.object(t,'forward_original',return_value=(evs,jr,pl,pn)):
+            with self.assertRaises(RuntimeError):f.plan(**inputs)
+            intent=f.plan(**inputs,epoch_transition=proof)
+            child=f.state/('repeat-'+f.main+'-'+artifact[:16])
+            original,pair=t.forward_validate_intent(f.state,child,pp,f.pin,intent,newrows,receiptbytes,resultbytes)
+            self.assertEqual(original,f.original);self.assertEqual(pair,t.forward_pair(physical_rows,newrows));self.assertEqual(intent['epochTransition'],proof)
+            with self.assertRaises(RuntimeError):t.forward_validate_intent(f.state,child,pp,f.pin,{**intent,'epochTransition':{**proof,'newInventory':t.forward_proof_blob(b'{}')}},newrows,receiptbytes,resultbytes)
+        # Exercise the callbacks with a fake subprocess boundary; no nginx.
+        calls=[];dump,validate,reload=a.origin_callbacks(SimpleNamespace(capture=lambda cmd,timeout:(calls.append((cmd,timeout)) or b'dump')))
+        self.assertEqual(dump(),b'dump');validate();reload();self.assertEqual(calls,[(cmd,30) for cmd in [['nginx','-T'],['nginx','-t'],['systemctl','is-active','--quiet','nginx'],['systemctl','reload','nginx']]])
+        # The actual embedded dispatcher must not dereference nonexistent f.*.
+        import ast
+        tree=ast.parse(a.REMOTE_DRIVER);self.assertFalse(any(isinstance(v,ast.Attribute) and isinstance(v.value,ast.Name) and v.value.id=='f' and v.attr in ('dump','validate','command') for v in ast.walk(tree)))
+        # Execute the dispatcher itself with an inspect request and fake modules.
+        # It must invoke the actual callback factory before dispatch, not a fake
+        # f.dump/f.validate API. Everything below is disposable local state.
+        import inspect,sys,types
+        state=self.root/'.governed-origin-state';state.mkdir(mode=0o700)
+        intent={'physicalRoot':str(self.root/'physical'),'site':str(f.site),'siteSection':str(f.site),'logicalParent':'a'*64,'artifactSha256':t.tree_seal({}),'receiptSha256':a.sha(b'{}'),'resultSha256':a.sha(b'{}')}
+        request={'state':str(state),'child':'child','siteSection':str(f.site),'intent':intent,'intentPin':a.sha(a.raw(intent)),'receipt':base64.b64encode(b'{}').decode(),'result':base64.b64encode(b'{}').decode(),'candidateRows':{},'parentPin':'a'*64,'mode':'inspect'}
+        txsrc="import json,hashlib\ncanonical_bytes=lambda v:(json.dumps(v,sort_keys=True,separators=(',',':'))+'\\n').encode()\ntree_seal=lambda rows:hashlib.sha256(b'[]').hexdigest()\n"
+        csrc="SITE_SECTION="+repr(str(f.site))+"\ncalls=[]\ndef capture(cmd,timeout):\n calls.append((cmd,timeout));return b'dump'\n"
+        asrc="import hashlib\nsha=lambda b:hashlib.sha256(b).hexdigest()\nprivate=lambda p:p\ndef require(ok,msg):\n if not ok:raise RuntimeError(msg)\nlinux_workers=lambda:None\nFrames=lambda *args:None\nclass RemoteFrames:\n def __init__(self,frames):self.request="+repr(request)+"\n def result(self,v):assert v=={'verified':True}\n def probe(self,*args):raise AssertionError('unexpected probe')\ndef inspect_recovery(t,**kw):\n assert kw['dump']()==b'dump';kw['validate']();return {'verified':True}\n"+inspect.getsource(a.origin_callbacks)
+        sources={k:base64.b64encode(v.encode()).decode() for k,v in {'t':txsrc,'s':'','c':csrc,'f':'','a':asrc}.items()}
+        scope={'SOURCES':sources,'base64':base64,'types':types,'sys':sys}
+        with patch.object(os,'geteuid',return_value=0):exec(compile(a.REMOTE_DRIVER,'<forward-dispatch-fixture>','exec'),scope)
+        self.assertEqual(scope['c'].calls,[(cmd,30) for cmd in [['nginx','-T'],['nginx','-t'],['systemctl','is-active','--quiet','nginx']]])
     def test_phase_torn(self):
         p=self.root/'phase';p.mkdir();x=a.Phases(t,p,'1'*64);x.add('start');(p/'phase-002.json').write_bytes(b'{')
         with self.assertRaises((ValueError,RuntimeError)):x.records()

@@ -495,6 +495,7 @@ def seal_repeat(*,state,site,site_section,child,accepted_parent_pin,receipt_byte
         if forward:
             original,(bridge,successor)=forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes)
             check(old_rows==bridge and forward_rows_pin(successor)==c['activeRowsSha256'],'Forward physical artifact mismatch')
+            if 'epochTransition' in intent:check(capture_bytes==forward_proof_bytes(intent['epochTransition']['newCapture']),'Forward Finish capture differs from epoch proof')
         else:check(c['rollbackRoot']==pc['activeRoot'] and c['rollbackConfigSha256']==pc['activeConfigSha256'] and c['rollbackRowsSha256']==pc['activeRowsSha256'],'Broken generation rollback lineage')
         check(child.name=='repeat-'+main+'-'+c['artifactSha256'][:16],'Generation journal name mismatch')
         local=bind_local_stage(pending_bytes=pending_bytes,receipt_bytes=receipt_bytes,result_bytes=result_bytes,capture_bytes=capture_bytes,activation_bytes=activation_bytes,evidence_bytes=evidence_bytes,candidate_path=candidate_path)
@@ -668,7 +669,111 @@ def forward_pair(physical,candidate):
     check(physical.get('wk-theme-bootstrap-v1.js')==candidate.get('wk-theme-bootstrap-v1.js') and 'wk-theme-bootstrap-v1.js' in physical and 'wk-theme-bootstrap-v2.js' in candidate and candidate['wk-theme-bootstrap-v2.js']!=physical['wk-theme-bootstrap-v1.js'],'Versioned bootstrap mismatch')
     return bridge,successor
 
-def forward_intent(*,state,child,parent,parent_pin,evidence,pins,main,candidate_rows,retained_candidate_rows,physical_rows,receipt_bytes,result_bytes,site,site_section,original_local):
+
+# Repository-only forward epoch transition. Keep ordinary same-epoch reuse
+# unchanged. These are the four reviewed Gen12 static inputs; any other static
+# delta requires a new review/contract, never a permissive fallback.
+FORWARD_STATIC_REVIEW = frozenset(('index.html',
+    'scripts/deploy/governed-origin-transaction.py',
+    'scripts/deploy/governed-production-frontend.py',
+    'scripts/deploy/governed-repeat-finish.py'))
+FORWARD_PHYSICAL_STATIC_REVIEW = frozenset(('index.html',))
+FORWARD_STATIC_SURFACES = {
+    'static': (('seo_overrides','public.seo_content_overrides'),),
+    'briefings': (('articles','public.wk_articles'),('published_articles','public.wk_article_publication_snapshots'),('guides','public.guides'),('seo_overrides','public.seo_content_overrides')),
+    'taxonomy': (('articles','public.wk_articles'),('published_articles','public.wk_article_publication_snapshots'),('resource_aliases','editorial.resource_aliases'),('chart_aliases','public.wk_chart_slug_aliases_v2'),('seo_overrides','public.seo_content_overrides')),
+}
+
+def forward_stable(value):
+    # Only source fingerprint envelopes (ASCII keys, integer counts, strings,
+    # booleans) are hashed here. Full metadata/article objects are compared and
+    # their canonical JS digests are retained, not reserialized as Python hashes.
+    return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
+
+def forward_proof_blob(raw):
+    import base64,zlib
+    check(isinstance(raw,bytes) and len(raw)<=48*1024*1024,'Forward evidence byte budget')
+    return base64.b64encode(zlib.compress(raw,9)).decode('ascii')
+
+def forward_proof_bytes(value):
+    import base64,zlib
+    check(isinstance(value,str) and len(value)<=64*1024*1024,'Forward proof byte budget')
+    d=zlib.decompressobj();raw=d.decompress(base64.b64decode(value,validate=True),48*1024*1024+1)
+    check(d.eof and not d.unused_data and not d.unconsumed_tail and len(raw)<=48*1024*1024,'Invalid compressed forward proof')
+    return raw
+
+def forward_repository_epoch(parent,main,prior,r,s,retained_rows,rows,proof,*,physical_rows,original_local,postflight):
+    """Validate a pinned repository-only transition; never confer approval.
+
+    Historical capture is authenticated by the accepted checkpoint. Fresh
+    capture/scan and inventory bytes are included in the separately approved
+    intent. Git blob manifests are reconstructed by the local caller and bound
+    to all three static seals. Canonical JS acquisition and lifecycle validation are
+    still required. No freshness extension or historical receipt rewriting.
+    """
+    check(isinstance(proof,dict) and set(proof)=={'format','kind','main','acceptedMain','oldCapture','physicalCapture','newCapture','scan','oldInventory','physicalInventory','newInventory','physicalReceipt','physicalMain','oldFallback','newFallback','staticInputs','publicationActivationAuthority'} and proof['format']==1 and proof['kind']=='wakilisha-forward-repository-epoch-v1' and proof['publicationActivationAuthority'] is False,'Explicit repository epoch proof required')
+    check(len(forward_stable(proof))<32*1024*1024,'Repository epoch proof exceeds intent budget')
+    pc=parent['checkpoint'];check(proof['main']==main and proof['acceptedMain']==pc['main'] and re.fullmatch('[a-f0-9]{40}',main) and main!=pc['main'],'Repository epoch main binding mismatch')
+    oldraw,physraw,newraw,scanraw,oldinv,physinv,newinv,physreceipt=(forward_proof_bytes(proof[k]) for k in ('oldCapture','physicalCapture','newCapture','scan','oldInventory','physicalInventory','newInventory','physicalReceipt'))
+    check(digest(oldraw)==parent['localStageSha256']['capture'] and digest(scanraw)==s['scanPin'],'Repository epoch capture/scan pin mismatch')
+    check(proof['physicalMain']==postflight['main'] and re.fullmatch('[a-f0-9]{40}',proof['physicalMain']) and proof['physicalMain']!=pc['main'] and proof['physicalMain']!=main,'Physical epoch main binding mismatch')
+    check(postflight['publicationActivationAuthority'] is False and digest(physraw)==original_local['capture'] and digest(physreceipt)==original_local['receipt']==postflight['candidateReceiptSha256'],'Physical epoch capture/receipt pin mismatch')
+    check(forward_rows_pin(physical_rows)==postflight['origin']['releaseRowsSha256'],'Physical epoch inventory seal mismatch')
+    old,physical,new,scan,pr=map(json.loads,(oldraw,physraw,newraw,scanraw,physreceipt));a,h,b=old['second'],physical['second'],new['second']
+    check(h['sourceEpoch']==pr['sourceEpoch']==postflight['sourceEpoch'] and len({a['sourceEpoch'],h['sourceEpoch'],b['sourceEpoch']})==3,'Physical epoch source identity mismatch')
+    check(scan==b and a['sourceEpoch']==prior['sourceEpoch']==pc['sourceEpoch'] and b['sourceEpoch']==r['sourceEpoch']==s['sourceEpoch'] and a['sourceEpoch']!=b['sourceEpoch'],'Repository epoch source identity mismatch')
+    check(s.get('codeOnlyReuse',False) is False and not s.get('retirementEvidenceSha256'),'Repository epoch must not impersonate code-only reuse or retire routes')
+    check(all(prior[k]==r[k] for k in ('format','origin','complete','manifestSha256','routes','retired','publicationActivationAuthority')) and r['publicationActivationAuthority'] is False,'Repository epoch changes public receipt authority')
+    check(all(prior[k]==pr[k] for k in ('format','origin','complete','manifestSha256','routes','retired','publicationActivationAuthority')) and pr['manifestSha256']==postflight['manifestSha256'],'Original Gen12 public receipt authority mismatch')
+    for capture,receipt in ((old,prior),(physical,pr),(new,r)):
+        check(capture['format']==1 and capture['kind']=='wakilisha-governed-public-projection' and capture['publicationActivationAuthority'] is False and capture['validUntil']==receipt['sourceEvidenceValidUntil'] and capture['second']['capturedAt']==receipt['capturedAt'],'Repository epoch capture envelope mismatch')
+        for q in (capture['first'],capture['second']):
+            check(q['readOnly'] is True and q['completeAllowlistScan'] is True and q['publicationActivationAuthority'] is False and q['sourceEpoch']==receipt['sourceEpoch'],'Repository epoch capture authority mismatch')
+            check(all(q[k]==capture['second'][k] for k in ('tables','static','surfaces','statementBinding','protocol','querySha256')),'Repository epoch replay mismatch')
+            ev=q['publicationEvidence'];check(ev['publicationActivationAuthority'] is False and set(ev)=={'protocol','observedAt','validUntil','people','playlists','publicationActivationAuthority'},'Restricted evidence shape mismatch')
+            check(all(ev[k]==capture['second']['publicationEvidence'][k] for k in ('protocol','people','playlists','publicationActivationAuthority')),'Restricted replay content changed')
+            check(digest(forward_stable({'protocol':q['protocol'],'project':q['projectRef'],'surfaces':q['surfaces'],'statementBinding':q['statementBinding']}))==q['sourceEpoch'],'Repository epoch digest mismatch')
+            check(q['statementBinding']['metadataSha256']==capture['metadataSha256'] and q['statementBinding']['articleSha256']==capture['articleSha256'],'Repository projection binding mismatch')
+        expected={n:{'complete':True,'sourceEpoch':receipt['sourceEpoch'],'rowCount':v['rowCount'],'digest':v['digest']} for n,v in capture['second']['surfaces'].items()}
+        check(receipt['surfaces']==expected,'Repository epoch receipt surface mismatch')
+    for q,cap in ((h,physical),(b,new)):
+        check(all(a[k]==q[k] for k in ('tables','statementBinding','protocol','querySha256','projectRef','origin','databaseRole','isolation','queryCount','rowCount')),'Repository epoch database or acquisition drift')
+        check(all(a['publicationEvidence'][k]==q['publicationEvidence'][k] for k in ('protocol','people','playlists','publicationActivationAuthority')),'Repository epoch restricted publication drift')
+        check(all(old[k]==cap[k] for k in ('metadata','metadataSha256','articleSha256')) and old['article']['stories']==cap['article']['stories'],'Repository epoch changes public content')
+    static=proof['staticInputs'];check(isinstance(static,list) and len(static)==a['static']['rowCount']==h['static']['rowCount']==b['static']['rowCount'] and 0<len(static)<=1000,'Repository static input count mismatch')
+    seen=set();changed=set();physical_changed=set()
+    for v in static:
+        check(set(v)=={'path','acceptedSha256','physicalSha256','successorSha256'} and isinstance(v['path'],str) and v['path'].isascii() and not v['path'].startswith('/') and all(x not in ('','.','..') for x in v['path'].split('/')) and v['path'] not in seen and all(HEX.fullmatch(v[k]) for k in ('acceptedSha256','physicalSha256','successorSha256')),'Unsafe repository static input proof')
+        seen.add(v['path'])
+        if v['acceptedSha256']!=v['successorSha256']:changed.add(v['path'])
+        if v['acceptedSha256']!=v['physicalSha256']:physical_changed.add(v['path'])
+    check(changed==FORWARD_STATIC_REVIEW and physical_changed==FORWARD_PHYSICAL_STATIC_REVIEW,'Unreviewed repository static input delta')
+    for q,key in ((a,'acceptedSha256'),(h,'physicalSha256'),(b,'successorSha256')):
+        check(digest(forward_stable([{'path':v['path'],'sha256':v[key]} for v in static]))==q['static']['digest'],'Repository static digest mismatch')
+        for name,defs in FORWARD_STATIC_SURFACES.items():
+            refs=[{'table':table,**q['tables'][n]} for n,table in defs]+[{'table':'repository.static-SEO-authority',**q['static']}]
+            expected={'rowCount':sum(v['rowCount'] for v in refs),'digest':digest(forward_stable(refs)),'tableCount':len(refs)}
+            check(q['surfaces'][name]==expected,'Repository static surface derivation mismatch: '+name)
+    for q in (h,b):
+        check(set(a['surfaces'])==set(q['surfaces']) and {n for n in a['surfaces'] if a['surfaces'][n]!=q['surfaces'][n]}==set(FORWARD_STATIC_SURFACES),'Unexpected repository epoch surface delta')
+        check(all(a['surfaces'][n]['rowCount']==q['surfaces'][n]['rowCount'] and a['surfaces'][n]['tableCount']==q['surfaces'][n]['tableCount'] for n in a['surfaces']),'Repository epoch surface count drift')
+    name='governed-seo-inventory.json';row=lambda raw:{'sha256':digest(raw),'size':len(raw)}
+    check(physical_rows['seo-metadata-manifest.json']==retained_rows['seo-metadata-manifest.json']==rows['seo-metadata-manifest.json']==parent['candidateRows']['seo-metadata-manifest.json'] and rows['seo-metadata-manifest.json']['sha256']==prior['manifestSha256'],'Repository epoch manifest byte mismatch')
+    check(row(oldinv)==parent['candidateRows'][name],'Accepted inventory byte binding mismatch')
+    check(row(physinv)==physical_rows[name]==retained_rows[name],'Physical/retained inventory byte binding mismatch')
+    check(row(newinv)==rows[name],'Fresh inventory byte binding mismatch')
+    oi,hi,ni=map(json.loads,(oldinv,physinv,newinv));check(set(oi)==set(hi)==set(ni)=={'format','sourceEpoch','manifestSha256','routes'} and oi['format']==1 and oi['sourceEpoch']==prior['sourceEpoch'] and hi['sourceEpoch']==postflight['sourceEpoch'] and ni['sourceEpoch']==r['sourceEpoch'] and oi['manifestSha256']==prior['manifestSha256'] and hi=={**oi,'sourceEpoch':pr['sourceEpoch']} and ni=={**oi,'sourceEpoch':r['sourceEpoch']},'Repository epoch changes governed inventory authority')
+    oldfallback,newfallback=(forward_proof_bytes(proof[k]) for k in ('oldFallback','newFallback'));name='public-magazine-fallback.json'
+    check(row(oldfallback)==parent['candidateRows'][name] and row(newfallback)==rows[name],'Repository epoch fallback byte binding mismatch')
+    fo,fn=map(json.loads,(oldfallback,newfallback));check(isinstance(fo.get('generatedAt'),str) and isinstance(fn.get('generatedAt'),str) and isinstance(fo.get('stories'),list) and fo['stories'] and {k:v for k,v in fo.items() if k!='generatedAt'}=={k:v for k,v in fn.items() if k!='generatedAt'},'Repository epoch changes fallback content')
+    return digest(newraw)
+
+def forward_artifact_delta(retained_rows,rows,repository_epoch=False):
+    delta={n for n in set(rows)|set(retained_rows) if rows.get(n)!=retained_rows.get(n)}
+    check(all(n in rows and n in retained_rows and not forward_runtime(n) and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json' or (repository_epoch and n=='governed-seo-inventory.json')) for n in delta),'Fresh stage changes retained runtime or authority outside reviewed document material')
+    return delta
+
+def forward_intent(*,state,child,parent,parent_pin,evidence,pins,main,candidate_rows,retained_candidate_rows,physical_rows,receipt_bytes,result_bytes,site,site_section,original_local,epoch_transition=None):
     import base64
     x,raw,pl,pn=forward_original(state,child,parent,parent_pin,evidence,pins);c=x['compatibility'];o=x['origin']['origin']
     check(re.fullmatch('[a-f0-9]{40}',main) and main!=pl['main'],'Invalid successor main')
@@ -680,25 +785,27 @@ def forward_intent(*,state,child,parent,parent_pin,evidence,pins,main,candidate_
     check(forward_rows_pin(old_bridge)==c['reverseFixtureRowsSha256'] and forward_rows_pin(old_successor)==c['successorFixtureRowsSha256'],'Retained paired compatibility mismatch')
     # A fresh governed publication capture may re-render documents. No runtime
     # bytes may change without a new build and compatibility review.
-    delta={n for n in set(candidate_rows)|set(retained_candidate_rows) if candidate_rows.get(n)!=retained_candidate_rows.get(n)}
-    check(all(not forward_runtime(n) and n in candidate_rows and n in retained_candidate_rows and (n.lower().endswith(('.html','.htm')) or n=='public-magazine-fallback.json') for n in delta),'Fresh stage differs outside reviewed document material')
+    forward_artifact_delta(retained_candidate_rows,candidate_rows,epoch_transition is not None)
     bridge,successor=forward_pair(physical_rows,candidate_rows);check(bridge==old_bridge,'Fresh stage changes reverse compatibility')
     r,s=json.loads(receipt_bytes),json.loads(result_bytes);prior=json.loads(base64.b64decode(parent['records']['candidateReceipt'],validate=True))
-    check(all(r[k]==prior[k] for k in ('sourceEpoch','manifestSha256','routes','retired','surfaces')) and r['sourceEpoch']==x['postflight']['sourceEpoch'] and r['manifestSha256']==x['postflight']['manifestSha256'],'Not exact code-only publication parity')
-    check(s['result']=='staged' and s.get('codeOnlyReuse') is True and s['publicationActivationAuthority'] is False and r['publicationActivationAuthority'] is False and s['artifactSha256']==tree_seal(candidate_rows) and s['sourceEpoch']==r['sourceEpoch'] and s['receiptPin']==digest(receipt_bytes) and s['retirementsSha256']==pl['retirementsSha256'],'Successor stage identity mismatch')
+    check(r['manifestSha256']==x['postflight']['manifestSha256'],'Original publication manifest authority mismatch')
+    if epoch_transition is None:
+        check(all(r[k]==prior[k] for k in ('sourceEpoch','manifestSha256','routes','retired','surfaces')) and r['sourceEpoch']==x['postflight']['sourceEpoch'] and s.get('codeOnlyReuse') is True,'Not exact code-only publication parity')
+    else:forward_repository_epoch(parent,main,prior,r,s,retained_candidate_rows,candidate_rows,epoch_transition,physical_rows=physical_rows,original_local=original_local,postflight=x['postflight'])
+    check(s['result']=='staged' and s['publicationActivationAuthority'] is False and r['publicationActivationAuthority'] is False and s['artifactSha256']==tree_seal(candidate_rows) and s['sourceEpoch']==r['sourceEpoch'] and s['receiptPin']==digest(receipt_bytes) and s['retirementsSha256']==pl['retirementsSha256'],'Successor stage identity mismatch')
     check(str(site)==pn['site'] and isinstance(site_section,str) and site_section.startswith('/'),'Site identity mismatch')
     required={'pending','receipt','result','capture','activation','activationRecord','postflight','retirements'}
     check(set(original_local)==required and all(HEX.fullmatch(v) for v in original_local.values()) and original_local['receipt']==x['postflight']['candidateReceiptSha256'] and original_local['result']==x['postflight']['candidateResultSha256'] and original_local['activationRecord']==x['postflight']['activationRecordSha256'] and original_local['postflight']==pins['postflight'],'Original local stage binding mismatch')
     name=main+'-'+s['artifactSha256'][:16];physical=Path(pn['release']);base=physical.parent;bridge_root=base/('forward-rollback-'+name);release=base/('governed-'+name)
     check(all(p.is_absolute() and p.resolve()==p for p in (physical,bridge_root,release)) and len({physical,bridge_root,release,Path(parent['checkpoint']['activeRoot'])})==4,'Unsafe supersession roots')
     bconf=forward_config(raw['candidate.conf'],physical,bridge_root);aconf=forward_config(bconf,bridge_root,release)
-    return {'format':1,'kind':'wakilisha-forward-intent-v1','logicalParent':parent_pin,'originalChild':child.name,'originalJournalSha256':x['origin']['journalSha256'],'originalLocalSha256':original_local,'evidencePins':pins,'evidence':{k:base64.b64encode(v).decode('ascii') for k,v in evidence.items()},'main':main,'artifactSha256':s['artifactSha256'],'receiptSha256':digest(receipt_bytes),'resultSha256':digest(result_bytes),'retirementsSha256':s['retirementsSha256'],'physicalRoot':str(physical),'bridgeRoot':str(bridge_root),'release':str(release),'site':str(site),'siteSection':site_section,'physicalRows':physical_rows,'retainedCandidateRows':retained_candidate_rows,'physicalRowsSha256':forward_rows_pin(physical_rows),'bridgeRowsSha256':forward_rows_pin(bridge),'successorRowsSha256':forward_rows_pin(successor),'physicalConfigSha256':digest(raw['candidate.conf']),'bridgeConfigSha256':digest(bconf),'successorConfigSha256':digest(aconf),'publicationActivationAuthority':False}
+    return {'format':1,'kind':'wakilisha-forward-intent-v1','logicalParent':parent_pin,'originalChild':child.name,'originalJournalSha256':x['origin']['journalSha256'],'originalLocalSha256':original_local,'evidencePins':pins,'evidence':{k:base64.b64encode(v).decode('ascii') for k,v in evidence.items()},'main':main,'artifactSha256':s['artifactSha256'],'receiptSha256':digest(receipt_bytes),'resultSha256':digest(result_bytes),'retirementsSha256':s['retirementsSha256'],'physicalRoot':str(physical),'bridgeRoot':str(bridge_root),'release':str(release),'site':str(site),'siteSection':site_section,'physicalRows':physical_rows,'retainedCandidateRows':retained_candidate_rows,'physicalRowsSha256':forward_rows_pin(physical_rows),'bridgeRowsSha256':forward_rows_pin(bridge),'successorRowsSha256':forward_rows_pin(successor),'physicalConfigSha256':digest(raw['candidate.conf']),'bridgeConfigSha256':digest(bconf),'successorConfigSha256':digest(aconf),**({'epochTransition':epoch_transition} if epoch_transition is not None else {}),'publicationActivationAuthority':False}
 
 def forward_validate_intent(state,child,parent,parent_pin,intent,candidate_rows,receipt_bytes,result_bytes):
     import base64
     original=state/intent['originalChild'];check(original.parent==state and original!=child,'Unsafe original child identity')
     e={k:base64.b64decode(v,validate=True) for k,v in intent['evidence'].items()}
-    expected=forward_intent(state=state,child=original,parent=parent,parent_pin=parent_pin,evidence=e,pins=intent['evidencePins'],main=intent['main'],candidate_rows=candidate_rows,retained_candidate_rows=intent['retainedCandidateRows'],physical_rows=intent['physicalRows'],receipt_bytes=receipt_bytes,result_bytes=result_bytes,site=Path(intent['site']),site_section=intent['siteSection'],original_local=intent['originalLocalSha256'])
+    expected=forward_intent(state=state,child=original,parent=parent,parent_pin=parent_pin,evidence=e,pins=intent['evidencePins'],main=intent['main'],candidate_rows=candidate_rows,retained_candidate_rows=intent['retainedCandidateRows'],physical_rows=intent['physicalRows'],receipt_bytes=receipt_bytes,result_bytes=result_bytes,site=Path(intent['site']),site_section=intent['siteSection'],original_local=intent['originalLocalSha256'],epoch_transition=intent.get('epochTransition'))
     check(intent==expected and child.name=='repeat-'+intent['main']+'-'+intent['artifactSha256'][:16],'Forward intent drift')
     return original,forward_pair(intent['physicalRows'],candidate_rows)
 
@@ -773,6 +880,7 @@ def forward_finish_binding(state,child,parent,parent_pin,record,product_bytes=No
     link=record['forwardSupersession'];cp=record['checkpoint'];raw=regular(child/'forward-intent.json').read_bytes();intent=forward_pinned(raw,link['intentSha256'])
     decode=lambda n:base64.b64decode(record['records'][n],validate=True)
     original,(bridge,successor)=forward_validate_intent(state,child,parent,parent_pin,intent,record['candidateRows'],decode('candidateReceipt'),decode('stageResult'))
+    if 'epochTransition' in intent:check(record['localStageSha256']['capture']==digest(forward_proof_bytes(intent['epochTransition']['newCapture'])),'Accepted forward capture differs from epoch proof')
     approval=regular(child/'forward-approval.json').read_bytes();forward_approval(approval,link['approvalSha256'],link['intentSha256'])
     br=regular(child/'forward-bridge.json').read_bytes();b=forward_pinned(br,link['bridgeSha256']);check(b['format']==1 and b['intentSha256']==link['intentSha256'] and b['approvalSha256']==link['approvalSha256'] and b['bridgeConfigSha256']==intent['bridgeConfigSha256'] and b['publicationActivationAuthority'] is False,'Bridge evidence mismatch')
     p=json.loads(regular(child/'pending.json').read_bytes());check(p['nginxDumpSha256']==b['bridgeDumpSha256'] and p['oldRoot']==intent['bridgeRoot'] and p['release']==intent['release'] and p['beforeSha256']==intent['bridgeConfigSha256'] and p['candidateSha256']==intent['successorConfigSha256'],'Physical rollback journal mismatch')
