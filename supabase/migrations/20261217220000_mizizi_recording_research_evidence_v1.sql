@@ -279,7 +279,74 @@ begin
 end
 $fn$;
 
+
+-- Narrow, read-only lead lookup for the already approved MIZIZI JIT role.
+-- Never exports receipt IDs, ranking, source scores or private evidence bodies.
+create function mizizi_private.read_recording_research_lead_v1(
+  p_workspace_id uuid, p_recording_id uuid,
+  p_determination_event_id uuid, p_determination_revision integer
+) returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog
+as $fn$
+declare
+  v_event platform_private.charts2_recording_determination_events_v1%rowtype;
+  v_title text;
+  v_artist text;
+  v_leads jsonb;
+begin
+  perform mizizi_private.assert_executor_v1();
+  if session_user <> 'mizizi_executor' then
+    raise exception 'Recording research leads require the JIT MIZIZI executor'
+      using errcode='42501';
+  end if;
+  perform 1 from mizizi_private.workspaces w
+    where w.id=p_workspace_id and w.workspace_key='wakilisha-internal'
+      and w.workspace_kind='internal' and w.status='active';
+  if not found then
+    raise exception 'Recording research workspace denied' using errcode='42501';
+  end if;
+  select d.* into v_event
+    from platform_private.charts2_recording_determination_events_v1 d
+    where d.recording_id=p_recording_id
+    order by d.revision desc limit 1;
+  if not found or v_event.id is distinct from p_determination_event_id
+     or v_event.revision is distinct from p_determination_revision
+     or v_event.state <> 'confirmed' then
+    raise exception 'Recording research determination is stale or revoked'
+      using errcode='55000';
+  end if;
+  select a->>'value' into v_title
+    from pg_catalog.jsonb_array_elements(v_event.assertions) x(a)
+    where a->>'field'='title' limit 1;
+  select a->>'value' into v_artist
+    from pg_catalog.jsonb_array_elements(v_event.assertions) x(a)
+    where a->>'field'='artist_display' limit 1;
+  if nullif(pg_catalog.btrim(v_title),'') is null or
+     nullif(pg_catalog.btrim(v_artist),'') is null then
+    raise exception 'Recording research lacks reviewed title or artist labels'
+      using errcode='55000';
+  end if;
+  select coalesce(pg_catalog.jsonb_agg(distinct
+    pg_catalog.jsonb_build_object(
+      'provider','apple_music',
+      'objectId',a->>'provider_track_id'
+    )),'[]'::jsonb)
+    into v_leads
+    from pg_catalog.jsonb_array_elements(v_event.appearances) x(a)
+    where a->>'provider_key'='apple_music'
+      and a->>'source_key'='apple_ke'
+      and nullif(a->>'provider_track_id','') is not null;
+  return pg_catalog.jsonb_build_object(
+    'recordingId',p_recording_id,
+    'determinationEventId',v_event.id,
+    'determinationRevision',v_event.revision,
+    'title',v_title,'artist',v_artist,'leads',v_leads
+  );
+end
+$fn$;
+
 revoke all on function
+  mizizi_private.read_recording_research_lead_v1(uuid,uuid,uuid,integer),
   mizizi_private.open_recording_research_case_v1(uuid,uuid,uuid,integer,text),
   mizizi_private.record_recording_research_evidence_v1(
     uuid,uuid,integer,uuid,uuid,integer,text,jsonb,text,text,text,text,
