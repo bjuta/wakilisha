@@ -80,6 +80,7 @@ export async function fetchDiscographyProviderObservation(input: {
   authorization: string;
   artistId: string;
   albumIds?: string[];
+  discoveryOnly?: boolean;
 }): Promise<{
   observation: DiscographyProviderObservation;
   sourcePayloadFingerprint: string;
@@ -98,6 +99,9 @@ export async function fetchDiscographyProviderObservation(input: {
       body: JSON.stringify({
         artist_id: input.artistId,
         album_ids: input.albumIds,
+        ...(input.discoveryOnly ? {
+          discovery_only: true,
+        } : {}),
       }),
     },
   );
@@ -111,6 +115,29 @@ export async function fetchDiscographyProviderObservation(input: {
     observation: body.observation,
     sourcePayloadFingerprint: body.source_payload_fingerprint,
   };
+}
+
+export async function validateDiscographyAcquisition(input: {
+  db: ReturnType<typeof createClient>;
+  artistId: string;
+  discoveryEvidenceAssertionId: string;
+  albumIds: string[];
+}): Promise<string> {
+  const { data, error } = await input.db.rpc(
+    "admin_validate_registry_discography_acquisition_v1",
+    {
+      p_artist_id: input.artistId,
+      p_discovery_evidence_assertion_id: input.discoveryEvidenceAssertionId,
+      p_album_ids: input.albumIds,
+    },
+  );
+
+  if (error) throw new DiscographyRpcError(error.message, error.code);
+
+  return unwrapSingleValue(
+    data,
+    "admin_validate_registry_discography_acquisition_v1",
+  );
 }
 
 export async function recordImmutableDiscographyEvidence(input: {
@@ -127,7 +154,7 @@ export async function recordImmutableDiscographyEvidence(input: {
       p_source_payload_fingerprint: input.sourcePayloadFingerprint,
     },
   );
-  if (error) throw new Error(error.message);
+  if (error) throw new DiscographyRpcError(error.message, error.code);
 
   const evidenceAssertionId = unwrapSingleValue(
     data,

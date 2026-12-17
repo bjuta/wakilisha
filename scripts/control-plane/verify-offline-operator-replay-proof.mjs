@@ -749,9 +749,194 @@ function validateFirstPaintRepositoryDelta({changedActive,mergeBase,actualTypesS
   return errors;
 }
 
+// Exact #1493 local catalogue acceptance: genuine provider egress and local
+// authenticated browser review, not a hosted Preview or GitHub Actions run.
+const DISCOGRAPHY_EXPECTED = {
+  "proof_mode": "offline_operator_clean_replay_v1",
+  "proof_profile": "discography_catalogue_capacity_v1",
+  "base_main_sha": "24d8c22723b13201470a19f8c513514db0e2a022",
+  "migration_file": "supabase/migrations/20261217090239_registry_discography_catalogue_batch_authority_v1.sql",
+  "migration_sha256": "dc2e2fb93d1810c2628e1a7dcfc276e9ac72b90deebfd318ed9671b2187ed547",
+  "baseline_migration_count": 305,
+  "candidate_migration_count": 306,
+  "first_catalogue_count": 47,
+  "second_catalogue_count": 46,
+  "first_only_count": 1,
+  "second_only_count": 0,
+  "selected_release_only": true,
+  "authenticated_browser_acceptance": true,
+  "provider_egress": true,
+  "production_mutation": false,
+  "github_ci_claimed": false,
+  "prior_schema_types_sha256": "44d13dbb27b91cf1e0545bd37ca420a9ea7c183b80b3876e25cf9eed17f7ff4b",
+  "schema_types_sha256": "4655d6e06c0f9dd1c8ca30f81ccd3f370da7743196e965bffc75b5b74e673bbd",
+  "generated_schema_delta": {
+    "added": [
+      "public.Functions.admin_validate_registry_discography_acquisition_v1"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "candidate_file_sha256": {
+    "scripts/control-plane/verify-registry-discography-authority.sql": "628c521b33da69083d97619b2b06dbd37671e02d221dae490fc2840a38658be7",
+    "scripts/control-plane/verify-registry-discography-reviewed-admission-behavior.sql": "cfa12dfe4a174ccaa2937858aa0e16a9aa87a5e9e1ea05920cd4d3b1ab12cb1c",
+    "scripts/control-plane/verify-registry-discography-runtime.mjs": "994bd157d47d45e582fb91f62a6f3c65d961903fcba539993d4c419e46eee8f5",
+    "src/components/admin/registry/artist-discography/ArtistDiscographyIntakeDrawer.tsx": "9e1125c18b16d09c14c1d785ee2f14f3d642130520fe6e78d0676e7a0d9c3083",
+    "src/services/registry/admin/discography.ts": "d4ae0939e769eab13d9abf398d8df5b6b000f42934e5098eb0e581157e02153b",
+    "src/types/database.types.ts": "4655d6e06c0f9dd1c8ca30f81ccd3f370da7743196e965bffc75b5b74e673bbd",
+    "supabase/functions/ingest-artist-discography/governedBroker.ts": "301aa0ef219223bdd6cff79fd388e2c14d37ee830de33b1f4444f7afdfe1c8a1",
+    "supabase/functions/ingest-artist-discography/governedHandler.ts": "825fa370335c533efe726bef13509015353b61f546e70b49dc1c9f925adffbad",
+    "supabase/functions/ingest-artist-discography/governedPlan.ts": "3b94fcc03b9f1f1d11441098086f0653f2ddbb96baed28e4ed115b7b20f7b969",
+    "supabase/functions/registry-discography-provider-fetch/index.ts": "48088a22aa0d4dc41da549ef57adecff4984ed1291fcf69047972f66e047bb7e",
+    "supabase/migrations/20261217090239_registry_discography_catalogue_batch_authority_v1.sql": "dc2e2fb93d1810c2628e1a7dcfc276e9ac72b90deebfd318ed9671b2187ed547"
+  },
+  "retained_evidence_sha256": {
+    "replay.sh": "cd8f48d1ead059502c56129b4f340a65f347cdee10003cdc3f2f57cff5fa752a",
+    "activate-runtime.sh": "675d572cf2e839d09cf8d3c273ee9ec6e735566c44b92d2aa68712fe9f5de6d2",
+    "runtime-control.mjs": "7c64e75543e0bf702773cc179bc0d884455ca88de50425b4c9f3234401af44ac",
+    "browser-acceptance.mjs": "9c5b96a51cace3787d9286c0f3a4465c4c420e2ffb022262921101e795842bdc",
+    "mobile-layout-diagnostic.mjs": "34cbb183720a776e9a98bedc91c49573cdeebec525631eed48409075b57fe7e7",
+    "browser-resume.mjs": "ed2b143db41d371061d83d70f1c209369832cc59a0f4ddd84efa03c887ffeab3",
+    "baseline-actual.txt": "a62a79d72d9a181bcc4bab383cda504f619bac2b481bde2b9db5d82c367a9ce5",
+    "candidate-actual.txt": "19f46d9ef6315995bcd7800d6c7cbd5cebcefecfe9169085531abbe055d87bc0",
+    "baseline.types.ts": "62da4df278d8025ea9c9281131864a046f1b1ea3a1fa9b053765f4746105a26c",
+    "candidate.types.ts": "9434103e83bf93957bc6f9eabe98960f196d2ce5eabd5a2ca76aa1beab9ffb49",
+    "authority.log": "9646da1b8af35970d3ab2a0522bbfc68199b1c36975b309b39e27272f3e55620",
+    "behavior.log": "6b5a204b007e32b57760160f86348b322177d081be345ea065364074e1af26f4",
+    "browser-receipts.json": "7535dbf006adb14de696261383f20e8987ba206f181ef2bed0854a3d1b499",
+    "browser-resume-receipts.json": "55f16f8b691c689236267c5c2d553fee41311a60651166f09716ba51a3685a96"
+  },
+  "replay_candidate_head_sha": "70ed295a77f72f87ea58da1dfef445e5c20f4f3c",
+  "replay_candidate_tree_sha": "a3323af8df9a40cd2a57d1127e68e3ae5c785c50",
+  "candidate_commit_materialized_after_rehearsal": true,
+  "replay_environment": "supabase-local-unlinked",
+  "hosted_preview_used": false,
+  "hosted_browser_execution": false,
+  "evidence_kind": "operator_pasted_terminal_output",
+  "operator_receipt_url": "https://github.com/bjuta/wakilisha/pull/1493#issuecomment-7804557977",
+  "verified_at": "2026-12-17T11:32:36Z",
+  "verified_at_basis": "PR receipt recorded time",
+  "local_stack_id": "wkdiscography-1797500532-5117",
+  "local_api_port": 51418,
+  "supabase_cli_version": "2.121.0",
+  "node_major": 26,
+  "authenticated_transport": "genuine-local-gotrue-jwt-edge-and-chromium",
+  "hosted_schema_generator_format_parity": "UNVERIFIED_LOCAL_DELTA_ONLY",
+  "baseline_replay": "pass",
+  "candidate_apply": "pass",
+  "verifier": "pass",
+  "cleanup": "pass",
+  "schema_migration_head": "20261217090239",
+  "schema_migration_count": 306,
+  "generated_baseline_types_sha256": "62da4df278d8025ea9c9281131864a046f1b1ea3a1fa9b053765f4746105a26c",
+  "generated_candidate_types_sha256": "9434103e83bf93957bc6f9eabe98960f196d2ce5eabd5a2ca76aa1beab9ffb49",
+  "runner_file": "browser-resume.mjs",
+  "runner_sha256": "ed2b143db41d371061d83d70f1c209369832cc59a0f4ddd84efa03c887ffeab3",
+  "verifier_file": "scripts/control-plane/verify-registry-discography-reviewed-admission-behavior.sql",
+  "operator_reported_markers": [
+    "WK_BASELINE_REPLAY=PASS (305)",
+    "WK_CANDIDATE_REPLAY=PASS (306)",
+    "REGISTRY_DISCOGRAPHY_AUTHORITY_V1_PASS",
+    "REGISTRY_DISCOGRAPHY_CATALOGUE_AUTHORITY_PASS",
+    "WK_DISCOGRAPHY_CATALOGUE_BATCH_AUTHORITY_PASS",
+    "REGISTRY_DISCOGRAPHY_REVIEWED_ADMISSION_BEHAVIOR_ROLLED_BACK_CLEAN",
+    "WK_RUNTIME_MIGRATION_LEDGER=PASS (306)",
+    "WK_REAL_AUTH_AND_CAPABILITY=PASS",
+    "WK_SURAJ_DISCOVERED=47",
+    "WK_SURAJ_ACQUIRED=47",
+    "WK_SURAJ_DISCOVERED=46",
+    "WK_SURAJ_ACQUIRED=46",
+    "WK_BOUNDED_BATCHES=5",
+    "WK_NO_UNREVIEWED_CANONICAL_WRITES=PASS",
+    "WK_MOBILE_STABLE_LAYOUT=PASS",
+    "WK_DESKTOP_AND_MOBILE_PREVIEW=PASS",
+    "WK_EDGE_APPLY_HTTP=200",
+    "WK_SELECTED_RELEASE_ONLY=PASS",
+    "WK_DISCOGRAPHY_BROWSER_ACCEPTANCE=PASS",
+    "WK_DISCOGRAPHY_DISPOSABLE_CLEANUP=PASS",
+    "WK_EXACT_TESTED_CANDIDATE=PASS"
+  ]
+};
+const DISCOGRAPHY_SEAL_FILES = new Set([
+  "docs/engineering/replay-proofs/20261217090239_registry_discography_catalogue_batch_authority_v1.sql.json",
+  "docs/engineering/live-schema-baseline.json",
+  "scripts/control-plane/verify-offline-operator-replay-proof.mjs",
+  "test/control-plane/migration-replay-contract.test.ts",
+  "test/ui-browser/interaction-primitives.spec.ts"
+]);
+// The post-rehearsal CI fixture alone is reconciled to the tested discovery/acquisition contract.
+const DISCOGRAPHY_BROWSER_FIXTURE_SHA256="36719a129bf37de708f938509ae6f018f9332249b867b73df3319a13eb4178c5";
+function validateDiscographyOfflineProof({proof,migrationFile,migrationSha256,baseMainSha}){
+  const e=DISCOGRAPHY_EXPECTED, errors=[];
+  if(migrationFile!==e.migration_file||migrationSha256!==e.migration_sha256||baseMainSha!==e.base_main_sha)
+    errors.push("Discography exact migration/base mismatch");
+  for(const [key,value] of Object.entries(e)){
+    if(JSON.stringify(proof?.[key])!==JSON.stringify(value))
+      errors.push("Discography retained evidence mismatch: "+key);
+  }
+  if(Object.keys(proof??{}).some(key=>!Object.hasOwn(e,key)))
+    errors.push("Discography unexpected evidence field");
+  return errors;
+}
+
+export function validateDiscographyFrozenObjects({mergeBase,candidate}){
+  const e=DISCOGRAPHY_EXPECTED, errors=[];
+  if(mergeBase!==e.base_main_sha||candidate!==e.replay_candidate_head_sha)
+    return ["Discography frozen commit/base mismatch"];
+  const identity=git(["rev-list","--parents","-n","1",candidate],{allowFailure:true});
+  const tree=git(["rev-parse",candidate+"^{tree}"],{allowFailure:true});
+  if(identity.status!==0||identity.stdout.trim()!==candidate+" "+mergeBase||
+     tree.status!==0||tree.stdout.trim()!==e.replay_candidate_tree_sha)
+    errors.push("Discography frozen parent/tree mismatch");
+  const delta=git(["diff","--name-status",mergeBase,candidate,"--"],{allowFailure:true});
+  const expected=Object.keys(e.candidate_file_sha256).map(file=>(file===e.migration_file?"A":"M")+"\t"+file).sort();
+  if(delta.status!==0||JSON.stringify(delta.stdout.split(/\r?\n/).filter(Boolean).sort())!==JSON.stringify(expected))
+    errors.push("Discography frozen candidate inventory mismatch");
+  for(const [file,digest] of Object.entries(e.candidate_file_sha256)){
+    const original=spawnSync("git",["show",candidate+":"+file],{maxBuffer:32*1024*1024});
+    if(original.status!==0||createHash("sha256").update(original.stdout??Buffer.alloc(0)).digest("hex")!==digest)
+      errors.push("Discography frozen file mismatch: "+file);
+  }
+  const prior=spawnSync("git",["show",mergeBase+":src/types/database.types.ts"],{maxBuffer:32*1024*1024});
+  if(prior.status!==0||createHash("sha256").update(prior.stdout??Buffer.alloc(0)).digest("hex")!==e.prior_schema_types_sha256)
+    errors.push("Discography prior schema types mismatch");
+  return errors;
+}
+
+function validateDiscographyRepositoryDelta({changedActive,mergeBase,actualTypesSha256}){
+  const e=DISCOGRAPHY_EXPECTED, candidate=e.replay_candidate_head_sha;
+  const errors=validateDiscographyFrozenObjects({mergeBase,candidate});
+  if(JSON.stringify(changedActive.map(x=>[x.status,x.path]))!==JSON.stringify([["A",e.migration_file]]))
+    errors.push("Discography must bind exactly one added migration");
+  for(const [file,digest] of Object.entries(e.candidate_file_sha256)){
+    try {
+      if(createHash("sha256").update(readFileSync(file)).digest("hex")!==digest)
+        errors.push("Discography current candidate file mismatch: "+file);
+    } catch {
+      errors.push("Discography current candidate file missing: "+file);
+    }
+  }
+  if(actualTypesSha256!==e.schema_types_sha256)
+    errors.push("Discography schema types changed after acceptance");
+  try {
+    if(createHash("sha256").update(readFileSync("test/ui-browser/interaction-primitives.spec.ts")).digest("hex")!==DISCOGRAPHY_BROWSER_FIXTURE_SHA256)
+      errors.push("Discography post-acceptance browser fixture changed");
+  } catch {
+    errors.push("Discography post-acceptance browser fixture missing");
+  }
+  for(const args of [["diff","--name-only",candidate,"--"],["diff","--name-only",candidate,"HEAD","--"]]){
+    const drift=git(args,{allowFailure:true});
+    if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(file=>!DISCOGRAPHY_SEAL_FILES.has(file)))
+      errors.push("Discography accepted source changed after acceptance");
+  }
+  return errors;
+}
+
 export function validateOfflineOperatorReplayProof({
   proof,migrationFile,migrationSha256,baseMainSha,
 }){
+  if(migrationFile===DISCOGRAPHY_EXPECTED.migration_file||proof?.proof_profile===DISCOGRAPHY_EXPECTED.proof_profile)
+    return validateDiscographyOfflineProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===FIRST_PAINT_EXPECTED.migration_file||proof?.proof_profile===FIRST_PAINT_EXPECTED.proof_profile)
     return validateFirstPaintProof({proof,migrationFile,migrationSha256,baseMainSha});
   if(migrationFile===GEN12_OFFLINE_EXPECTED.migration_file||proof?.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile)
@@ -872,7 +1057,10 @@ export function validateOfflineOperatorReplayRepositoryState({
     errors.push("offline migration bytes changed after acceptance");
   const typesAtCandidate=git(["rev-parse",candidate+":src/types/database.types.ts"],{allowFailure:true});
   const typesAtHead=git(["hash-object","src/types/database.types.ts"],{allowFailure:true});
-  if(latest.proof_profile===FIRST_PAINT_EXPECTED.proof_profile){
+  if(latest.proof_profile===DISCOGRAPHY_EXPECTED.proof_profile){
+    errors.push(...validateDiscographyRepositoryDelta({changedActive,mergeBase,actualTypesSha256}));
+    if(typesAtCandidate.status!==0||typesAtHead.status!==0||typesAtCandidate.stdout.trim()!==typesAtHead.stdout.trim()) errors.push("Discography frozen types changed");
+  }else if(latest.proof_profile===FIRST_PAINT_EXPECTED.proof_profile){
     errors.push(...validateFirstPaintRepositoryDelta({changedActive,mergeBase,actualTypesSha256}));
     if(typesAtCandidate.status!==0 || typesAtHead.status!==0 || typesAtCandidate.stdout.trim()!==typesAtHead.stdout.trim()) errors.push("First-paint frozen types changed");
   }else if(latest.proof_profile===GEN12_OFFLINE_EXPECTED.proof_profile){

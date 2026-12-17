@@ -21379,6 +21379,14 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_validate_registry_discography_acquisition_v1: {
+        Args: {
+          p_album_ids: Json
+          p_artist_id: string
+          p_discovery_evidence_assertion_id: string
+        }
+        Returns: string
+      }
       admin_verify_registry_artist_enrichment_admission: {
         Args: { p_operation_id: string }
         Returns: {

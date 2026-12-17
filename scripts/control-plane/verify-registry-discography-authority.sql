@@ -998,3 +998,22 @@ begin
   end if;
 end
 $selected_scope_guard$;
+
+
+-- Catalogue authority uses the existing authenticated reviewer boundary.
+do $catalogue_batch_privileges$
+declare
+  v_signature text :=
+    'public.admin_validate_registry_discography_acquisition_v1(uuid,uuid,jsonb)';
+begin
+  if to_regprocedure(v_signature) is null
+     or not has_function_privilege('authenticated',v_signature,'EXECUTE')
+     or has_function_privilege('anon',v_signature,'EXECUTE')
+     or has_function_privilege('service_role',v_signature,'EXECUTE')
+  then
+    raise exception 'Discography catalogue acquisition privileges drifted';
+  end if;
+end
+$catalogue_batch_privileges$;
+
+select 'REGISTRY_DISCOGRAPHY_CATALOGUE_AUTHORITY_PASS' as status;

@@ -48,12 +48,32 @@ import {
   validateReporting1471OfflinePair,
   validateArtist1479OfflinePair,
   validateFirstPaintFrozenObjects,
+  validateDiscographyFrozenObjects,
   artist1479UnexpectedDrift,
 } from "../../scripts/control-plane/verify-offline-operator-replay-proof.mjs";
 
 describe(
   "migration replay contract",
   () => {
+    it("binds Discography local provider/browser acceptance to the exact source and receipt", () => {
+      const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261217090239_registry_discography_catalogue_batch_authority_v1.sql.json","utf8"));
+      const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+      expect(validateOfflineOperatorReplayProof(args)).toEqual([]);
+      for(const key of Object.keys(proof)){
+        const drift={...proof}; delete drift[key];
+        expect(validateOfflineOperatorReplayProof({...args,proof:drift}),key).not.toEqual([]);
+      }
+      for(const drift of [{provider_egress:false},{github_ci_claimed:true},{workflow_run_id:1},
+        {production_mutation:true},{hosted_browser_execution:true},{hosted_preview_used:true},
+        {hosted_schema_generator_format_parity:"PASS"},{first_catalogue_count:46},
+        {operator_reported_markers:[]},{schema_types_sha256:"0".repeat(64)},
+        {candidate_file_sha256:{}},{retained_evidence_sha256:{}}])
+        expect(validateOfflineOperatorReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
+      expect(validateOfflineOperatorReplayProof({...args,baseMainSha:"0".repeat(40)})).not.toEqual([]);
+      expect(validateOfflineOperatorReplayProof({...args,migrationSha256:"0".repeat(64)})).not.toEqual([]);
+      expect(validateDiscographyFrozenObjects({mergeBase:proof.base_main_sha,candidate:proof.replay_candidate_head_sha})).toEqual([]);
+      expect(validateDiscographyFrozenObjects({mergeBase:proof.base_main_sha,candidate:proof.base_main_sha})).not.toEqual([]);
+    });
     it("binds the first-paint replay to exact operator evidence, not hosted equality", () => {
       const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261216142117_wk_public_release_catalogue_first_v1.sql.json","utf8"));
       const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};

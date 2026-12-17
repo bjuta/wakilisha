@@ -6,6 +6,7 @@ import {
   fetchDiscographyProviderObservation,
   previewImmutableDiscographyEvidence,
   recordImmutableDiscographyEvidence,
+  validateDiscographyAcquisition,
 } from "./governedBroker.ts";
 import type { DiscographyApplySelection } from "./governedPlan.ts";
 
@@ -114,6 +115,129 @@ export async function handleGovernedDiscographyRequest(req: Request): Promise<Re
     if (!isUuid(artistId)) return json(req, { ok: false, error: "invalid_artist_id" }, 400);
 
     const mode = String(body.mode ?? "preview").trim();
+
+    if (mode === "discover") {
+      if (body.album_ids !== undefined) {
+        return json(req, {
+          ok: false,
+          error: "invalid_discovery_request",
+        }, 400);
+      }
+
+      const provider = await fetchDiscographyProviderObservation({
+        authorization: caller.authorization,
+        artistId,
+        discoveryOnly: true,
+      });
+
+      const discovery = provider.observation.discovery;
+
+      if (
+        !discovery ||
+        discovery.discovery_only !== true ||
+        discovery.discovery_exhausted !== true ||
+        !Array.isArray(discovery.pending_album_ids) ||
+        provider.observation.albums.length !== 0 ||
+        provider.observation.failed_album_ids.length !== 0
+      ) {
+        throw new Error("invalid_provider_discovery_response");
+      }
+
+      const evidence = await recordImmutableDiscographyEvidence({
+        db: caller.db,
+        artistId,
+        observation: provider.observation,
+        sourcePayloadFingerprint: provider.sourcePayloadFingerprint,
+      });
+
+      return json(req, {
+        ok: true,
+        mode: "discover",
+        storefront: provider.observation.storefront,
+        discovery,
+        evidence_assertion_id: evidence.evidenceAssertionId,
+        provider_source_payload_fingerprint:
+          evidence.providerSourcePayloadFingerprint,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+
+    if (mode === "acquire") {
+      const discoveryEvidenceAssertionId = String(
+        body.discovery_evidence_assertion_id ?? "",
+      ).trim();
+
+      if (!isUuid(discoveryEvidenceAssertionId)) {
+        return json(req, {
+          ok: false, error: "invalid_discovery_evidence_assertion_id",
+        }, 400);
+      }
+
+      const rawIds = body.album_ids;
+
+      if (
+        !Array.isArray(rawIds) ||
+        rawIds.length === 0 ||
+        rawIds.length > 25 ||
+        rawIds.some(
+          (id: unknown) => typeof id !== "string" || !/^[0-9]+$/.test(id),
+        ) ||
+        new Set(rawIds).size !== rawIds.length
+      ) {
+        return json(req, {
+          ok: false, error: "invalid_album_ids",
+        }, 400);
+      }
+
+      const requestedAlbumIds = [...rawIds].sort() as string[];
+
+      const storefront = await validateDiscographyAcquisition({
+        db: caller.db,
+        artistId,
+        discoveryEvidenceAssertionId,
+        albumIds: requestedAlbumIds,
+      });
+
+      const provider = await fetchDiscographyProviderObservation({
+        authorization: caller.authorization,
+        artistId,
+        albumIds: requestedAlbumIds,
+      });
+
+      if (provider.observation.storefront !== storefront) {
+        return json(req, {
+          ok: false, error: "discovery_storefront_changed",
+        }, 409);
+      }
+
+      const evidence = await recordImmutableDiscographyEvidence({
+        db: caller.db,
+        artistId,
+        observation: {
+          ...provider.observation,
+          discovery_evidence_assertion_id: discoveryEvidenceAssertionId,
+        },
+        sourcePayloadFingerprint: provider.sourcePayloadFingerprint,
+      });
+
+      const preview = await previewImmutableDiscographyEvidence({
+        db: caller.db,
+        evidenceAssertionId: evidence.evidenceAssertionId,
+      });
+
+      return json(req, {
+        ok: true,
+        mode: "acquire",
+        ...preview,
+        discovery_evidence_assertion_id: discoveryEvidenceAssertionId,
+        evidence_assertion_id: evidence.evidenceAssertionId,
+        provider_source_payload_fingerprint:
+          evidence.providerSourcePayloadFingerprint,
+        requested_album_ids: requestedAlbumIds,
+        failed_album_ids: provider.observation.failed_album_ids,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
 
     if (mode === "preview") {
       if (
@@ -230,6 +354,13 @@ export async function handleGovernedDiscographyRequest(req: Request): Promise<Re
       duration_ms: Date.now() - startedAt,
     }, error instanceof DiscographyRpcError && error.pgCode === "PT409"
       ? 409
+      : error instanceof DiscographyRpcError
+      ? ({
+          "42501": 403,
+          "22023": 400,
+          "22P02": 400,
+          P0002: 404,
+        } as Record<string, number>)[error.pgCode] ?? statusForError(message)
       : statusForError(message));
   }
 }

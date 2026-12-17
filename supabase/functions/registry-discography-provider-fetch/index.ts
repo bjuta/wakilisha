@@ -18,6 +18,8 @@ const SEARCH_PAGE_SIZE = 25;
 const DISCOVERY_SAFETY_LIMIT = 1000;
 const TARGETED_FETCH_LIMIT = 25;
 const ALBUM_FETCH_CONCURRENCY = 4;
+const DISCOVERY_PAGE_LIMIT = 200;
+const RELATIONSHIP_PAGE_LIMIT = 100;
 
 function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("Origin") ?? "";
@@ -151,10 +153,32 @@ type AppleAlbum = {
     recordLabel?: string;
   };
   relationships?: {
-    tracks?: { data?: AppleTrack[] };
-    artists?: { data?: Array<{ id: string; attributes?: { name?: string; url?: string } }> };
+    tracks?: AppleRelationship<AppleTrack>;
+    artists?: AppleRelationship<AppleArtist>;
   };
 };
+
+type AppleArtist = {
+  id: string;
+  attributes?: { name?: string; url?: string };
+};
+
+type AppleRelationship<T> = {
+  data?: T[];
+  next?: string;
+};
+
+function appleContinuation(cursor: string, expectedPath: string): URL {
+  const url = new URL(cursor, "https://api.music.apple.com");
+  if (
+    url.origin !== "https://api.music.apple.com" ||
+    url.pathname !== expectedPath ||
+    url.username || url.password || url.hash
+  ) {
+    throw new Error("Invalid Apple Music continuation.");
+  }
+  return url;
+}
 
 async function searchAlbumIds(
   token: string,
@@ -162,19 +186,32 @@ async function searchAlbumIds(
   artistName: string,
 ): Promise<{ ids: string[]; exhausted: boolean }> {
   const ids: string[] = [];
-  let offset = 0;
-  let exhausted = false;
+  const uniqueIds = new Set<string>();
+  const seenPages = new Set<string>();
+  const path = `/v1/catalog/${storefront}/search`;
+  const first = new URL(`https://api.music.apple.com${path}`);
 
-  while (ids.length < DISCOVERY_SAFETY_LIMIT) {
-    const url = new URL(`https://api.music.apple.com/v1/catalog/${storefront}/search`);
-    url.searchParams.set("term", artistName);
-    url.searchParams.set("types", "albums");
-    url.searchParams.set("limit", String(SEARCH_PAGE_SIZE));
-    url.searchParams.set("offset", String(offset));
+  first.searchParams.set("term", artistName);
+  first.searchParams.set("types", "albums");
+  first.searchParams.set("limit", String(SEARCH_PAGE_SIZE));
 
-    const response = await fetch(url, {
+  let next: URL | null = first;
+
+  while (next) {
+    if (
+      seenPages.size >= DISCOVERY_PAGE_LIMIT ||
+      seenPages.has(next.href)
+    ) {
+      return { ids, exhausted: false };
+    }
+
+    seenPages.add(next.href);
+
+    const response = await fetch(next, {
       headers: { Authorization: `Bearer ${token}` },
+      redirect: "error",
     });
+
     if (!response.ok) {
       throw new Error(`Apple Music search failed (${response.status}).`);
     }
@@ -183,47 +220,167 @@ async function searchAlbumIds(
       results?: {
         albums?: {
           data?: Array<{ id: string; attributes?: { artistName?: string } }>;
+          next?: string;
         };
       };
     };
-    const rows = payload.results?.albums?.data ?? [];
 
-    if (!rows.length) {
-      exhausted = true;
-      break;
+    if (!payload.results) {
+      throw new Error("Apple Music returned an invalid search response.");
     }
 
-    for (const row of rows) {
-      if (
-        albumArtistCreditIncludesArtist(
-          String(row.attributes?.artistName ?? ""),
-          artistName,
-        )
-      ) {
-        ids.push(row.id);
+    const result = payload.results.albums;
+    if (!result && seenPages.size === 1) {
+      return { ids, exhausted: true };
+    }
+    if (!result || !Array.isArray(result.data)) {
+      throw new Error("Apple Music returned incomplete search results.");
+    }
+
+    for (const row of result.data) {
+      if (!albumArtistCreditIncludesArtist(
+        String(row.attributes?.artistName ?? ""),
+        artistName,
+      )) continue;
+
+      if (!/^[0-9]+$/.test(row.id)) {
+        throw new Error("Apple Music returned an invalid Release identity.");
       }
-      if (ids.length >= DISCOVERY_SAFETY_LIMIT) break;
+      if (uniqueIds.has(row.id)) continue;
+
+      if (ids.length === DISCOVERY_SAFETY_LIMIT) {
+        return { ids, exhausted: false };
+      }
+
+      uniqueIds.add(row.id);
+      ids.push(row.id);
     }
 
-    offset += rows.length;
-    if (rows.length < SEARCH_PAGE_SIZE) {
-      exhausted = true;
-      break;
+    next = result.next
+      ? appleContinuation(result.next, path)
+      : null;
+  }
+
+  return { ids, exhausted: true };
+}
+
+async function fetchCompleteRelationship<T extends { id: string }>(
+  token: string,
+  path: string,
+  initial?: AppleRelationship<T>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  const seenIds = new Set<string>();
+  const seenPages = new Set<string>();
+
+  function addPage(page: AppleRelationship<T>) {
+    if (!Array.isArray(page.data)) {
+      throw new Error("Invalid Apple Music relationship.");
+    }
+
+    for (const row of page.data) {
+      if (!row.id || seenIds.has(row.id)) {
+        throw new Error("Invalid or duplicate relationship identity.");
+      }
+      seenIds.add(row.id);
+      rows.push(row);
     }
   }
 
-  return {
-    ids: [...new Set(ids)],
-    exhausted,
-  };
+  let next: URL | null;
+
+  if (initial && Array.isArray(initial.data)) {
+    addPage(initial);
+    next = initial.next
+      ? appleContinuation(initial.next, path)
+      : null;
+  } else {
+    next = appleContinuation(path, path);
+  }
+
+  while (next) {
+    if (
+      seenPages.size >= RELATIONSHIP_PAGE_LIMIT ||
+      seenPages.has(next.href)
+    ) {
+      throw new Error("Apple Music relationship was not exhausted.");
+    }
+    seenPages.add(next.href);
+
+    const response = await fetch(next, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "error",
+    });
+
+    if (!response.ok) {
+      throw new Error("Apple Music relationship retrieval failed.");
+    }
+
+    const page = await response.json() as AppleRelationship<T>;
+    addPage(page);
+
+    next = page.next
+      ? appleContinuation(page.next, path)
+      : null;
+  }
+
+  return rows;
 }
 
-async function fetchAlbum(token: string, storefront: string, albumId: string): Promise<AppleAlbum | null> {
-  const url = `https://api.music.apple.com/v1/catalog/${storefront}/albums/${encodeURIComponent(albumId)}?include=tracks,artists`;
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+async function fetchAlbum(
+  token: string,
+  storefront: string,
+  albumId: string,
+): Promise<AppleAlbum | null> {
+  const path = `/v1/catalog/${storefront}/albums/${encodeURIComponent(albumId)}`;
+  const url = `https://api.music.apple.com${path}?include=tracks,artists`;
+
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+  });
+
   if (!response.ok) return null;
+
   const payload = await response.json() as { data?: AppleAlbum[] };
-  return payload.data?.[0] ?? null;
+  const album = payload.data?.[0];
+
+  if (!album || album.id !== albumId || !album.attributes?.name?.trim()) {
+    return null;
+  }
+
+  const initialArtists = album.relationships?.artists;
+  const artistsWithAttributes = initialArtists?.data?.every(
+    (artist) => Boolean(artist.attributes?.name?.trim()),
+  ) ? initialArtists : undefined;
+
+  const [tracks, artists] = await Promise.all([
+    fetchCompleteRelationship<AppleTrack>(
+      token, `${path}/tracks`, album.relationships?.tracks,
+    ),
+    fetchCompleteRelationship<AppleArtist>(
+      token, `${path}/artists`, artistsWithAttributes,
+    ),
+  ]);
+
+  const expectedTrackCount = album.attributes.trackCount;
+
+  if (
+    tracks.length === 0 ||
+    tracks.some((track) => !track.attributes?.name?.trim()) ||
+    artists.some((artist) => !artist.attributes?.name?.trim()) ||
+    (expectedTrackCount !== undefined &&
+      expectedTrackCount !== tracks.length)
+  ) {
+    return null;
+  }
+
+  album.relationships = {
+    tracks: { data: tracks },
+    artists: { data: artists },
+  };
+
+  return album;
 }
 
 async function fetchAlbums(
@@ -240,7 +397,7 @@ async function fetchAlbums(
       if (!id) break;
       try {
         const album = await fetchAlbum(token, storefront, id);
-        if (album) albums.push(album);
+        if (album?.id === id) albums.push(album);
         else failed.push(id);
       } catch {
         failed.push(id);
@@ -270,7 +427,7 @@ Deno.serve(async (req: Request) => {
   );
   if (capabilityError || canManage !== true) return json(req, { ok: false, error: "forbidden" }, 403);
 
-  let body: { artist_id?: string; album_ids?: string[]; limit?: number };
+  let body: { artist_id?: string; album_ids?: string[]; limit?: number; discovery_only?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -309,14 +466,40 @@ Deno.serve(async (req: Request) => {
     return json(req, { ok: false, error: "apple_music_token_failed", detail: error instanceof Error ? error.message : String(error) }, 502);
   }
 
+  const discoveryOnly = body.discovery_only === true;
+
+  if (
+    (body.discovery_only !== undefined &&
+      typeof body.discovery_only !== "boolean") ||
+    (body.album_ids !== undefined &&
+      !Array.isArray(body.album_ids)) ||
+    (discoveryOnly && body.album_ids !== undefined)
+  ) {
+    return json(req, {
+      ok: false,
+      error: "invalid_discovery_request",
+    }, 400);
+  }
+
   const requestedIds = Array.isArray(body.album_ids)
     ? [...new Set(
       body.album_ids
         .map(String)
         .map((value) => value.trim())
         .filter(Boolean),
-    )].slice(0, TARGETED_FETCH_LIMIT)
+    )]
     : [];
+
+  if (
+    (body.album_ids !== undefined && requestedIds.length === 0) ||
+    requestedIds.length > TARGETED_FETCH_LIMIT ||
+    requestedIds.some((id) => !/^[0-9]+$/.test(id))
+  ) {
+    return json(req, {
+      ok: false,
+      error: "invalid_album_ids",
+    }, 400);
+  }
 
   let discoveredAlbumIds: string[] = [];
   let skippedExistingAlbumIds: string[] = [];
@@ -364,6 +547,20 @@ Deno.serve(async (req: Request) => {
     );
   } else {
     discoveredAlbumIds = requestedIds;
+  }
+
+  if (!discoveryOnly && albumIdsToFetch.length > TARGETED_FETCH_LIMIT) {
+    return json(req, {
+      ok: false,
+      error: "catalogue_discovery_required",
+      detail: "Catalogue discovery required before acquiring these Releases.",
+    }, 409);
+  }
+
+  const pendingAlbumIds = [...albumIdsToFetch];
+
+  if (discoveryOnly) {
+    albumIdsToFetch = [];
   }
 
   const fetched = await fetchAlbums(
@@ -429,12 +626,21 @@ Deno.serve(async (req: Request) => {
       display_name: String(artist.display_name),
     },
     albums,
-    failed_album_ids: fetched.failed.sort(),
+    failed_album_ids: sortedStrings([
+      ...fetched.failed,
+      ...albumIdsToFetch.filter(
+        (id) => !albums.some((album) => album.apple_music_id === id),
+      ),
+    ]),
     discovery: {
       discovered_album_ids: discoveredAlbumIds.sort(),
       skipped_existing_album_ids: skippedExistingAlbumIds.sort(),
       fetched_album_ids: albumIdsToFetch.sort(),
       targeted: requestedIds.length > 0,
+      ...(discoveryOnly ? {
+        discovery_only: true,
+        pending_album_ids: pendingAlbumIds.sort(),
+      } : {}),
       discovery_exhausted: discoveryExhausted,
       search_page_size: SEARCH_PAGE_SIZE,
       discovery_safety_limit: DISCOVERY_SAFETY_LIMIT,
