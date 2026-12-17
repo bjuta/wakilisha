@@ -20,12 +20,12 @@ select
  e.assertion_fingerprint as "evidenceFingerprint",
  e.source_payload_fingerprint as "sourcePayloadFingerprint",
  e.source_use_basis as "sourceUseBasis", e.lineage_key as "lineageKey",
- e.observed_at as "observationTime", e.created_at as "recordedAt",
+ e.observed_at::text as "observationTime", e.created_at::text as "recordedAt",
  l.relation_type as "receiptRelationType", l.authority_schema as "receiptAuthoritySchema",
  l.authority_object_type as "receiptAuthorityObjectType", l.authority_id as "receiptAuthorityId",
  l.workspace_id as "receiptWorkspaceId", l.case_id as "receiptCaseId",
  l.authority_fingerprint as "receiptAuthorityFingerprint",
- statement_timestamp() as "nowIso",
+ statement_timestamp()::text as "nowIso",
  d.id as "determinationEventId", d.revision as "determinationRevision",
  d.state as "determinationState"
 from mizizi_private.cases c
