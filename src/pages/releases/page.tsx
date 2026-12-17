@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { currentCatalogueScope } from "@/services/publicContent/firstCatalogue";
@@ -21,9 +21,7 @@ import {
 } from "@/services/cultureContext/releaseAdapters";
 import { WkSelect } from "@/components/design-system/primitives/Select";
 
-
-const AlbumModal = lazy(() => import("@/components/design-system/releases/AlbumModal").then(module => ({ default: module.AlbumModal })));
-
+type AlbumPreview = typeof import("@/components/design-system/releases/AlbumModal").AlbumModal;
 type Release = PublicRelease;
 type SortKey = "newest" | "updated" | "artist" | "title";
 type ReleaseTypeFilter = "All" | "Single" | "EP" | "Album";
@@ -57,6 +55,8 @@ export default function Releases() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [pagination, setPagination] = useState({key: "", limit: INITIAL_LIMIT});
 
+  const [AlbumModal, setAlbumModal] = useState<AlbumPreview | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [modalRelease, setModalRelease] = useState<Release | null>(null);
   const [modalReleaseDetail, setModalReleaseDetail] = useState<ModalRelease | null>(null);
 
@@ -130,6 +130,17 @@ export default function Releases() {
     artistFilter: artistFilter === ALL ? undefined : artistFilter,
     search: debouncedSearch || undefined, sortKey,
   }), [catalogue, limit, typeFilter, yearFilter, artistFilter, debouncedSearch, sortKey]);
+
+  useEffect(() => {
+    if (!modalRelease || AlbumModal) return;
+    let cancelled = false;
+    import("@/components/design-system/releases/AlbumModal").then(({ AlbumModal: Preview }) => {
+      if (!cancelled) setAlbumModal(() => Preview);
+    }).catch(() => {
+      if (!cancelled) setPreviewFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [modalRelease, AlbumModal]);
 
   useEffect(() => {
     if (!modalRelease) {
@@ -252,7 +263,13 @@ export default function Releases() {
                   <ReleaseArtworkCard
                     key={release.id}
                     release={release}
-                    onPreview={setModalRelease}
+                    previewPending={!AlbumModal && modalRelease?.id === release.id}
+                    previewFailed={previewFailed && modalRelease?.id === release.id}
+                    onPreview={() => {
+                      setModalReleaseDetail(null);
+                      setPreviewFailed(false);
+                      setModalRelease(current => current?.id === release.id ? null : release);
+                    }}
                   />
                 ))}
               </div>
@@ -276,27 +293,32 @@ export default function Releases() {
         </section>
       </div>
 
-      {modalRelease && <Suspense fallback={<div role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"><div className="rounded-lg bg-[var(--wk-surface)] p-5 text-[var(--wk-text)]">Loading release details… <button type="button" className="ml-3 underline" onClick={() => { setModalRelease(null); setModalReleaseDetail(null); }}>Cancel</button></div></div>}>
-      <AlbumModal
-        open={Boolean(modalRelease)}
-        release={modalReleaseDetail || (modalRelease ? {
-          slug: modalRelease.slug,
-          title: modalRelease.title,
-          artist: modalRelease.artist,
-          releaseType: modalRelease.releaseType,
-          year: modalRelease.year,
-          labelName: modalRelease.labelName,
-          artworkUrl: modalRelease.artworkUrl,
-          trackCount: modalRelease.trackCount,
-        } : null)}
-        onClose={() => { setModalRelease(null); setModalReleaseDetail(null); }}
-      />
-      </Suspense>}
+      {modalRelease && AlbumModal && (
+        <AlbumModal
+          open
+          release={modalReleaseDetail || {
+            slug: modalRelease.slug,
+            title: modalRelease.title,
+            artist: modalRelease.artist,
+            releaseType: modalRelease.releaseType,
+            year: modalRelease.year,
+            labelName: modalRelease.labelName,
+            artworkUrl: modalRelease.artworkUrl,
+            trackCount: modalRelease.trackCount,
+          }}
+          onClose={() => { setModalRelease(null); setModalReleaseDetail(null); }}
+        />
+      )}
     </main>
   );
 }
 
-function ReleaseArtworkCard({ release, onPreview }: { release: Release; onPreview: (release: Release) => void }) {
+function ReleaseArtworkCard({ release, onPreview, previewPending, previewFailed }: {
+  release: Release;
+  onPreview: () => void;
+  previewPending: boolean;
+  previewFailed: boolean;
+}) {
   const displayYear = yearValue(release.year);
   const typeLabel = release.releaseType || "Release";
   const href = releaseUrl(release);
@@ -320,12 +342,17 @@ function ReleaseArtworkCard({ release, onPreview }: { release: Release; onPrevie
         )}
       </Link>
         {release.trackCount > 1 && (
-          <button type="button" aria-label={`Look inside ${release.title}`} onClick={() => onPreview(release)} className="absolute left-2.5 bottom-2.5 inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-full bg-black/80 px-2.5 text-white hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
-            <WkIcon name="Eye" size={15} /><span className="sr-only">Look Inside</span>
+          <button type="button" aria-label={previewPending ? `Close preview of ${release.title}` : `Look inside ${release.title}`} onClick={onPreview} className="absolute left-2.5 bottom-2.5 inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-full bg-black/80 px-2.5 text-white hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+            {previewPending ? "×" : <WkIcon name="Eye" size={15} />}
           </button>
         )}
       </div>
 
+      {previewPending && (
+        <p role="status" className="mb-1 text-xs text-[var(--wk-text-muted)]">
+          {previewFailed ? <>Preview unavailable. <Link className="underline" to={href}>Open release</Link></> : "Loading preview…"}
+        </p>
+      )}
       <Link to={href} className="text-[13px] font-extrabold text-[var(--wk-text)] group-hover:text-[var(--wk-brand)] transition-colors leading-tight truncate">
         {release.title}
       </Link>

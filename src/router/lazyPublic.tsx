@@ -1,8 +1,17 @@
 import { lazy } from "react";
 import { warmFirstCatalogue } from "@/services/publicContent/firstCatalogue";
 
-// Direct collection visits can start the read before the lazy route resolves.
-if (typeof window !== "undefined" && /^\/releases\/?$/.test(window.location.pathname)) warmFirstCatalogue();
+function loadReleasesPage() {
+  warmFirstCatalogue();
+  return import("../pages/releases/page");
+}
+
+// On direct visits, start both requests before React resolves the route.
+let directReleases: ReturnType<typeof loadReleasesPage> | undefined;
+if (typeof window !== "undefined" && /^\/releases\/?$/.test(window.location.pathname)) {
+  directReleases = loadReleasesPage();
+  void directReleases.catch(() => { directReleases = undefined; });
+}
 
 export const NotFound = lazy(
   () => import("../pages/NotFound"),
@@ -133,10 +142,7 @@ export const ArtistUpdatePage = lazy(
   () => import("../pages/artists/update/page"),
 );
 
-export const Releases = lazy(() => {
-  warmFirstCatalogue();
-  return import("../pages/releases/page");
-});
+export const Releases = lazy(() => directReleases ?? loadReleasesPage());
 
 export const ReleaseDetail = lazy(
   () => import("../pages/releases/detail/page"),

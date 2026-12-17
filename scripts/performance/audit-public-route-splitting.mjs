@@ -126,13 +126,21 @@ const directLazyImports = [
   ),
 ].map((match) => match[1]);
 
-// Releases retains a lazy import while warming its first-page acquisition.
-// Count only this exact authorised wrapper, not arbitrary eager imports.
-const warmedReleases = [...lazyPublic.matchAll(/export const Releases = lazy\(\(\) => \{\s*warmFirstCatalogue\(\);\s*return import\("\.\.\/pages\/releases\/page"\);\s*\}\);/g)];
-if (warmedReleases.length !== 1 || directLazyImports.includes("../pages/releases/page")) {
-  fail("expected exactly one lazy Releases acquisition wrapper");
+// One dynamic import shared by the direct visit and in-app navigation.
+const releasesPath = "../pages/releases/page";
+const releasesLoader = /function loadReleasesPage\(\) \{\s*warmFirstCatalogue\(\);\s*return import\("\.\.\/pages\/releases\/page"\);\s*\}/;
+const directVisit = String.raw`if (typeof window !== "undefined" && /^\/releases\/?$/.test(window.location.pathname)) {`;
+if (
+  !releasesLoader.test(lazyPublic) ||
+  !lazyPublic.includes(directVisit + "\n  directReleases = loadReleasesPage();") ||
+  !lazyPublic.includes("export const Releases = lazy(() => directReleases ?? loadReleasesPage());") ||
+  [...lazyPublic.matchAll(/["']\.\.\/pages\/releases\/page["']/g)].length !== 1 ||
+  [...lazyPublic.matchAll(/\bloadReleasesPage\(\)/g)].length !== 3 ||
+  directLazyImports.includes(releasesPath)
+) {
+  fail("expected one shared lazy Releases import warmed only on direct collection visits");
 }
-directLazyImports.push("../pages/releases/page");
+directLazyImports.push(releasesPath);
 
 /*
  * The accepted authority was 51 direct lazy public imports.
