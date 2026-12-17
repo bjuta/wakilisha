@@ -50,9 +50,9 @@ const READ = `select mizizi_private.read_recording_research_lead_v1(
 const OPEN = `select mizizi_private.open_recording_research_case_v1(
   $1::uuid,$2::uuid,$3::uuid,$4::integer,$5::text
 ) as case_id`;
-const CASE = `select revision from mizizi_private.cases
-  where id=$1::uuid and workspace_id=$2::uuid and subject_type='recording'
-  and subject_id=$3::uuid and current_stage='research'`;
+const CASE = `select mizizi_private.read_recording_research_case_revision_v1(
+  $1::uuid,$2::uuid,$3::uuid
+) as revision`;
 const WRITE = `select mizizi_private.record_recording_research_evidence_v1(
   $1::uuid,$2::uuid,$3::integer,$4::uuid,$5::uuid,$6::integer,
   $7::text,$8::jsonb,$9::text,$10::text,$11::text,$12::text,
