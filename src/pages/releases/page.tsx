@@ -1,8 +1,7 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { currentCatalogueScope } from "@/services/publicContent/firstCatalogue";
-import { AlbumModal } from "@/components/design-system/releases/AlbumModal";
 import type { ModalRelease } from "@/components/design-system/releases/AlbumModal";
 import { WkIcon } from "@/components/design-system/Icon";
 import {
@@ -22,6 +21,8 @@ import {
 } from "@/services/cultureContext/releaseAdapters";
 import { WkSelect } from "@/components/design-system/primitives/Select";
 
+
+const AlbumModal = lazy(() => import("@/components/design-system/releases/AlbumModal").then(module => ({ default: module.AlbumModal })));
 
 type Release = PublicRelease;
 type SortKey = "newest" | "updated" | "artist" | "title";
@@ -275,6 +276,7 @@ export default function Releases() {
         </section>
       </div>
 
+      {modalRelease && <Suspense fallback={<div role="status" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"><div className="rounded-lg bg-[var(--wk-surface)] p-5 text-[var(--wk-text)]">Loading release details… <button type="button" className="ml-3 underline" onClick={() => { setModalRelease(null); setModalReleaseDetail(null); }}>Cancel</button></div></div>}>
       <AlbumModal
         open={Boolean(modalRelease)}
         release={modalReleaseDetail || (modalRelease ? {
@@ -289,6 +291,7 @@ export default function Releases() {
         } : null)}
         onClose={() => { setModalRelease(null); setModalReleaseDetail(null); }}
       />
+      </Suspense>}
     </main>
   );
 }
