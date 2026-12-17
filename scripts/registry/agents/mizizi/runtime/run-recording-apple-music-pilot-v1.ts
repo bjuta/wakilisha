@@ -162,7 +162,8 @@ export async function runRecordingAppleMusicPilotV1(
     throw new Error("MIZIZI_RECORDING_PILOT_JIT_LOGIN_REQUIRED");
   const vals=[v.workspaceId,v.recordingId,v.determinationEventId,v.determinationRevision];
   const lead=parseLead(rowOf(await query(READ,vals),"lead"),v);
-  const observation=parseAppleMusicSongV1(await fetchSong(lead.id),lead.id);
+  const providerResponse=await fetchSong(lead.id);
+  const observation=parseAppleMusicSongV1(providerResponse,lead.id);
   const matched={title:norm(observation.title)===norm(lead.title),
     artist:norm(observation.artist)===norm(lead.artist)};
   const status=matched.title&&matched.artist?"candidate_observed":"identity_conflict";
@@ -179,7 +180,7 @@ export async function runRecordingAppleMusicPilotV1(
   if (!Number.isFinite(Date.parse(observedAt)) ||
       Date.parse(observedAt)>Date.now()+60_000)
     throw new TypeError("MIZIZI_RECORDING_INVALID_OBSERVATION_CLOCK");
-  const sourceFingerprint=SHA({objectId:lead.id,territory:"KE",observation});
+  const sourceFingerprint=SHA(providerResponse);
   const claim={
     ...observation,
     identity_status:"pending_independent_review",
