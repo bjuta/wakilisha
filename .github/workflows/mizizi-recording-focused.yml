@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/mizizi-recording-focused.yml"
+      - "package.json"
       - "scripts/registry/agents/mizizi/runtime/recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/run-recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
