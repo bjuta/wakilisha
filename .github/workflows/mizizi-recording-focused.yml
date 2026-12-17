@@ -72,7 +72,7 @@ jobs:
           docker ps --format 'container={{.Names}} status={{.Status}}'
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' || true)"
           test -n "$DB"
-          test "$(printf '%s\\n' "$DB" | wc -l | tr -d ' ')" = 1
+          test "$(echo "$DB" | wc -l | tr -d ' ')" = 1
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
       - name: Destroy local containers and volumes
         if: always()
