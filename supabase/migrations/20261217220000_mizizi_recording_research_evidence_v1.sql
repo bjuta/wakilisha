@@ -280,6 +280,33 @@ end
 $fn$;
 
 
+
+-- A single bound revision number, not broad SELECT on MIZIZI case tables.
+create function mizizi_private.read_recording_research_case_revision_v1(
+  p_case_id uuid, p_workspace_id uuid, p_recording_id uuid
+) returns integer language plpgsql stable security definer
+set search_path = pg_catalog
+as $fn$
+declare v_revision integer;
+begin
+  perform mizizi_private.assert_executor_v1();
+  if session_user <> 'mizizi_executor' then
+    raise exception 'Recording case revision requires JIT MIZIZI executor'
+      using errcode='42501';
+  end if;
+  select c.revision into v_revision from mizizi_private.cases c
+    where c.id=p_case_id and c.workspace_id=p_workspace_id
+      and c.subject_type='recording' and c.subject_id=p_recording_id
+      and c.claim_family_key='recording_research'
+      and c.case_state in ('open','in_progress')
+      and c.current_stage='research';
+  if v_revision is null then
+    raise exception 'Recording case not current for research' using errcode='55000';
+  end if;
+  return v_revision;
+end
+$fn$;
+
 -- Narrow, read-only lead lookup for the already approved MIZIZI JIT role.
 -- Never exports receipt IDs, ranking, source scores or private evidence bodies.
 create function mizizi_private.read_recording_research_lead_v1(
@@ -346,6 +373,7 @@ end
 $fn$;
 
 revoke all on function
+  mizizi_private.read_recording_research_case_revision_v1(uuid,uuid,uuid),
   mizizi_private.read_recording_research_lead_v1(uuid,uuid,uuid,integer),
   mizizi_private.open_recording_research_case_v1(uuid,uuid,uuid,integer,text),
   mizizi_private.record_recording_research_evidence_v1(
