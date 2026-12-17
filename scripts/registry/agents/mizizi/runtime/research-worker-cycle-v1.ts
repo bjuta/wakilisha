@@ -78,6 +78,21 @@ function boundedSourceRef(value:unknown):boolean{
  return typeof value==="string"&&value.trim()===value&&value.length>=8&&value.length<=512&&
    !/[\u0000-\u001f]/.test(value);
 }
+/** Shared private-research checks. Call only on independently verified receipts. */
+export function isCurrentResearchSourceV1(
+ job:ResearchJobV1,source:Readonly<Record<string,unknown>>,nowMs:number,
+):boolean{
+   const observedMs=Date.parse(String(source.observedAt));
+   const validUntilMs=source.validUntil===null?null:Date.parse(String(source.validUntil));
+   return uuid(source.caseId)===job.caseId&&uuid(source.workspaceId)===job.workspaceId&&
+      SOURCE_USE.has(String(source.sourceUseBasis))&&source.privateResearchAllowed===true&&
+      boundedSourceRef(source.permissionAuthorityRef)&&boundedSourceRef(source.sourceOriginRef)&&
+      boundedSourceRef(source.lineageKey)&&typeof source.sourcePayloadFingerprint==="string"&&
+      SOURCE_SHA256.test(source.sourcePayloadFingerprint)&&Number.isFinite(nowMs)&&
+      Number.isFinite(observedMs)&&observedMs<=nowMs&&
+      (validUntilMs===null||(Number.isFinite(validUntilMs)&&validUntilMs>nowMs))&&
+      source.revokedAt===null;
+}
 /** Fail closed on missing source rights, unknown lineage, revocation or drift.
  * This validates a trusted verifier's receipt shape, not source independence
  * or the underlying legal permission: those remain external authorities. */
@@ -94,20 +109,7 @@ async function assertVerifiedSourceAuthority(
  for(const raw of records){
    const source=record(raw);
    const id=uuid(source.sourceId);
-   const observedMs=Date.parse(String(source.observedAt));
-   const validUntilMs=source.validUntil===null?null:Date.parse(String(source.validUntil));
-   if(!refs.includes(id)||received.has(id)||
-      uuid(source.caseId)!==job.caseId||uuid(source.workspaceId)!==job.workspaceId||
-      !SOURCE_USE.has(String(source.sourceUseBasis))||
-      source.privateResearchAllowed!==true||
-      !boundedSourceRef(source.permissionAuthorityRef)||
-      !boundedSourceRef(source.sourceOriginRef)||
-      !boundedSourceRef(source.lineageKey)||
-      typeof source.sourcePayloadFingerprint!=="string"||
-      !SOURCE_SHA256.test(source.sourcePayloadFingerprint)||
-      !Number.isFinite(observedMs)||observedMs>nowMs||
-      (validUntilMs!==null&&(!Number.isFinite(validUntilMs)||validUntilMs<=nowMs))||
-      source.revokedAt!==null)
+   if(!refs.includes(id)||received.has(id)||!isCurrentResearchSourceV1(job,source,nowMs))
      throw new TypeError("MIZIZI_WORKER_SOURCE_PROVENANCE_UNVERIFIED");
    received.add(id);
  }
