@@ -347,7 +347,16 @@ test("Discography selected-only drawer Clear all and Apply omits every unselecte
   const artistId = "10b940ff-3382-42b3-a81b-a30e4028297d";
   const albumId = "9901416999";
   const unselectedAlbumId = "9901416996";
-  const evidence = "acf1b963-9e3e-4dbb-9c61-3fd85e6af339";
+  const laterAlbumId = "9901417999";
+  const discoveryEvidence = "acf1b963-9e3e-4dbb-9c61-3fd85e6af339";
+  const batchEvidence = [
+    "acf1b963-9e3e-4dbb-9c61-3fd85e6af340",
+    "acf1b963-9e3e-4dbb-9c61-3fd85e6af341",
+    "acf1b963-9e3e-4dbb-9c61-3fd85e6af342",
+  ];
+  const ids = [albumId, unselectedAlbumId, ...Array.from({ length: 23 }, (_, i) => String(9901417100 + i)), laterAlbumId];
+  const discovered: Array<Record<string, unknown>> = [];
+  const acquired: Array<Record<string, unknown>> = [];
   const applied: Array<Record<string, unknown>> = [];
   const cors = {
     "access-control-allow-origin": "*",
@@ -377,22 +386,64 @@ test("Discography selected-only drawer Clear all and Apply omits every unselecte
       return;
     }
     const request = route.request().postDataJSON() as Record<string, unknown>;
-    if (request.mode === "preview") {
+    if (request.mode === "discover") {
+      discovered.push(request);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         headers: cors,
         body: JSON.stringify({
           ok: true,
-          mode: "preview",
+          mode: "discover",
+          storefront: "ke",
+          evidence_assertion_id: discoveryEvidence,
+          provider_source_payload_fingerprint: "a".repeat(64),
+          discovery: {
+            discovery_only: true,
+            discovery_exhausted: true,
+            discovered_album_ids: ids,
+            skipped_existing_album_ids: [],
+            pending_album_ids: ids,
+          },
+          duration_ms: 12,
+        }),
+      });
+      return;
+    }
+    if (request.mode === "acquire") {
+      const batch = acquired.length;
+      const expected = ids.slice(batch * 10, (batch + 1) * 10);
+      expect(request).toMatchObject({
+        artist_id: artistId,
+        mode: "acquire",
+        discovery_evidence_assertion_id: discoveryEvidence,
+        album_ids: expected,
+      });
+      expect(expected.length).toBeGreaterThan(0);
+      expect(request.album_ids).toEqual(expected);
+      acquired.push(request);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify({
+          ok: true,
+          mode: "acquire",
           artist: { id: artistId, slug: "wk-selected-preview-artist", name: "WK Selected Preview Artist" },
           storefront: "ke",
-          albums_searched: 2,
-          albums_fetched: 2,
+          albums_searched: expected.length,
+          albums_fetched: expected.length,
           albums_failed: [],
-          albums: [album(albumId, "Selected Preview Single"), album(unselectedAlbumId, "Untouched Preview Single")],
-          evidence_assertion_id: evidence,
-          provider_source_payload_fingerprint: "a".repeat(64),
+          albums: expected.map(id => album(id,
+            id === albumId ? "Selected Preview Single" :
+            id === unselectedAlbumId ? "Untouched Preview Single" :
+            id === laterAlbumId ? "Later Preview Single" : `Catalogue Single ${id}`
+          )),
+          discovery_evidence_assertion_id: discoveryEvidence,
+          requested_album_ids: expected,
+          failed_album_ids: [],
+          evidence_assertion_id: batchEvidence[batch],
+          provider_source_payload_fingerprint: String(batch + 1).repeat(64),
           duration_ms: 12,
         }),
       });
@@ -421,10 +472,15 @@ test("Discography selected-only drawer Clear all and Apply omits every unselecte
   const dialog = page.getByRole("dialog", { name: "Apple Music Discography" });
   await expect(dialog.getByText("Selected Preview Single")).toBeVisible();
   await expect(dialog.getByText("Untouched Preview Single")).toBeVisible();
+  await expect(dialog.getByText("Later Preview Single")).toBeVisible();
+  await expect(dialog.getByText("26 Releases ready for review")).toBeVisible();
+  expect(discovered).toEqual([{ artist_id: artistId, mode: "discover" }]);
+  expect(acquired.map(request => (request.album_ids as string[]).length)).toEqual([10, 10, 6]);
+  expect(applied).toHaveLength(0);
   const apply = dialog.getByRole("button", { name: "Apply review" });
   await expect(apply).toBeDisabled();
   const add = dialog.getByRole("button", { name: "Add to Registry" });
-  await expect(add).toHaveCount(2);
+  await expect(add).toHaveCount(26);
   await add.first().click();
   await expect(apply).toBeEnabled();
 
@@ -432,25 +488,35 @@ test("Discography selected-only drawer Clear all and Apply omits every unselecte
   await expect(apply).toBeDisabled();
   await expect(dialog.getByText("0 albums selected")).toBeVisible();
 
-  // An administrator does not click Leave on either discovered album.
+  // An administrator selects two Releases across distinct evidence batches; all others stay untouched.
   await dialog.getByRole("button", { name: "Add to Registry" }).first().click();
   await expect(apply).toBeEnabled();
-  await expect(dialog.getByText("1 not selected. Only selected albums will change.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Add to Registry" }).last().click();
+  await expect(dialog.getByText("2 albums selected", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("24 not selected. Only selected albums will change.")).toBeVisible();
+  expect(applied).toHaveLength(0);
   await apply.click();
-  await expect(dialog.getByText("All other albums will remain untouched.")).toBeVisible();
+  await expect(dialog.getByText(/Only selected Releases will change/)).toBeVisible();
+  expect(applied).toHaveLength(0);
   await dialog.getByRole("button", { name: "Yes, apply review" }).click();
   await expect(dialog.getByText("Applied successfully")).toBeVisible();
-  expect(applied).toHaveLength(1);
-  expect(applied[0]).toMatchObject({
-    artist_id: artistId,
-    mode: "apply",
-    approved: true,
-    evidence_assertion_id: evidence,
-    selected_albums: [
-      { apple_music_id: albumId, action: "canonicalize", additional_primary_artists: [] },
-    ],
-  });
-  expect(JSON.stringify(applied[0])).not.toContain(unselectedAlbumId);
+  await expect(dialog.getByText("24 Releases ready for review")).toBeVisible();
+  expect(applied).toHaveLength(2);
+  for (const [index, id, evidence] of [[0, albumId, batchEvidence[0]], [1, laterAlbumId, batchEvidence[2]]] as const) {
+    expect(applied[index]).toMatchObject({
+      artist_id: artistId,
+      mode: "apply",
+      approved: true,
+      evidence_assertion_id: evidence,
+      selected_albums: [
+        { apple_music_id: id, action: "canonicalize", additional_primary_artists: [] },
+      ],
+    });
+  }
+  for (const id of ids.filter(id => id !== albumId && id !== laterAlbumId)) {
+    expect(JSON.stringify(applied)).not.toContain(id);
+  }
+  await expect(dialog.getByText("Untouched Preview Single")).toBeVisible();
 });
 
 

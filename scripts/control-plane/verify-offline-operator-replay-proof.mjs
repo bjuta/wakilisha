@@ -861,8 +861,11 @@ const DISCOGRAPHY_SEAL_FILES = new Set([
   "docs/engineering/replay-proofs/20261217090239_registry_discography_catalogue_batch_authority_v1.sql.json",
   "docs/engineering/live-schema-baseline.json",
   "scripts/control-plane/verify-offline-operator-replay-proof.mjs",
-  "test/control-plane/migration-replay-contract.test.ts"
+  "test/control-plane/migration-replay-contract.test.ts",
+  "test/ui-browser/interaction-primitives.spec.ts"
 ]);
+// The post-rehearsal CI fixture alone is reconciled to the tested discovery/acquisition contract.
+const DISCOGRAPHY_BROWSER_FIXTURE_SHA256="36719a129bf37de708f938509ae6f018f9332249b867b73df3319a13eb4178c5";
 function validateDiscographyOfflineProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=DISCOGRAPHY_EXPECTED, errors=[];
   if(migrationFile!==e.migration_file||migrationSha256!==e.migration_sha256||baseMainSha!==e.base_main_sha)
@@ -915,6 +918,12 @@ function validateDiscographyRepositoryDelta({changedActive,mergeBase,actualTypes
   }
   if(actualTypesSha256!==e.schema_types_sha256)
     errors.push("Discography schema types changed after acceptance");
+  try {
+    if(createHash("sha256").update(readFileSync("test/ui-browser/interaction-primitives.spec.ts")).digest("hex")!==DISCOGRAPHY_BROWSER_FIXTURE_SHA256)
+      errors.push("Discography post-acceptance browser fixture changed");
+  } catch {
+    errors.push("Discography post-acceptance browser fixture missing");
+  }
   for(const args of [["diff","--name-only",candidate,"--"],["diff","--name-only",candidate,"HEAD","--"]]){
     const drift=git(args,{allowFailure:true});
     if(drift.status!==0||drift.stdout.split(/\r?\n/).filter(Boolean).some(file=>!DISCOGRAPHY_SEAL_FILES.has(file)))
