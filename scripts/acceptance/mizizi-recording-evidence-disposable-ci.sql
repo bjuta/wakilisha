@@ -100,6 +100,29 @@ exception when sqlstate '55000' then
 end
 $negative$;
 
+
+-- A real Recording cannot acquire a different song merely because a JIT
+-- caller supplies a plausible-looking Apple identifier.
+do $negative$
+begin
+  perform mizizi_private.record_recording_research_evidence_v1(
+    current_setting('wk.workspace_id')::uuid,current_setting('wk.case_id')::uuid,1,
+    current_setting('wk.recording_id')::uuid,current_setting('wk.event_id')::uuid,1,
+    'registry.recording.identity','{"title":"Unrelated Song"}'::jsonb,
+    'apple_music','9999999999','KE',
+    'apple_music:catalog:ke:songs:9999999999',repeat('e',64),
+    '2026-12-17 10:00:00+00'::timestamptz,
+    'apple_music:catalog:ke:songs:9999999999',
+    'documented_contract',
+    'Disposable evidence-use fixture, not a public media licence.',
+    'disposable-confirmed-object-fixture'
+  );
+  raise exception 'Unrelated Apple object was incorrectly admitted';
+exception when sqlstate '55000' then
+  raise notice 'WK_RECORDING_UNRELATED_PROVIDER_REJECTED=PASS';
+end
+$negative$;
+
 reset session authorization;
 
 do $positive$
@@ -167,6 +190,19 @@ begin
   raise exception 'Revoked determination was wrongly admitted';
 exception when sqlstate '55000' then
   raise notice 'WK_RECORDING_REVOKED_DETERMINATION_REJECTED=PASS';
+end
+$negative$;
+
+do $negative$
+begin
+  perform mizizi_private.read_recording_research_lead_v1(
+    current_setting('wk.workspace_id')::uuid,
+    current_setting('wk.recording_id')::uuid,
+    current_setting('wk.event_id')::uuid,1
+  );
+  raise exception 'Revoked Recording lead remained readable';
+exception when sqlstate '55000' then
+  raise notice 'WK_RECORDING_REVOKED_LEAD_REJECTED=PASS';
 end
 $negative$;
 reset session authorization;
