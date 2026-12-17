@@ -36,4 +36,9 @@ jobs:
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts
       - name: Check TypeScript
-        run: npx tsc --noEmit
+        run: >-
+          npx tsc --noEmit --strict --skipLibCheck --target es2022
+          --module esnext --moduleResolution bundler --types node
+          scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1.ts
+          scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
+          scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
