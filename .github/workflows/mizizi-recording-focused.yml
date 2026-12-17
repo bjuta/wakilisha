@@ -69,7 +69,8 @@ jobs:
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
           set -euo pipefail
-          DB="$(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')"
+          docker ps --format 'container={{.Names}} status={{.Status}}'
+          DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' || true)"
           test -n "$DB"
           test "$(printf '%s\\n' "$DB" | wc -l | tr -d ' ')" = 1
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
