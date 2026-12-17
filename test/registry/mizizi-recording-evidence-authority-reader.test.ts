@@ -6,7 +6,7 @@ const RECORDING="33333333-3333-4333-8333-333333333333";
 const EVIDENCE="44444444-4444-4444-8444-444444444444";
 const EVENT="55555555-5555-4555-8555-555555555555";
 const input={caseId:CASE,workspaceId:SPACE,recordingId:RECORDING,evidenceId:EVIDENCE,
- determinationEventId:EVENT,determinationRevision:4};
+ determinationEventId:EVENT,determinationRevision:4,caseRevision:2};
 const row={...input,caseRevision:2,caseSubjectType:"recording",caseSubjectId:RECORDING,
  caseWorkspaceId:SPACE,caseState:"in_progress",caseStage:"research",
  evidenceSubjectType:"recording",evidenceSubjectId:RECORDING,
@@ -24,7 +24,7 @@ describe("Recording evidence reader, trusted server only",()=>{
   await expect(readCurrentRecordingEvidenceBindingV1(query,input)).resolves.toEqual({
    evidenceFingerprint:"a".repeat(64),sourcePayloadFingerprint:"b".repeat(64)});
   expect(query).toHaveBeenCalledWith(RECORDING_EVIDENCE_READ_SQL_V1,
-   [SPACE,CASE,RECORDING,EVIDENCE]);
+   [SPACE,CASE,RECORDING,EVIDENCE,2]);
   expect(RECORDING_EVIDENCE_READ_SQL_V1).toContain("order by x.revision desc limit 1");
   expect(RECORDING_EVIDENCE_READ_SQL_V1).toContain("e.subject_type='recording'");
  });
@@ -32,7 +32,7 @@ describe("Recording evidence reader, trusted server only",()=>{
   await expect(readCurrentRecordingEvidenceBindingV1(async()=>rows as never,input))
    .rejects.toThrow("NO_UNIQUE_AUTHORITY");
  });
- it.each([{determinationRevision:3},{determinationEventId:CASE},
+ it.each([{determinationRevision:3},{determinationEventId:CASE},{caseRevision:3},
   {determinationState:"revoked"},{evidenceId:CASE},{workspaceId:CASE},
   {caseSubjectType:"track"},{receiptAuthorityFingerprint:"c".repeat(64)},
   {sourceUseBasis:null},{recordedAt:"2026-12-19T00:00:00Z"}])
