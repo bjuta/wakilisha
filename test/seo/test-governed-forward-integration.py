@@ -99,6 +99,34 @@ class IntegrationTests(unittest.TestCase):
         x=self.x;x.write(x.bridge/'assets/successor.js',b'tampered');self.assertRaisesRegex(RuntimeError,'artifact drift',x.switch);self.assertEqual(x.reloads,0)
     def test_strict_product_failure(self):
         x=self.x;x.switch();self.assertRaisesRegex(RuntimeError,'Strict successor',lambda:x.seal(**x.finish_inputs(2001)));self.assertFalse((x.child/'accepted.json').exists())
+    def qualified_inputs(self, *, approve=True, mutate_product=None, mutate_approval=None):
+        kw=self.x.finish_inputs(2001);product=json.loads(kw['forward_product_bytes'])
+        product.update(format=2,performanceTargetMs=2000,performanceDisposition='target-missed',performanceEvidenceSha256='1'*64,startupEvidenceSha256='2'*64)
+        if mutate_product:mutate_product(product)
+        kw['forward_product_bytes']=raw(product);kw['forward_product_pin']=sha(kw['forward_product_bytes'])
+        approval=json.loads(kw['workload_bytes']);approval['forwardProductSha256']=kw['forward_product_pin']
+        if approve:approval['performanceQualification']={'decision':'accept-target-miss','productSha256':kw['forward_product_pin'],'targetMs':2000,'reference':'synthetic follow-up','reason':'synthetic controlled timing exception'}
+        if mutate_approval:mutate_approval(approval)
+        kw['workload_bytes']=raw(approval);kw['workload_pin']=sha(kw['workload_bytes']);return kw
+    def test_qualified_timing_acceptance_requires_explicit_exact_decision(self):
+        x=self.x;x.switch();self.assertRaisesRegex(RuntimeError,'Explicit timing-only qualification',lambda:x.seal(**self.qualified_inputs(approve=False)))
+        for field,value in [('productSha256','0'*64),('reason',''),('reference',''),('targetMs',4000),('decision','accepted')]:
+            with self.subTest(field=field):
+                kw=self.qualified_inputs(mutate_approval=lambda a:a['performanceQualification'].update({field:value}))
+                self.assertRaisesRegex(RuntimeError,'Explicit timing-only qualification',lambda:x.seal(**kw))
+                self.assertFalse((x.child/'accepted.json').exists())
+        kw=self.qualified_inputs();out=x.seal(**kw);self.assertEqual(x.seal(**kw),out)
+        chain,pending=t.read_accepted_chain(x.state);self.assertFalse(pending);self.assertEqual(chain[-1][1],out['acceptedCheckpointSha256']);self.assertTrue(x.original_unchanged());self.assertEqual(x.reloads,2)
+        record=chain[-1][0];self.assertEqual(json.loads(base64.b64decode(record['records']['forwardProduct']))['performanceDisposition'],'target-missed');self.assertEqual(json.loads(base64.b64decode(record['records']['workloadAcceptance']))['performanceQualification']['productSha256'],kw['forward_product_pin'])
+    def test_qualified_timing_never_waives_functional_or_evidence_gates(self):
+        x=self.x;x.switch()
+        for field,value in [('failure','failed'),('errors',['error']),('canonicalParity',False),('startupPassed',False),('functionalPassed',False),('fullAfterFirstPaint',False),('fullCatalogueReady',False),('initialRpc',2),('initialRegistry',1),('fullRpcStatus',500),('firstCardMs',60000),('firstCardMs',0),('firstCardMs',float('inf'))]:
+            with self.subTest(field=field):
+                kw=self.qualified_inputs(mutate_product=lambda p:p['samples'][0].update({field:value}));self.assertRaisesRegex(RuntimeError,'Strict successor',lambda:x.seal(**kw));self.assertFalse((x.child/'accepted.json').exists())
+        for mut,msg in [(lambda p:p.update(performanceEvidenceSha256=''),'evidence pins'),(lambda p:p.update(startupEvidenceSha256=''),'evidence pins'),(lambda p:p.update(performanceTargetMs=5000),'actual target miss'),(lambda p:p['samples'].pop(),'Incomplete successor'),(lambda p:p.update(freshContexts=False),'identity mismatch'),(lambda p:p.update(artifactSha256='0'*64),'identity mismatch'),(lambda p:[s.update(firstCardMs=2000) for s in p['samples']],'actual target miss')]:
+            with self.subTest(msg=msg):
+                kw=self.qualified_inputs(mutate_product=mut);self.assertRaisesRegex(RuntimeError,msg,lambda:x.seal(**kw));self.assertFalse((x.child/'accepted.json').exists())
+        kw=self.qualified_inputs(mutate_approval=lambda a:a.update(resourceDisposition='rejected'));self.assertRaisesRegex(RuntimeError,'workload binding',lambda:x.seal(**kw));self.assertFalse((x.child/'accepted.json').exists())
     def test_ordinary_finish_cannot_accept(self):
         x=self.x;x.switch();self.assertRaisesRegex(RuntimeError,'Explicit forward Finish',lambda:x.seal(forward_product_bytes=None,forward_product_pin=None));self.assertFalse((x.child/'accepted.json').exists())
     def test_workload_must_bind_product(self):
@@ -123,13 +151,22 @@ class IntegrationTests(unittest.TestCase):
         out=t.observe_forward_repeat(**args);self.assertEqual(out['releaseRowsSha256'],rp(x.srows));self.assertEqual(out['rollbackRowsSha256'],rp(x.brows));self.assertEqual(x.reloads,before);self.assertFalse((x.child/'accepted.json').exists())
         x.write(x.bridge/'assets/successor.js',b'changed');self.assertRaisesRegex(RuntimeError,'changed during observation',lambda:t.observe_forward_repeat(**args))
     def test_finish_adapter_calls_canonical_audit_and_commit(self):
-        x=self.x;x.switch();i=x.finish_inputs();calls=[]
+        # Exercise both versions through the actual local and origin adapters.
+        for qualified in (False,True):
+            with self.subTest(qualified=qualified), tempfile.TemporaryDirectory() as root:
+                self.x=Fixture(Path(root).resolve())
+                self.check_finish_adapter(qualified)
+    def check_finish_adapter(self,qualified):
+        x=self.x;x.switch();i=self.qualified_inputs() if qualified else x.finish_inputs();calls=[]
         def transport(**kw):
             calls.append('commit');return finish.remote_forward_commit(t,state=x.state,site=x.site,site_section=str(x.site),child=x.child,parent_pin=x.pin,main=x.main,dump=x.dump,validate=lambda:None,**kw)
         def audit(args,**kw):
             self.assertEqual(str(args[1]),str(x.root/'scripts/seo/historical-repeat-audit.mjs'));calls.append('audit');return b'HISTORICAL_JS_SOURCE_AND_ARTIFACT=PASS\n'
         params=dict(repo=x.root,stage=x.local,parent_bytes=x.parentbytes,parent_pin=x.pin,evidence_bytes=i['evidence_bytes'],evidence_pin=i['evidence_pin'],product_bytes=i['forward_product_bytes'],product_pin=i['forward_product_pin'],approval_bytes=i['workload_bytes'],approval_pin=i['workload_pin'],intent=x.intent,intent_pin=x.ip,observe_commit=transport)
         with patch.object(c,'verify_presentation_review',return_value={'planSha256':None}),patch.object(c,'capture',side_effect=audit):
+            if qualified:
+                absent=self.qualified_inputs(approve=False);bad={**params,'approval_bytes':absent['workload_bytes'],'approval_pin':absent['workload_pin']}
+                self.assertRaisesRegex(RuntimeError,'Explicit timing-only qualification',lambda:finish.finish_forward_local(c,t,**bad));self.assertEqual(calls,[])
             got=finish.finish_forward_local(c,t,**params)
         self.assertEqual(calls,['audit','commit']);self.assertEqual(got['generation'],2);self.assertEqual(c.local_attempt(t,x.gens,x.pin,2),x.newstage)
     def test_finish_adapter_blocks_audit_failure(self):
