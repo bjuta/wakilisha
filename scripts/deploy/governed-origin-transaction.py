@@ -866,13 +866,30 @@ def activate_forward_repeat(switch,*,state,site,site_section,child,intent,approv
 def forward_product(raw,pin,intent,intent_pin,evidence_bytes,evidence_pin):
     import datetime as dt
     v=forward_pinned(raw,pin);e=forward_pinned(evidence_bytes,evidence_pin)
-    check(v['format']==1 and v['kind']=='wakilisha-forward-product-acceptance' and v['intentSha256']==intent_pin and v['postflightSha256']==evidence_pin and e.get('forwardIntentSha256')==intent_pin and e.get('parentCheckpointSha256')==intent['logicalParent'] and v['main']==e['main']==intent['main'] and v['artifactSha256']==e['candidateArtifactSha256']==intent['artifactSha256'] and v['freshContexts'] is True and v['unmocked'] is True and v['productionWrites'] is False and v['publicationActivationAuthority'] is False,'Forward product identity mismatch')
+    check(type(v['format']) is int and v['format'] in (1,2) and v['kind']=='wakilisha-forward-product-acceptance' and v['intentSha256']==intent_pin and v['postflightSha256']==evidence_pin and e.get('forwardIntentSha256')==intent_pin and e.get('parentCheckpointSha256')==intent['logicalParent'] and v['main']==e['main']==intent['main'] and v['artifactSha256']==e['candidateArtifactSha256']==intent['artifactSha256'] and v['freshContexts'] is True and v['unmocked'] is True and v['productionWrites'] is False and v['publicationActivationAuthority'] is False,'Forward product identity mismatch')
     def when(x):
         z=dt.datetime.fromisoformat(x.replace('Z','+00:00'));check(z.tzinfo is not None,'Offset-aware product observation required');return z
     check(when(e['recordedActivationAt'])<=when(v['observedFrom'])<=when(v['observedThrough'])<=dt.datetime.now(dt.timezone.utc) and when(e['observedAt'])<=when(v['observedThrough']),'Product observation outside activation/postflight')
     s=v['samples'];check(isinstance(s,list) and sorted((x['width'],x['iteration']) for x in s)==[(390,1),(390,2),(390,3),(1440,1),(1440,2),(1440,3)],'Incomplete successor cohort')
-    check(all(type(x['firstCardMs']) in (int,float) and 0<x['firstCardMs']<=2000 and x['failure'] is None and x['errors']==[] and x['initialCards']==30 and x['initialRegistry']==0 and x['initialRpc']==1 and x['firstRpcStatus']==200 and x['fullRpcCount']==1 and x['fullRpcStatus']==200 and x['fullAfterFirstPaint'] is True and x['fullCatalogueReady'] is True and x['canonicalParity'] is True and x['startupPassed'] is True and x['functionalPassed'] is True for x in s),'Strict successor product gate HOLD')
+    # Historical format 1 preserves the original strict target. Format 2 is
+    # evidence of a timing miss, never acceptance in its own right. All other
+    # gates remain identical and a separate, pinned operator decision is needed.
+    check(all(type(x['firstCardMs']) in (int,float) and 0<x['firstCardMs']<60000 and (v['format']==2 or x['firstCardMs']<=2000) and x['failure'] is None and x['errors']==[] and x['initialCards']==30 and x['initialRegistry']==0 and x['initialRpc']==1 and x['firstRpcStatus']==200 and x['fullRpcCount']==1 and x['fullRpcStatus']==200 and x['fullAfterFirstPaint'] is True and x['fullCatalogueReady'] is True and x['canonicalParity'] is True and x['startupPassed'] is True and x['functionalPassed'] is True for x in s),'Strict successor product gate HOLD')
+    if v['format']==2:
+        check(v.get('performanceTargetMs')==2000 and v.get('performanceDisposition')=='target-missed' and any(x['firstCardMs']>2000 for x in s),'Qualified cohort must record an actual target miss')
+        check(all(isinstance(v.get(k),str) and HEX.fullmatch(v[k]) for k in ('performanceEvidenceSha256','startupEvidenceSha256')),'Qualified cohort requires retained performance and startup evidence pins')
     return v
+
+def forward_performance_approval(product,product_pin,workload):
+    """A timing miss can be qualified only by a separate exact-product decision.
+
+    This neither relaxes the resource/workload gate nor grants activation. Keep
+    format 1 checkpoint replay unchanged. A new qualification cannot replace
+    failed correctness, startup, identity, provenance, or resource checks.
+    """
+    if product['format']==1:return
+    q=workload.get('performanceQualification')
+    check(isinstance(q,dict) and set(q)=={'decision','productSha256','targetMs','reference','reason'} and q['decision']=='accept-target-miss' and q['productSha256']==product_pin and q['targetMs']==2000 and all(isinstance(q[k],str) and q[k].strip() for k in ('reference','reason')),'Explicit timing-only qualification required')
 
 def forward_finish_binding(state,child,parent,parent_pin,record,product_bytes=None):
     """Validate historical or prospective supersession; no live-state inference."""
@@ -888,6 +905,7 @@ def forward_finish_binding(state,child,parent,parent_pin,record,product_bytes=No
     check(cp['main']==intent['main'] and cp['artifactSha256']==intent['artifactSha256'] and link['originalChild']==original.name and link['originalLocalSha256']==intent['originalLocalSha256'] and link['logicalParent']==parent_pin and link['publicationActivationAuthority'] is False,'Forward lineage mismatch')
     product=regular(child/'forward-product.json').read_bytes() if product_bytes is None else product_bytes;check(product==decode('forwardProduct'),'Archived product evidence drift');v=forward_product(product,link['productSha256'],intent,link['intentSha256'],decode('operatorEvidence'),cp['acceptanceEvidenceSha256'])
     workload=json.loads(decode('workloadAcceptance'));check(workload['format']==1 and workload['kind']=='wakilisha-repeat-workload-acceptance' and workload['resourceDisposition'] in ('accepted','accepted-with-recorded-qualification') and isinstance(workload['reference'],str) and workload['reference'].strip() and isinstance(workload['resourceEvidenceReference'],str) and workload['resourceEvidenceReference'].strip() and workload['forwardProductSha256']==link['productSha256'] and workload['decision']=='accepted' and workload['evidenceSha256']==cp['acceptanceEvidenceSha256'] and workload['parentCheckpointSha256']==parent_pin and workload['main']==cp['main'] and workload['publicationActivationAuthority'] is False,'Forward workload binding mismatch')
+    forward_performance_approval(v,link['productSha256'],workload)
     import datetime as dt
     instant=lambda x:dt.datetime.fromisoformat(x.replace('Z','+00:00'))
     e=json.loads(decode('operatorEvidence'));check(instant(workload['observedFrom'])<=instant(e['recordedActivationAt'])<instant(workload['observedThrough']) and instant(workload['observedFrom'])<=instant(v['observedFrom'])<=instant(v['observedThrough'])<=instant(workload['observedThrough'])<=instant(workload['acceptedAt'])<=dt.datetime.now(dt.timezone.utc),'Workload does not cover activation and product cohort')
