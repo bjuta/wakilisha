@@ -1,0 +1,39 @@
+name: MIZIZI Recording Research Focused Checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+    paths:
+      - ".github/workflows/mizizi-recording-focused.yml"
+      - "scripts/registry/agents/mizizi/runtime/recording-*.ts"
+      - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
+      - "test/registry/mizizi-recording-*.test.ts"
+      - "test/registry/mizizi-research-worker-cycle.test.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recording-contracts:
+    name: Recording mandate, evidence binding and authority reader
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Run focused MIZIZI Recording contracts
+        run: |
+          npx vitest run \
+            test/registry/mizizi-research-worker-cycle.test.ts \
+            test/registry/mizizi-recording-case-evidence-binding.test.ts \
+            test/registry/mizizi-recording-evidence-authority-reader.test.ts
+      - name: Check TypeScript
+        run: npx tsc --noEmit
