@@ -10,6 +10,8 @@ on:
       - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
       - "test/registry/mizizi-recording-*.test.ts"
       - "test/registry/mizizi-research-worker-cycle.test.ts"
+      - "supabase/migrations/20261217220000_mizizi_recording_research_evidence_v1.sql"
+      - "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql"
   workflow_dispatch:
 
 permissions:
@@ -42,3 +44,35 @@ jobs:
           scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
+
+  recording-disposable-postgres:
+    name: Disposable local PostgreSQL Recording evidence end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove there is no remote Supabase target
+        run: |
+          test ! -e supabase/.temp/project-ref
+          test -z "${SUPABASE_PROJECT_REF:-}"
+          test -z "${SUPABASE_ACCESS_TOKEN:-}"
+          echo "WK_RECORDING_NO_REMOTE_TARGET=PASS"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+      - name: Start local Docker PostgreSQL and replay migrations
+        run: |
+          set -euo pipefail
+          supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      - name: Execute positive, replay and revoked Recording evidence tests
+        run: |
+          set -euo pipefail
+          DB="$(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')"
+          test -n "$DB"
+          test "$(printf '%s\\n' "$DB" | wc -l | tr -d ' ')" = 1
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
+      - name: Destroy local containers and volumes
+        if: always()
+        run: supabase stop --no-backup
