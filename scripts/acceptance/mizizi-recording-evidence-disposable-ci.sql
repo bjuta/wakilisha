@@ -15,13 +15,18 @@ insert into platform_private.charts2_recording_determination_events_v1 (
   '8bc40000-0000-4000-8000-000000000003'::uuid,repeat('a',64),
   '8bc40000-0000-4000-8000-000000000004'::uuid,null,
   'confirmed',
-  '[{"rank":1,"receipt_id":"8bc40000-0000-4000-8000-000000000005","source_key":"local_fixture","reuse":false}]'::jsonb,
-  '[]'::jsonb,
+  '[{"rank":1,"receipt_id":"8bc40000-0000-4000-8000-000000000005","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]'::jsonb,
+  '[{"field":"title","value":"Disposable Fixture"},{"field":"artist_display","value":"Fixture Artist"}]'::jsonb,
   'Disposable fixture establishes a confirmed Recording without canonical Track admission.',
   'https://example.test/disposable-recording'
 );
 
 set session authorization mizizi_executor;
+
+select mizizi_private.read_recording_research_lead_v1(
+  :'workspace_id'::uuid,:'recording_id'::uuid,:'event_id'::uuid,1
+) as confirmed_lead
+\\gset
 
 select mizizi_private.open_recording_research_case_v1(
   :'workspace_id'::uuid,:'recording_id'::uuid,:'event_id'::uuid,
@@ -34,10 +39,10 @@ select mizizi_private.record_recording_research_evidence_v1(
   :'recording_id'::uuid,:'event_id'::uuid,1,
   'registry.recording.identity',
   '{"title":"Disposable Fixture","artist":"Fixture Artist"}'::jsonb,
-  'apple_music','disposable-object-001','KE',
-  'apple_music:fixture:disposable-object-001',repeat('b',64),
+  'apple_music','1846452662','KE',
+  'apple_music:catalog:ke:songs:1846452662',repeat('b',64),
   '2026-12-17 10:00:00+00'::timestamptz,
-  'provider:apple_music:disposable-object-001',
+  'apple_music:catalog:ke:songs:1846452662',
   'documented_contract',
   'Disposable evidence-use fixture, not a public media licence.',
   'disposable-confirmed-object-fixture'
@@ -49,10 +54,10 @@ select mizizi_private.record_recording_research_evidence_v1(
   :'recording_id'::uuid,:'event_id'::uuid,1,
   'registry.recording.identity',
   '{"title":"Disposable Fixture","artist":"Fixture Artist"}'::jsonb,
-  'apple_music','disposable-object-001','KE',
-  'apple_music:fixture:disposable-object-001',repeat('b',64),
+  'apple_music','1846452662','KE',
+  'apple_music:catalog:ke:songs:1846452662',repeat('b',64),
   '2026-12-17 10:00:00+00'::timestamptz,
-  'provider:apple_music:disposable-object-001',
+  'apple_music:catalog:ke:songs:1846452662',
   'documented_contract',
   'Disposable evidence-use fixture, not a public media licence.',
   'disposable-confirmed-object-fixture'
@@ -81,10 +86,10 @@ begin
     current_setting('wk.workspace_id')::uuid,current_setting('wk.case_id')::uuid,2,
     current_setting('wk.recording_id')::uuid,current_setting('wk.event_id')::uuid,1,
     'registry.recording.identity','{"title":"Stale"}'::jsonb,
-    'apple_music','disposable-object-001','KE',
-    'apple_music:fixture:disposable-object-001',repeat('b',64),
+    'apple_music','1846452662','KE',
+    'apple_music:catalog:ke:songs:1846452662',repeat('b',64),
     '2026-12-17 10:00:00+00'::timestamptz,
-    'provider:apple_music:disposable-object-001',
+    'apple_music:catalog:ke:songs:1846452662',
     'documented_contract',
     'Disposable evidence-use fixture, not a public media licence.',
     'disposable-confirmed-object-fixture'
@@ -151,10 +156,10 @@ begin
     current_setting('wk.workspace_id')::uuid,current_setting('wk.case_id')::uuid,1,
     current_setting('wk.recording_id')::uuid,current_setting('wk.event_id')::uuid,1,
     'registry.recording.release','{"release":"Revoked"}'::jsonb,
-    'apple_music','disposable-object-001','KE',
-    'apple_music:fixture:disposable-object-001',repeat('d',64),
+    'apple_music','1846452662','KE',
+    'apple_music:catalog:ke:songs:1846452662',repeat('d',64),
     '2026-12-17 10:00:00+00'::timestamptz,
-    'provider:apple_music:disposable-object-001',
+    'apple_music:catalog:ke:songs:1846452662',
     'documented_contract',
     'Disposable evidence-use fixture, not a public media licence.',
     'disposable-confirmed-object-fixture'
