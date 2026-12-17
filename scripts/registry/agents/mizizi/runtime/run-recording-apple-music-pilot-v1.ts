@@ -232,7 +232,7 @@ export function parseRecordingPilotArgumentsV1(argv: readonly string[]): Recordi
   if(mode==="record"&&opts.get("confirm")!=="MIZIZI_PRIVATE_RECORDING_EVIDENCE")
     throw new TypeError("MIZIZI_RECORDING_PILOT_EXPLICIT_CONFIRMATION_REQUIRED");
   const revision=Number(opts.get("revision"));
-  const v={mode,workspaceId:opts.get("workspace-id")||"",
+  const v:RecordingPilotInputV1={mode,workspaceId:opts.get("workspace-id")||"",
     recordingId:opts.get("recording-id")||"",
     determinationEventId:opts.get("event-id")||"",determinationRevision:revision,
     sourceUseBasis:opts.get("source-use-basis") as RecordingPilotInputV1["sourceUseBasis"],
