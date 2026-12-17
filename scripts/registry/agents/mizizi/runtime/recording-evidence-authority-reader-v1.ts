@@ -6,7 +6,7 @@
 import { assertRecordingCaseEvidenceBindingV1 } from "./recording-case-evidence-binding-v1";
 
 export type RecordingEvidenceQueryV1 = (
-  sql: string, params: readonly [string, string, string, string],
+  sql: string, params: readonly [string, string, string, string, number],
 ) => Promise<readonly Record<string, unknown>[]>;
 
 export const RECORDING_EVIDENCE_READ_SQL_V1 = `
@@ -38,6 +38,7 @@ join platform_private.charts2_recording_determination_events_v1 d
  on d.recording_id=c.subject_id
 where c.workspace_id=$1::uuid and c.id=$2::uuid
  and c.subject_type='recording' and c.subject_id=$3::uuid
+ and c.revision=$5::integer
  and e.id=$4::uuid and e.subject_type='recording'
  and e.subject_id=c.subject_id
  and d.id=(select x.id from platform_private.charts2_recording_determination_events_v1 x
@@ -55,14 +56,15 @@ export async function readCurrentRecordingEvidenceBindingV1(
   query: RecordingEvidenceQueryV1,
   input: Readonly<{
     workspaceId: string; caseId: string; recordingId: string; evidenceId: string;
-    determinationEventId: string; determinationRevision: number;
+    determinationEventId: string; determinationRevision: number; caseRevision: number;
   }>,
 ): Promise<Readonly<{ evidenceFingerprint: string; sourcePayloadFingerprint: string }>> {
   if (typeof query !== "function" ||
-      !Number.isSafeInteger(input.determinationRevision) || input.determinationRevision < 1)
+      !Number.isSafeInteger(input.determinationRevision) || input.determinationRevision < 1 ||
+      !Number.isSafeInteger(input.caseRevision) || input.caseRevision < 1)
     throw new TypeError("MIZIZI_RECORDING_READ_INVALID_INPUT");
   const rows = await query(RECORDING_EVIDENCE_READ_SQL_V1, [
-    input.workspaceId, input.caseId, input.recordingId, input.evidenceId,
+    input.workspaceId, input.caseId, input.recordingId, input.evidenceId, input.caseRevision,
   ]);
   if (!Array.isArray(rows) || rows.length !== 1)
     throw new TypeError("MIZIZI_RECORDING_READ_NO_UNIQUE_AUTHORITY");
@@ -70,6 +72,7 @@ export async function readCurrentRecordingEvidenceBindingV1(
   if (row.determinationEventId !== input.determinationEventId ||
       row.determinationRevision !== input.determinationRevision ||
       row.determinationState !== "confirmed" ||
+      row.caseRevision !== input.caseRevision ||
       row.workspaceId !== input.workspaceId || row.caseId !== input.caseId ||
       row.recordingId !== input.recordingId || row.evidenceId !== input.evidenceId)
     throw new TypeError("MIZIZI_RECORDING_READ_STALE_DETERMINATION");
