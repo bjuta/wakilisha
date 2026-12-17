@@ -26,7 +26,7 @@ set session authorization mizizi_executor;
 select mizizi_private.read_recording_research_lead_v1(
   :'workspace_id'::uuid,:'recording_id'::uuid,:'event_id'::uuid,1
 ) as confirmed_lead
-\\gset
+\gset
 
 select mizizi_private.open_recording_research_case_v1(
   :'workspace_id'::uuid,:'recording_id'::uuid,:'event_id'::uuid,
