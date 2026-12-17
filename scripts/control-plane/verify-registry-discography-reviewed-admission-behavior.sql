@@ -9,6 +9,16 @@ declare
   v_observation jsonb;
   v_leave_observation jsonb;
   v_fingerprint text;
+  v_catalogue jsonb;
+  v_catalogue_ids jsonb;
+  v_batch_ids jsonb := '["9901416007","9901416008"]'::jsonb;
+  v_test_ids jsonb;
+  v_discovery_evidence uuid;
+  v_partial jsonb;
+  v_partial_evidence uuid;
+  v_preview jsonb;
+  v_batch_size integer;
+  v_other_user uuid := '8f5f1701-2055-4497-8ad0-d00000000001';
   v_leave_fingerprint text;
   v_evidence_id uuid;
   v_leave_evidence_id uuid;
@@ -147,12 +157,231 @@ begin
     )
   );
 
-  v_fingerprint:=encode(extensions.digest(v_observation::text,'sha256'),'hex');
+
+  -- Catalogue discovery can exceed one observation's Album ceiling.
+  select v_batch_ids || jsonb_agg((9901417000 + n)::text order by n)
+  into v_catalogue_ids
+  from generate_series(1,65) as ids(n);
+
+  if jsonb_array_length(v_catalogue_ids) <> 67 then
+    raise exception 'Catalogue fixture cardinality is incorrect';
+  end if;
+
+  v_catalogue := v_observation || jsonb_build_object(
+    'albums','[]'::jsonb,
+    'failed_album_ids','[]'::jsonb,
+    'discovery',jsonb_build_object(
+      'discovery_only',true,
+      'discovery_exhausted',true,
+      'targeted',false,
+      'search_page_size',25,
+      'discovery_safety_limit',1000,
+      'discovered_album_ids',v_catalogue_ids,
+      'pending_album_ids',v_catalogue_ids,
+      'skipped_existing_album_ids','[]'::jsonb,
+      'fetched_album_ids','[]'::jsonb
+    )
+  );
+
+  v_discovery_evidence :=
+    public.admin_prepare_registry_discography_evidence_v1(
+      v_artist_id,
+      v_catalogue,
+      encode(extensions.digest(v_catalogue::text,'sha256'),'hex')
+    );
+
+  -- Invalid discovery partitions must fail before evidence is recorded.
+  begin
+    perform public.admin_prepare_registry_discography_evidence_v1(
+      v_artist_id,
+      jsonb_set(v_catalogue,'{discovery,pending_album_ids}',v_batch_ids),
+      repeat('a',64)
+    );
+    raise exception 'Incomplete catalogue partition unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Valid bounded batches below and at the ceiling.
+  foreach v_batch_size in array array[24,25]
+  loop
+    select jsonb_agg(value order by ordinality)
+    into v_test_ids
+    from jsonb_array_elements_text(v_catalogue_ids)
+         with ordinality as entry(value,ordinality)
+    where ordinality <= v_batch_size;
+
+    if public.admin_validate_registry_discography_acquisition_v1(
+      v_artist_id,v_discovery_evidence,v_test_ids
+    ) is distinct from 'ke'
+    then
+      raise exception 'Valid catalogue acquisition was rejected';
+    end if;
+  end loop;
+
+  select jsonb_agg(value order by ordinality)
+  into v_test_ids
+  from jsonb_array_elements_text(v_catalogue_ids)
+       with ordinality as entry(value,ordinality)
+  where ordinality <= 26;
+
+  begin
+    perform public.admin_validate_registry_discography_acquisition_v1(
+      v_artist_id,v_discovery_evidence,v_test_ids
+    );
+    raise exception 'Oversized acquisition unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  begin
+    perform public.admin_validate_registry_discography_acquisition_v1(
+      v_artist_id,v_discovery_evidence,'["9999999999"]'::jsonb
+    );
+    raise exception 'Undiscovered Release unexpectedly accepted';
+  exception when sqlstate 'PT409' then null;
+  end;
+
+  begin
+    perform public.admin_validate_registry_discography_acquisition_v1(
+      v_artist_id,v_discovery_evidence,
+      '["9901416007","9901416007"]'::jsonb
+    );
+    raise exception 'Duplicate Release unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  begin
+    perform public.admin_validate_registry_discography_acquisition_v1(
+      '33333333-4444-4555-8666-777777777777'::uuid,
+      v_discovery_evidence,v_batch_ids
+    );
+    raise exception 'Cross-Artist discovery evidence unexpectedly accepted';
+  exception when sqlstate '42501' then null;
+  end;
+
+  -- A second authorized reviewer cannot reuse the original evidence.
+  insert into auth.users (id,is_sso_user,is_anonymous)
+  values (v_other_user,false,false);
+
+  insert into public.user_role_assignments (user_id,role_key,status,notes)
+  values (
+    v_other_user,'registry_editor','active',
+    'rollback-only catalogue authority acceptance'
+  );
+
+  perform set_config('request.jwt.claim.sub',v_other_user::text,true);
+  perform set_config(
+    'request.jwt.claims',
+    jsonb_build_object('sub',v_other_user,'role','authenticated')::text,
+    true
+  );
+
+  if auth.uid() is distinct from v_other_user
+     or not public.current_user_has_capability('manage_registry')
+  then
+    raise exception 'Second reviewer fixture lacks expected capability';
+  end if;
+
+  begin
+    perform public.admin_validate_registry_discography_acquisition_v1(
+      v_artist_id,v_discovery_evidence,v_batch_ids
+    );
+    raise exception 'Cross-reviewer evidence unexpectedly accepted';
+  exception when sqlstate '42501' then null;
+  end;
+
+  perform set_config('request.jwt.claim.sub',v_user_id::text,true);
+  perform set_config(
+    'request.jwt.claims',
+    jsonb_build_object('sub',v_user_id,'role','authenticated')::text,
+    true
+  );
+
+  -- Link the existing selected-release fixture to catalogue authority.
+  v_observation := v_observation || jsonb_build_object(
+    'discovery_evidence_assertion_id',v_discovery_evidence,
+    'discovery',jsonb_build_object(
+      'targeted',true,
+      'discovery_exhausted',true,
+      'search_page_size',25,
+      'discovery_safety_limit',1000,
+      'discovered_album_ids',v_batch_ids,
+      'fetched_album_ids',v_batch_ids,
+      'skipped_existing_album_ids','[]'::jsonb
+    )
+  );
+
+  -- One successful acquisition and one explicitly failed Release.
+  v_partial := jsonb_set(
+    jsonb_set(
+      v_observation,'{albums}',
+      jsonb_build_array(v_observation->'albums'->0)
+    ),
+    '{failed_album_ids}','["9901416008"]'::jsonb
+  );
+
+  v_partial_evidence :=
+    public.admin_prepare_registry_discography_evidence_v1(
+      v_artist_id,v_partial,
+      encode(extensions.digest(v_partial::text,'sha256'),'hex')
+    );
+
+  v_preview := public.admin_preview_registry_discography_evidence_v1(
+    v_partial_evidence
+  );
+
+  if jsonb_array_length(v_preview->'albums') <> 1
+     or v_preview->'albums_failed' is distinct from '["9901416008"]'::jsonb
+  then
+    raise exception 'Partial acquisition evidence lost its exact accounting';
+  end if;
+
+  begin
+    perform public.admin_prepare_registry_discography_evidence_v1(
+      v_artist_id,
+      jsonb_set(v_partial,'{failed_album_ids}','[]'::jsonb),
+      repeat('b',64)
+    );
+    raise exception 'Unaccounted Release unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  begin
+    perform public.admin_prepare_registry_discography_evidence_v1(
+      v_artist_id,
+      jsonb_set(v_observation,'{storefront}','"us"'::jsonb),
+      repeat('c',64)
+    );
+    raise exception 'Cross-storefront acquisition unexpectedly accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  if exists (
+    select 1 from public.registry_releases
+    where metadata->>'apple_music_album_id' in ('9901416007','9901416008')
+  ) then
+    raise exception 'Catalogue acquisition mutated canonical Release truth';
+  end if;
+
+  v_fingerprint:=encode(
+    extensions.digest(
+      (v_observation-'discovery_evidence_assertion_id')::text,
+      'sha256'
+    ),'hex'
+  );
+
 
   v_evidence_id:=
     public.admin_prepare_registry_discography_evidence_v1(
       v_artist_id,v_observation,v_fingerprint
     );
+
+  if public.admin_prepare_registry_discography_evidence_v1(
+    v_artist_id,v_observation,v_fingerprint
+  ) is distinct from v_evidence_id then
+    raise exception 'Exact catalogue acquisition evidence replay diverged';
+  end if;
+
+  raise notice 'WK_DISCOGRAPHY_CATALOGUE_BATCH_AUTHORITY_PASS';
 
   -- A real selected subset is valid; invented IDs and duplicates remain invalid.
   if jsonb_array_length(platform_private.registry_discography_normalize_reviewed_selections_v1(

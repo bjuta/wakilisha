@@ -5,7 +5,12 @@ import { Sheet } from "@/components/design-system/primitives/Sheet";
 import {
   applyReviewedArtistDiscography,
   createGovernedDiscographyArtistShell,
-  previewGovernedArtistDiscography,
+  discoverGovernedArtistDiscography,
+  acquireGovernedArtistDiscography,
+  DISCOGRAPHY_ACQUISITION_BATCH_SIZE,
+  DiscographyRequestError,
+  type DiscographyDiscoveryResponse,
+  type DiscographySelection,
 } from "@/services/registry/admin/discography";
 
 /* ── Types ────────────────────────────────────────────────────────────────── */
@@ -643,7 +648,10 @@ export function ArtistDiscographyIntakeDrawer({
   const [error, setError] = useState<string | null>(null);
   const [albums, setAlbums] = useState<PreviewAlbum[]>([]);
   const [storefront, setStorefront] = useState("—");
-  const [duration, setDuration] = useState(0);
+  const [totalPending, setTotalPending] = useState(0);
+  const [discoveredCount, setDiscoveredCount] = useState(0);
+  const [acquisitionWarning, setAcquisitionWarning] = useState<string | null>(null);
+  const [retryPending, setRetryPending] = useState(false);
   const [failedCount, setFailedCount] = useState(0);
   const [actions, setActions] = useState<Record<string, AlbumAction>>({});
   const [additionalPrimaryArtists, setAdditionalPrimaryArtists] = useState<Record<string, AdditionalPrimaryArtist[]>>({});
@@ -651,48 +659,133 @@ export function ArtistDiscographyIntakeDrawer({
   const [applyResult, setApplyResult] = useState<ApplyResponse["summary"] | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [evidenceAssertionId, setEvidenceAssertionId] = useState<string | null>(null);
+  const discoveryRef = useRef<DiscographyDiscoveryResponse | null>(null);
+  const remainingIds = useRef<string[]>([]);
+  const evidenceByAlbumId = useRef(new Map<string, string>());
+  const pendingApply = useRef<Array<{
+    evidenceAssertionId: string;
+    selections: DiscographySelection[];
+  }>>([]);
 
   const hasFetched = useRef(false);
+  const mounted = useRef(false);
+  const acquisitionInFlight = useRef(false);
+  const applyInFlight = useRef(false);
+  const mutationAttempted = useRef(false);
 
-  // Auto-fetch preview on mount
-  useEffect(() => {
-    if (hasFetched.current) return;
-    hasFetched.current = true;
+  const fetchPreview = useCallback(async () => {
+    if (acquisitionInFlight.current) return;
+    acquisitionInFlight.current = true;
 
-    async function fetchPreview() {
-      setLoading(true);
-      setError(null);
-      setEvidenceAssertionId(null);
+    setLoading(true);
+    setError(null);
+    setAcquisitionWarning(null);
 
-      try {
-        const response = await previewGovernedArtistDiscography(artistId);
+    try {
+      if (!discoveryRef.current) {
+        const discovery = await discoverGovernedArtistDiscography(artistId);
+        if (!mounted.current) return;
 
-        const enrichedAlbums = response.albums.map((album) => ({
-          ...album,
-          album_artist_name: album.album_artist_name || "",
-        })) as PreviewAlbum[];
+        discoveryRef.current = discovery;
+        remainingIds.current = [...discovery.discovery.pending_album_ids];
 
-        setAlbums(enrichedAlbums);
-        setStorefront(response.storefront);
-        setDuration(response.duration_ms);
-        setFailedCount(response.albums_failed.length);
-        setEvidenceAssertionId(response.evidence_assertion_id);
-
-        // Review is explicit. Provider observation never implies admission.
-        setActions({});
-        setAdditionalPrimaryArtists({});
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to fetch preview");
-      } finally {
-        setLoading(false);
+        setStorefront(discovery.storefront);
+        setDiscoveredCount(discovery.discovery.discovered_album_ids.length);
+        setTotalPending(remainingIds.current.length);
+        setFailedCount(remainingIds.current.length);
       }
-    }
 
-    fetchPreview();
+      const discovery = discoveryRef.current;
+      const targets = [...remainingIds.current];
+
+      for (
+        let offset = 0;
+        offset < targets.length;
+        offset += DISCOGRAPHY_ACQUISITION_BATCH_SIZE
+      ) {
+        if (!mounted.current) return;
+
+        const response = await acquireGovernedArtistDiscography({
+          artistId,
+          discoveryEvidenceAssertionId: discovery.evidence_assertion_id,
+          albumIds: targets.slice(
+            offset,
+            offset + DISCOGRAPHY_ACQUISITION_BATCH_SIZE,
+          ),
+        });
+
+        if (!mounted.current) return;
+
+        const acquiredIds = new Set(
+          response.albums.map((album) => album.apple_music_id),
+        );
+
+        for (const album of response.albums) {
+          evidenceByAlbumId.current.set(
+            album.apple_music_id,
+            response.evidence_assertion_id,
+          );
+        }
+
+        remainingIds.current = remainingIds.current.filter(
+          (id) => !acquiredIds.has(id),
+        );
+
+        setAlbums((previous) => [
+          ...previous,
+          ...response.albums.map((album) => ({
+            ...album,
+            album_artist_name: album.album_artist_name || "",
+          })),
+        ]);
+
+        setFailedCount(remainingIds.current.length);
+      }
+
+      if (remainingIds.current.length > 0) {
+        setAcquisitionWarning(
+          "Some Releases could not be retrieved. You can review the available Releases or retry the remaining ones.",
+        );
+      }
+
+    } catch (err) {
+      console.error("[Discography] catalogue acquisition failed:", err);
+
+      if (mounted.current) {
+        if (discoveryRef.current) {
+          setAcquisitionWarning(
+            "We could not finish retrieving this catalogue. Previously retrieved Releases are still available.",
+          );
+        } else {
+          setError(
+            "We could not retrieve this catalogue from Apple Music. Please try again.",
+          );
+        }
+      }
+    } finally {
+      acquisitionInFlight.current = false;
+      if (mounted.current) setLoading(false);
+    }
   }, [artistId]);
 
+  useEffect(() => {
+    mounted.current = true;
+
+    if (!hasFetched.current) {
+      hasFetched.current = true;
+      void fetchPreview();
+    }
+
+    return () => { mounted.current = false; };
+  }, [fetchPreview]);
+
+  const closeDrawer = () => {
+    if (mutationAttempted.current) onComplete();
+    else onClose();
+  };
+
   const handleAction = useCallback((albumId: string, action: AlbumAction) => {
+    if (applyInFlight.current || pendingApply.current.length) return;
     setApplyError(null);
     if (action === "ignore") {
       setAdditionalPrimaryArtists((prev) => {
@@ -710,6 +803,7 @@ export function ArtistDiscographyIntakeDrawer({
   }, []);
 
   const handleAddPrimaryArtist = useCallback((albumId: string, artist: AdditionalPrimaryArtist) => {
+    if (applyInFlight.current || pendingApply.current.length) return;
     setAdditionalPrimaryArtists((prev) => {
       const existing = prev[albumId] || [];
       if (existing.some((a) => a.artist_slug === artist.artist_slug)) return prev;
@@ -718,6 +812,7 @@ export function ArtistDiscographyIntakeDrawer({
   }, []);
 
   const handleRemovePrimaryArtist = useCallback((albumId: string, artistSlug: string) => {
+    if (applyInFlight.current || pendingApply.current.length) return;
     setAdditionalPrimaryArtists((prev) => {
       const existing = prev[albumId] || [];
       return { ...prev, [albumId]: existing.filter((a) => a.artist_slug !== artistSlug) };
@@ -725,6 +820,10 @@ export function ArtistDiscographyIntakeDrawer({
   }, []);
 
   const handleCreatePrimaryArtist = useCallback(async (artistName: string): Promise<AdditionalPrimaryArtist | null> => {
+    if (applyInFlight.current || pendingApply.current.length) {
+      throw new Error("Finish reviewing the current selections first.");
+    }
+
     const cleanName = displayArtistName(artistName);
 
     if (cleanName.length < 2) {
@@ -740,46 +839,126 @@ export function ArtistDiscographyIntakeDrawer({
   }, [artistId]);
 
   const handleApply = async () => {
-    const selectedAlbums = albums.flatMap((album) => {
-      const action = actions[album.apple_music_id];
-      if (action !== "merge" && action !== "canonicalize") return [];
-      return [{
-        apple_music_id: album.apple_music_id,
-        action,
-        additional_primary_artists: additionalPrimaryArtists[album.apple_music_id] || [],
-      }];
-    });
-    if (!selectedAlbums.length) {
-      setApplyError("Select at least one album to apply.");
-      return;
-    }
+    if (applyInFlight.current || acquisitionInFlight.current) return;
 
-    if (!evidenceAssertionId) {
-      setApplyError("Immutable preview evidence is unavailable. Close and reopen the intake drawer before applying.");
-      return;
-    }
+    if (pendingApply.current.length === 0) {
+      const selectedAlbums: DiscographySelection[] = albums.flatMap((album) => {
+        const action = actions[album.apple_music_id];
+        if (action !== "merge" && action !== "canonicalize") return [];
 
-    setApplying(true);
-    setApplyError(null);
-    setApplyResult(null);
-
-    try {
-      const response = await applyReviewedArtistDiscography({
-        artistId,
-        evidenceAssertionId,
-        selections: selectedAlbums,
+        return [{
+          apple_music_id: album.apple_music_id,
+          action,
+          additional_primary_artists:
+            additionalPrimaryArtists[album.apple_music_id] || [],
+        }];
       });
 
-      setApplyResult(response.summary);
-      if (response.summary.errors.length === 0) {
-        setTimeout(() => {
-          onComplete();
-        }, 1500);
+      if (!selectedAlbums.length) {
+        setApplyError("Select at least one album to apply.");
+        return;
       }
+
+      const groups = new Map<string, DiscographySelection[]>();
+
+      for (const selection of selectedAlbums) {
+        const evidenceAssertionId = evidenceByAlbumId.current.get(
+          selection.apple_music_id,
+        );
+
+        if (!evidenceAssertionId) {
+          setApplyError(
+            "We could not prepare this selection. Reopen Discography intake and try again.",
+          );
+          return;
+        }
+
+        const group = groups.get(evidenceAssertionId) ?? [];
+        group.push(selection);
+        groups.set(evidenceAssertionId, group);
+      }
+
+      pendingApply.current = [...groups].map(
+        ([evidenceAssertionId, selections]) => ({
+          evidenceAssertionId,
+          selections,
+        }),
+      );
+    }
+
+    applyInFlight.current = true;
+    mutationAttempted.current = true;
+    setApplying(true);
+    setApplyError(null);
+
+    try {
+      while (pendingApply.current.length > 0) {
+        const batch = pendingApply.current[0];
+
+        const response = await applyReviewedArtistDiscography({
+          artistId,
+          evidenceAssertionId: batch.evidenceAssertionId,
+          selections: batch.selections,
+        });
+
+        if (response.summary.errors.length > 0) {
+          throw new Error("Discography admission requires verification.");
+        }
+
+        pendingApply.current.shift();
+
+        const appliedIds = new Set(
+          batch.selections.map((selection) => selection.apple_music_id),
+        );
+
+        setAlbums((previous) => previous.filter(
+          (album) => !appliedIds.has(album.apple_music_id),
+        ));
+
+        setActions((previous) => {
+          const next = { ...previous };
+          for (const id of appliedIds) delete next[id];
+          return next;
+        });
+
+        setAdditionalPrimaryArtists((previous) => {
+          const next = { ...previous };
+          for (const id of appliedIds) delete next[id];
+          return next;
+        });
+
+        setApplyResult((previous) => ({
+          merged: (previous?.merged ?? 0) + response.summary.merged,
+          canonicalized:
+            (previous?.canonicalized ?? 0) + response.summary.canonicalized,
+          ignored: (previous?.ignored ?? 0) + response.summary.ignored,
+          tracks_created:
+            (previous?.tracks_created ?? 0) + response.summary.tracks_created,
+          errors: [],
+        }));
+      }
+
+      setRetryPending(false);
     } catch (err) {
-      console.error("[Intake] apply caught error:", err);
-      setApplyError(err instanceof Error ? err.message : "Apply failed");
+      console.error("[Discography] reviewed admission failed:", err);
+
+      if (
+        err instanceof DiscographyRequestError &&
+        [400, 401, 403, 404, 409].includes(err.status ?? 0)
+      ) {
+        pendingApply.current = [];
+        setRetryPending(false);
+        setApplyError(
+          "Some selections could not be saved. Earlier successful selections are saved. Review the remaining selections before trying again.",
+        );
+      } else {
+        setRetryPending(true);
+        setApplyError(
+          "We could not confirm the last group of selections. Retry the same selections before making further changes.",
+        );
+      }
     } finally {
+      applyInFlight.current = false;
       setApplying(false);
     }
   };
@@ -795,7 +974,7 @@ export function ArtistDiscographyIntakeDrawer({
   const hasErrors = (applyResult?.errors.length ?? 0) > 0;
   const isPartialSuccess = applyResult && hasErrors;
 
-  const footer = !loading && !error && albums.length > 0 && (!applyResult || applyResult.errors.length > 0) ? (
+  const footer = !loading && !error && albums.length > 0 ? (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex flex-col gap-1">
         <p className="text-[12px] font-bold text-[#171712]">
@@ -813,14 +992,14 @@ export function ArtistDiscographyIntakeDrawer({
             setAdditionalPrimaryArtists({});
             setShowConfirm(false);
           }}
-          disabled={applying}
+          disabled={applying || retryPending}
           className="wk-button wk-button-ghost wk-button-sm"
         >
           Clear all
         </button>
         <button
           onClick={() => setShowConfirm(true)}
-          disabled={applying || mergeCount + canonCount === 0}
+          disabled={applying || retryPending || mergeCount + canonCount === 0}
           className="wk-button wk-button-primary wk-button-sm"
         >
           {applying ? (
@@ -843,7 +1022,7 @@ export function ArtistDiscographyIntakeDrawer({
     <Sheet
       open
       onClose={() => {
-        if (!applying) onClose();
+        if (!applying) closeDrawer();
       }}
       title="Apple Music Discography"
       side="right"
@@ -867,7 +1046,9 @@ export function ArtistDiscographyIntakeDrawer({
             <div className="flex flex-col items-center justify-center gap-3 py-20">
               <WkIcon name="Loader2" size={28} className="animate-spin text-[#5f8f2f]" />
               <p className="text-[14px] font-bold text-[#171712]">Searching Apple Music for {artistName}…</p>
-              <p className="text-[12px] text-[#697062]">Fetching album details, tracks, and metadata</p>
+              <p className="text-[12px] text-[#697062]">{totalPending > 0
+                ? `Retrieved ${totalPending - failedCount} of ${totalPending} Releases`
+                : "Searching the Apple Music catalogue"}</p>
             </div>
           )}
 
@@ -880,7 +1061,7 @@ export function ArtistDiscographyIntakeDrawer({
                   <p className="text-[14px] font-bold text-red-800">Failed to load discography</p>
                   <p className="mt-1 text-[12px] text-red-700">{error}</p>
                   <button
-                    onClick={() => { hasFetched.current = false; }}
+                    onClick={() => void fetchPreview()}
                     className="mt-3 rounded-xl border border-red-300 bg-white px-4 py-2 text-[12px] font-bold text-red-700 hover:bg-red-100"
                   >
                     Retry
@@ -890,15 +1071,37 @@ export function ArtistDiscographyIntakeDrawer({
             </div>
           )}
 
+          {!loading && acquisitionWarning && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <p className="text-[13px] font-semibold text-amber-800">
+                {acquisitionWarning}
+              </p>
+              <p className="mt-1 text-[12px] text-amber-700">
+                {failedCount} Releases remaining
+              </p>
+              <button
+                onClick={() => void fetchPreview()}
+                disabled={applying || retryPending}
+                className="mt-3 wk-button wk-button-ghost wk-button-sm"
+              >
+                Retry remaining Releases
+              </button>
+            </div>
+          )}
+
           {/* Empty state */}
           {!loading && !error && albums.length === 0 && (
             <div className="flex flex-col items-center gap-4 py-16 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#f0f3ec]">
                 <WkIcon name="Disc3" size={28} className="text-[#97a290]" />
               </div>
-              <p className="text-[16px] font-black text-[#171712]">No albums found</p>
+              <p className="text-[16px] font-black text-[#171712]">{discoveredCount === 0
+                ? "No Releases found"
+                : "No additional Releases ready for review"}</p>
               <p className="max-w-sm text-[13px] text-[#697062]">
-                Apple Music returned no albums for "{artistName}" in storefront {storefront.toUpperCase()}.
+                {failedCount > 0
+                  ? "Retry the remaining Releases when you are ready."
+                  : "There are no additional Releases awaiting review."}
               </p>
             </div>
           )}
@@ -923,7 +1126,7 @@ export function ArtistDiscographyIntakeDrawer({
                   <p className={`text-[11px] ${hasErrors ? "text-amber-700" : "text-emerald-700"}`}>
                     {hasErrors
                       ? `${applyResult.errors.length} error${applyResult.errors.length !== 1 ? "s" : ""} occurred. Review below and retry if needed.`
-                      : "Discography will refresh…"}
+                      : "Your saved selections are in the Registry."}
                   </p>
                 </div>
               </div>
@@ -966,7 +1169,7 @@ export function ArtistDiscographyIntakeDrawer({
                     Retry
                   </button>
                   <button
-                    onClick={onClose}
+                    onClick={closeDrawer}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfe4d8] bg-white px-3 py-1.5 text-[11px] font-bold text-[#71796b] hover:bg-[#f7f7f2] cursor-pointer"
                   >
                     Close
@@ -987,7 +1190,8 @@ export function ArtistDiscographyIntakeDrawer({
                   <p className="text-[15px] font-black text-amber-800">Confirm Discography review</p>
                   <p className="text-[11px] text-amber-700">
                     Apply {mergeCount + canonCount} selected album{mergeCount + canonCount === 1 ? "" : "s"}: {mergeCount} merge, {canonCount} add.
-                    All other albums will remain untouched.
+                    Only selected Releases will change.
+                    Selections are saved in groups; successful groups remain saved if a later group stops.
                   </p>
                 </div>
               </div>
@@ -1023,12 +1227,14 @@ export function ArtistDiscographyIntakeDrawer({
                   <p className="text-[13px] font-bold text-red-800">Apply failed</p>
                   <p className="text-[12px] text-red-700 mt-0.5">{applyError}</p>
                   <button
-                    onClick={() => setApplyError(null)}
+                    onClick={retryPending
+                      ? () => void handleApply()
+                      : () => setApplyError(null)}
                     disabled={applying}
                     className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
                   >
                     <WkIcon name="RefreshCw" size={12} />
-                    Review selections
+                    {retryPending ? "Retry same selections" : "Review selections"}
                   </button>
                 </div>
               </div>
@@ -1036,10 +1242,10 @@ export function ArtistDiscographyIntakeDrawer({
           )}
 
           {/* Stats summary bar */}
-          {!loading && !error && albums.length > 0 && (!applyResult || applyResult.errors.length > 0) && (
+          {!loading && !error && albums.length > 0 && (
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#dfe4d8] bg-white p-4">
               <div className="rounded-full bg-[#f0f3ec] px-3 py-1.5 text-[11px] font-bold text-[#71796b]">
-                {albums.length} albums · {duration}ms
+                {albums.length} Releases ready for review
               </div>
               <div className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-bold text-amber-700">
                 {existingCount} existing matches
@@ -1049,7 +1255,7 @@ export function ArtistDiscographyIntakeDrawer({
               </div>
               {failedCount > 0 && (
                 <div className="rounded-full bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-600">
-                  {failedCount} failed to fetch
+                  {failedCount} Releases remaining
                 </div>
               )}
               <div className="ml-auto flex items-center gap-2 text-[11px] text-[#b8bfb2]">
@@ -1070,7 +1276,7 @@ export function ArtistDiscographyIntakeDrawer({
           )}
 
           {/* Album cards */}
-          {!loading && !error && albums.length > 0 && (!applyResult || applyResult.errors.length > 0) && (
+          {!loading && !error && albums.length > 0 && (
             <div className="space-y-3 pb-20">
               {albums.map((album) => (
                 <AlbumCard
@@ -1078,7 +1284,7 @@ export function ArtistDiscographyIntakeDrawer({
                   album={album}
                   action={actions[album.apple_music_id] ?? null}
                   onAction={handleAction}
-                  applying={applying}
+                  applying={applying || retryPending}
                   additionalPrimaryArtists={additionalPrimaryArtists[album.apple_music_id] || []}
                   onAddPrimaryArtist={handleAddPrimaryArtist}
                   onRemovePrimaryArtist={handleRemovePrimaryArtist}

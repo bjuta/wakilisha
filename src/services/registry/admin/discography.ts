@@ -134,13 +134,147 @@ async function extractInvokeError(error: unknown): Promise<string> {
   return message;
 }
 
+export class DiscographyRequestError extends Error {
+  constructor(message: string, readonly status: number | null) {
+    super(message);
+    this.name = "DiscographyRequestError";
+  }
+}
+
 async function invokeDiscography<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke(
     "ingest-artist-discography",
-    { body, timeout: 15000 },
+    {
+      body,
+      timeout: ["discover", "acquire", "apply"].includes(String(body.mode))
+        ? 60000
+        : 15000,
+    },
   );
-  if (error) throw new Error(await extractInvokeError(error));
+  if (error) {
+    const status = error.context instanceof Response
+      ? error.context.status
+      : null;
+    throw new DiscographyRequestError(
+      await extractInvokeError(error),
+      status,
+    );
+  }
   return data as T;
+}
+
+export const DISCOGRAPHY_ACQUISITION_BATCH_SIZE = 10;
+
+export interface DiscographyDiscoveryResponse {
+  ok: boolean;
+  mode: "discover";
+  storefront: string;
+  evidence_assertion_id: string;
+  provider_source_payload_fingerprint: string;
+  discovery: {
+    discovery_only: true;
+    discovery_exhausted: true;
+    discovered_album_ids: string[];
+    skipped_existing_album_ids: string[];
+    pending_album_ids: string[];
+  };
+  duration_ms: number;
+}
+
+export interface DiscographyAcquisitionResponse
+  extends Omit<DiscographyPreviewResponse, "mode"> {
+  mode: "acquire";
+  discovery_evidence_assertion_id: string;
+  requested_album_ids: string[];
+  failed_album_ids: string[];
+}
+
+function validIdSet(value: unknown): value is string[] {
+  return Array.isArray(value) &&
+    value.every((id) => typeof id === "string" && /^[0-9]+$/.test(id)) &&
+    new Set(value).size === value.length;
+}
+
+export async function discoverGovernedArtistDiscography(
+  artistId: string,
+): Promise<DiscographyDiscoveryResponse> {
+  const response = await invokeDiscography<DiscographyDiscoveryResponse>({
+    artist_id: artistId,
+    mode: "discover",
+  });
+
+  const discovery = response.discovery;
+
+  if (
+    !response.ok ||
+    !response.evidence_assertion_id ||
+    !response.provider_source_payload_fingerprint ||
+    !discovery?.discovery_only ||
+    !discovery.discovery_exhausted ||
+    !validIdSet(discovery.discovered_album_ids) ||
+    !validIdSet(discovery.pending_album_ids) ||
+    !validIdSet(discovery.skipped_existing_album_ids)
+  ) {
+    throw new Error("Invalid catalogue discovery response.");
+  }
+
+  const partition = [
+    ...discovery.pending_album_ids,
+    ...discovery.skipped_existing_album_ids,
+  ];
+
+  if (
+    !validIdSet(partition) ||
+    partition.length !== discovery.discovered_album_ids.length ||
+    partition.some((id) => !discovery.discovered_album_ids.includes(id))
+  ) {
+    throw new Error("Incomplete catalogue discovery response.");
+  }
+
+  return response;
+}
+
+export async function acquireGovernedArtistDiscography(input: {
+  artistId: string;
+  discoveryEvidenceAssertionId: string;
+  albumIds: string[];
+}): Promise<DiscographyAcquisitionResponse> {
+  const response = await invokeDiscography<DiscographyAcquisitionResponse>({
+    artist_id: input.artistId,
+    mode: "acquire",
+    discovery_evidence_assertion_id: input.discoveryEvidenceAssertionId,
+    album_ids: input.albumIds,
+  });
+
+  if (
+    !response.ok ||
+    response.artist?.id !== input.artistId ||
+    response.discovery_evidence_assertion_id !== input.discoveryEvidenceAssertionId ||
+    !response.evidence_assertion_id ||
+    !response.provider_source_payload_fingerprint ||
+    !Array.isArray(response.albums) ||
+    !validIdSet(response.failed_album_ids) ||
+    !validIdSet(response.requested_album_ids)
+  ) {
+    throw new Error("Invalid catalogue acquisition response.");
+  }
+
+  const accounted = [
+    ...response.albums.map((album) => album.apple_music_id),
+    ...response.failed_album_ids,
+  ];
+
+  if (
+    !validIdSet(accounted) ||
+    accounted.length !== input.albumIds.length ||
+    response.requested_album_ids.length !== input.albumIds.length ||
+    response.requested_album_ids.some((id) => !input.albumIds.includes(id)) ||
+    accounted.some((id) => !input.albumIds.includes(id))
+  ) {
+    throw new Error("Incomplete catalogue acquisition response.");
+  }
+
+  return response;
 }
 
 export async function previewGovernedArtistDiscography(

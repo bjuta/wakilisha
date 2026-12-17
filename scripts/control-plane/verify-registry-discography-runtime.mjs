@@ -95,7 +95,7 @@ requireText(
 );
 requireText(provider, 'const SEARCH_PAGE_SIZE = 25;', providerPath);
 requireText(provider, 'const DISCOVERY_SAFETY_LIMIT = 1000;', providerPath);
-requireText(provider, 'while (ids.length < DISCOVERY_SAFETY_LIMIT)', providerPath);
+requireText(provider, 'ids.length === DISCOVERY_SAFETY_LIMIT', providerPath);
 requireText(provider, 'skipped_existing_album_ids', providerPath);
 requireText(provider, 'artist.metadata?.apple_music_album_ids', providerPath);
 requireText(provider, 'targeted: requestedIds.length > 0', providerPath);
@@ -240,7 +240,7 @@ requireText(adminClient, 'approved: true', adminClientPath);
 requireText(adminClient, 'await context.clone().json()', adminClientPath);
 requireText(adminClient, 'await extractInvokeError(error)', adminClientPath);
 requireText(intakeDrawer, 'Review selections', intakeDrawerPath);
-requireText(intakeDrawer.slice(intakeDrawer.indexOf('{/* Apply error */}'), intakeDrawer.indexOf('{/* Stats summary bar */}')), 'onClick={() => setApplyError(null)}', intakeDrawerPath);
+requireText(intakeDrawer.slice(intakeDrawer.indexOf('{/* Apply error */}'), intakeDrawer.indexOf('{/* Stats summary bar */}')), '() => setApplyError(null)}', intakeDrawerPath);
 requireText(reviewConflictMigration, 'Unresolved provider Artist identity collides with an existing credited-name identity; review is required.', 'review-conflict migration');
 if ((reviewConflictMigration.match(/errcode='PT409'/g) ?? []).length !== 2) {
   throw new Error('review-conflict migration: two non-retryable SQL states are required');
@@ -257,14 +257,14 @@ for (const fragment of [
 
 // The Artist detail route owns canonical Artist UUID authority. Slug remains
 // routing/display context only and cannot be used as Discography mutation authority.
-requireText(intakeDrawer, 'previewGovernedArtistDiscography(artistId)', intakeDrawerPath);
+requireText(intakeDrawer, 'discoverGovernedArtistDiscography(artistId)', intakeDrawerPath);
 requireText(intakeDrawer, 'currentArtistId: artistId', intakeDrawerPath);
 requireText(intakeDrawer, 'evidenceAssertionId', intakeDrawerPath);
 requireText(intakeDrawer, 'applyReviewedArtistDiscography({', intakeDrawerPath);
 requireText(intakeDrawer, 'Select at least one album to apply.', intakeDrawerPath);
 requireText(intakeDrawer, 'action !== "merge" && action !== "canonicalize"', intakeDrawerPath);
 forbidText(intakeDrawer, 'Review every release before applying.', intakeDrawerPath);
-requireText(intakeDrawer, 'disabled={applying || mergeCount + canonCount === 0}', intakeDrawerPath);
+requireText(intakeDrawer, 'disabled={applying || retryPending || mergeCount + canonCount === 0}', intakeDrawerPath);
 requireText(intakeDrawer, 'setAdditionalPrimaryArtists({});', intakeDrawerPath);
 requireText(intakeDrawer, 'Apply review', intakeDrawerPath);
 requireText(intakeDrawer, 'Confirm Discography review', intakeDrawerPath);
@@ -357,5 +357,15 @@ for (const [key, expected] of Object.entries({
     throw new Error(`${manifestPath}: ingest-artist-discography.${key} drifted`);
   }
 }
+
+requireText(provider, "fetchCompleteRelationship", providerPath);
+requireText(provider, "appleContinuation", providerPath);
+requireText(governedHandler, 'mode === "discover"', governedHandlerPath);
+requireText(governedHandler, 'mode === "acquire"', governedHandlerPath);
+requireText(governedBroker, "admin_validate_registry_discography_acquisition_v1", governedBrokerPath);
+requireText(adminClient, "acquireGovernedArtistDiscography", adminClientPath);
+requireText(intakeDrawer, "evidenceByAlbumId", intakeDrawerPath);
+requireText(intakeDrawer, "pendingApply.current.shift()", intakeDrawerPath);
+requireText(intakeDrawer, "Retry same selections", intakeDrawerPath);
 
 console.log("REGISTRY_DISCOGRAPHY_RUNTIME_CONVERGENCE_PASS");

@@ -56,6 +56,18 @@ export interface DiscographyProviderObservation {
   };
   albums: DiscographyProviderAlbumObservation[];
   failed_album_ids: string[];
+  discovery_evidence_assertion_id?: string;
+  discovery?: {
+    discovered_album_ids: string[];
+    skipped_existing_album_ids: string[];
+    fetched_album_ids: string[];
+    targeted: boolean;
+    discovery_exhausted: boolean;
+    search_page_size: number;
+    discovery_safety_limit: number;
+    discovery_only?: boolean;
+    pending_album_ids?: string[];
+  };
 }
 
 export interface FrozenDiscographyReviewDecision {
