@@ -35,7 +35,7 @@ export type RecordingCaseEvidenceBindingV1 = Readonly<{
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
-const ALLOWED_USE = new Set(["first_party", "documented_consent", "documented_contract", "open_license"]);
+const ALLOWED_USE = new Set(["first_party", "documented_consent", "documented_contract", "open_license", "research_observation"]);
 const same = (...ids: string[]) => ids.every(id => id === ids[0]);
 
 /** A successful result means structurally bound, NOT independently verified,

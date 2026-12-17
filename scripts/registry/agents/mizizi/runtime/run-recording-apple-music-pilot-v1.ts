@@ -18,7 +18,7 @@ export type RecordingPilotInputV1 = Readonly<{
   recordingId: string;
   determinationEventId: string;
   determinationRevision: number;
-  sourceUseBasis?: "first_party" | "documented_consent" | "documented_contract" | "open_license";
+  sourceUseBasis?: "first_party" | "documented_consent" | "documented_contract" | "open_license" | "research_observation";
   sourceUseDetail?: string;
   verificationRef?: string;
 }>;
@@ -77,7 +77,7 @@ function inputValid(v: RecordingPilotInputV1): void {
       v.determinationRevision < 1 || !["record","inspect"].includes(v.mode))
     throw new TypeError("MIZIZI_RECORDING_PILOT_INVALID_REQUEST");
   if (v.mode === "record" && (
-      !["first_party","documented_consent","documented_contract","open_license"].includes(v.sourceUseBasis || "") ||
+      !["first_party","documented_consent","documented_contract","open_license","research_observation"].includes(v.sourceUseBasis || "") ||
       !text(v.sourceUseDetail,4000) || (v.sourceUseDetail?.length ?? 0)<12 ||
       !text(v.verificationRef,1000) || (v.verificationRef?.length ?? 0)<12
     ))
@@ -183,6 +183,8 @@ export async function runRecordingAppleMusicPilotV1(
   const sourceFingerprint=SHA(providerResponse);
   const claim={
     ...observation,
+    artworkUrl:null,
+    previewUrl:null,
     identity_status:"pending_independent_review",
     chart_title:lead.title,chart_artist:lead.artist,
     title_artist_exact:true,

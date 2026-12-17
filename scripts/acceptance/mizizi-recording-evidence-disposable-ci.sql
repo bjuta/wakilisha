@@ -208,3 +208,176 @@ $negative$;
 reset session authorization;
 rollback;
 \echo WK_RECORDING_DISPOSABLE_ROLLBACK=PASS
+
+-- Private factual research retention and media-authority rejection.
+begin;
+
+insert into platform_private.charts2_recording_determination_events_v1 (
+  id, recording_id, revision, previous_event_id,
+  request_id, request_sha256, actor_id, canonical_track_id,
+  state, appearances, assertions, review_note, evidence_url
+) values (
+  '8bc50000-0000-4000-8000-000000000002',
+  '8bc50000-0000-4000-8000-000000000001',
+  1, null,
+  '8bc50000-0000-4000-8000-000000000003',
+  repeat('c',64),
+  '8bc50000-0000-4000-8000-000000000004',
+  null, 'confirmed',
+  '[{"rank":1,"receipt_id":"8bc50000-0000-4000-8000-000000000005","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]'::jsonb,
+  '[{"field":"title","value":"Finale"},{"field":"artist_display","value":"Bien & Alikiba"}]'::jsonb,
+  'Disposable factual research retention fixture.',
+  'https://example.test/recording-research-observation'
+);
+
+select id as research_workspace
+from mizizi_private.workspaces
+where workspace_key='wakilisha-internal'
+and status='active'
+\gset
+
+set session authorization mizizi_executor;
+
+select mizizi_private.open_recording_research_case_v1(
+  :'research_workspace'::uuid,
+  '8bc50000-0000-4000-8000-000000000001'::uuid,
+  '8bc50000-0000-4000-8000-000000000002'::uuid,
+  1,
+  'charts.recording_research.v1'
+) as research_case
+\gset
+
+select set_config(
+  'wk.acceptance.research_workspace',
+  :'research_workspace',
+  true
+);
+
+select set_config(
+  'wk.acceptance.research_case',
+  :'research_case',
+  true
+);
+
+select mizizi_private.record_recording_research_evidence_v1(
+  :'research_workspace'::uuid,
+  :'research_case'::uuid,
+  1,
+  '8bc50000-0000-4000-8000-000000000001'::uuid,
+  '8bc50000-0000-4000-8000-000000000002'::uuid,
+  1,
+  'registry.recording.identity',
+  '{"title":"Finale","artist":"Bien & Alikiba","artworkUrl":null,"previewUrl":null}'::jsonb,
+  'apple_music','1846452662','KE',
+  'apple_music:catalog:ke:songs:1846452662',
+  repeat('d',64),
+  '2026-12-17 10:00:00+00'::timestamptz,
+  'apple_music:catalog:ke:songs:1846452662',
+  'research_observation',
+  'Private factual research, no media licence asserted.',
+  'disposable-research-observation-acceptance'
+) as research_evidence
+\gset
+
+do $test$
+declare
+  v_claim text;
+  v_observation jsonb;
+  v_rejected integer := 0;
+begin
+  for v_claim, v_observation in
+    select * from (
+      values
+        ('registry.recording.artwork', '{}'::jsonb),
+        ('registry.recording.preview', '{}'::jsonb),
+        ('registry.recording.destination', '{}'::jsonb),
+        ('registry.recording.identity',
+         '{"artworkUrl":"https://example.test/artwork.jpg"}'::jsonb),
+        ('registry.recording.identity',
+         '{"previewUrl":"https://example.test/preview.m4a"}'::jsonb)
+    ) as forbidden(claim_key, observation)
+  loop
+    begin
+      perform mizizi_private.record_recording_research_evidence_v1(
+        current_setting('wk.acceptance.research_workspace')::uuid,
+        current_setting('wk.acceptance.research_case')::uuid,
+        1,
+        '8bc50000-0000-4000-8000-000000000001'::uuid,
+        '8bc50000-0000-4000-8000-000000000002'::uuid,
+        1,
+        v_claim,
+        v_observation,
+        'apple_music','1846452662','KE',
+        'apple_music:catalog:ke:songs:1846452662',
+        repeat('e',64),
+        '2026-12-17 10:00:00+00'::timestamptz,
+        'apple_music:catalog:ke:songs:1846452662',
+        'research_observation',
+        'Private factual research, no media licence asserted.',
+        'disposable-media-authority-negative-test'
+      );
+
+      raise exception 'Forbidden media claim was accepted';
+    exception
+      when sqlstate '22023' then
+        if sqlerrm not in (
+          'Research observation cannot confer media authority',
+          'Research observation cannot retain media asset URLs'
+        ) then
+          raise;
+        end if;
+        v_rejected := v_rejected + 1;
+    end;
+  end loop;
+
+  if v_rejected <> 5 then
+    raise exception 'Expected five media-authority rejections';
+  end if;
+end
+$test$;
+
+\echo WK_RESEARCH_MEDIA_AUTHORITY_REJECTED=PASS
+
+reset session authorization;
+
+select (
+  count(*) = 1
+) as research_retained
+from platform_private.registry_evidence_assertions e
+join mizizi_private.case_receipt_links l
+  on l.authority_id=e.id
+ and l.authority_fingerprint=e.assertion_fingerprint
+where e.id=:'research_evidence'::uuid
+and e.subject_type='recording'
+and e.subject_id='8bc50000-0000-4000-8000-000000000001'::uuid
+and e.source_use_basis='research_observation'
+and e.source_payload_fingerprint=repeat('d',64)
+and e.claim_payload->>'publication_state'='held'
+and e.claim_payload->>'playback_state'='not_authorized'
+and e.claim_payload->'observation'->>'title'='Finale'
+and e.claim_payload->'observation'->>'artist'='Bien & Alikiba'
+and l.case_id=:'research_case'::uuid
+and l.workspace_id=:'research_workspace'::uuid
+\gset
+
+\if :research_retained
+  \echo WK_RESEARCH_OBSERVATION_RETENTION=PASS
+\else
+  select 1/0;
+\endif
+
+select (count(*)=1) as research_no_extra_evidence
+from platform_private.registry_evidence_assertions
+where subject_type='recording'
+and subject_id='8bc50000-0000-4000-8000-000000000001'::uuid
+\gset
+
+\if :research_no_extra_evidence
+  \echo WK_RESEARCH_NO_FORBIDDEN_WRITES=PASS
+\else
+  select 1/0;
+\endif
+
+rollback;
+
+\echo WK_RESEARCH_OBSERVATION_ROLLBACK=PASS

@@ -403,3 +403,190 @@ grant execute on function
   )
   to mizizi_executor;
 commit;
+
+
+-- Private factual research observations.
+
+CREATE OR REPLACE FUNCTION mizizi_private.record_recording_research_evidence_v1(p_workspace_id uuid, p_case_id uuid, p_case_revision integer, p_recording_id uuid, p_determination_event_id uuid, p_determination_revision integer, p_claim_key text, p_observation jsonb, p_provider text, p_provider_object_id text, p_territory text, p_source_ref text, p_source_payload_fingerprint text, p_observed_at timestamp with time zone, p_lineage_key text, p_source_use_basis text, p_source_use_detail text, p_verification_ref text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+ SET "TimeZone" TO 'UTC'
+AS $function$
+declare
+  v_case mizizi_private.cases%rowtype;
+  v_event platform_private.charts2_recording_determination_events_v1%rowtype;
+  v_claim jsonb;
+  v_fingerprint text;
+  v_evidence platform_private.registry_evidence_assertions%rowtype;
+  v_link mizizi_private.case_receipt_links%rowtype;
+begin
+  perform mizizi_private.assert_executor_v1();
+  if session_user <> 'mizizi_executor' then
+    raise exception 'Recording evidence requires approved MIZIZI JIT executor'
+      using errcode='42501';
+  end if;
+  if p_workspace_id is null or p_case_id is null or p_recording_id is null
+     or p_determination_event_id is null or coalesce(p_case_revision,0)<1
+     or coalesce(p_determination_revision,0)<1
+     or p_claim_key is null or p_claim_key not in (
+       'registry.recording.identity','registry.recording.release',
+       'registry.recording.artwork','registry.recording.destination',
+       'registry.recording.preview','registry.recording.credits'
+     )
+     or p_observation is null or jsonb_typeof(p_observation)<>'object'
+     or octet_length(p_observation::text)>8192
+     or p_provider is distinct from 'apple_music'
+     or p_provider_object_id is null
+     or p_provider_object_id !~ '^[0-9]{4,24}$'
+     or p_territory is distinct from 'KE'
+     or p_source_ref is null or length(btrim(p_source_ref))=0
+     or p_source_ref <> 'apple_music:catalog:ke:songs:'||p_provider_object_id
+     or p_source_payload_fingerprint is null
+     or p_source_payload_fingerprint !~ '^[0-9a-f]{64}$'
+     or p_observed_at is null or p_observed_at>clock_timestamp()
+     or p_lineage_key is null or length(btrim(p_lineage_key))=0
+     or p_lineage_key <> 'apple_music:catalog:ke:songs:'||p_provider_object_id
+     or p_source_use_basis is null
+     or p_source_use_basis not in (
+       'first_party','documented_consent','documented_contract','open_license','research_observation'
+     )
+     or p_source_use_detail is null
+     or length(btrim(p_source_use_detail)) not between 12 and 4000
+     or p_verification_ref is null
+     or length(btrim(p_verification_ref)) not between 12 and 1000
+  then
+    raise exception 'Invalid or unproven Recording research evidence'
+      using errcode='22023';
+  end if;
+
+  select c.* into v_case from mizizi_private.cases c
+   where c.id=p_case_id and c.workspace_id=p_workspace_id for update;
+  if not found or v_case.subject_type <> 'recording'
+     or v_case.subject_id <> p_recording_id
+     or v_case.claim_family_key <> 'recording_research'
+     or v_case.revision <> p_case_revision
+     or v_case.case_state not in ('open','in_progress')
+     or v_case.current_stage <> 'research' then
+    raise exception 'Recording case revision or stage is not authorised'
+      using errcode='55000';
+  end if;
+
+  select d.* into v_event from
+    platform_private.charts2_recording_determination_events_v1 d
+   where d.recording_id=p_recording_id
+   order by d.revision desc limit 1 for share;
+  if not found or v_event.id is distinct from p_determination_event_id
+     or v_event.revision is distinct from p_determination_revision
+     or v_event.state <> 'confirmed' then
+    raise exception 'Recording determination is stale or revoked'
+      using errcode='55000';
+  end if;
+
+  -- Provider IDs are leads, not proof. This prevents unrelated Apple Music
+  -- objects being attached to the Recording even through direct JIT SQL.
+  if not exists (
+    select 1 from pg_catalog.jsonb_array_elements(v_event.appearances) x(a)
+    where a->>'provider_key'='apple_music'
+      and a->>'source_key'='apple_ke'
+      and a->>'provider_track_id'=p_provider_object_id
+  ) then
+    raise exception 'Apple Music object is not a current Recording lead'
+      using errcode='55000';
+  end if;
+
+  if p_source_use_basis = 'research_observation' then
+    if p_claim_key not in (
+      'registry.recording.identity',
+      'registry.recording.release',
+      'registry.recording.credits'
+    ) then
+      raise exception 'Research observation cannot confer media authority'
+        using errcode='22023';
+    end if;
+
+    if p_observation->>'artworkUrl' is not null
+       or p_observation->>'previewUrl' is not null then
+      raise exception 'Research observation cannot retain media asset URLs'
+        using errcode='22023';
+    end if;
+  end if;
+
+  v_claim := jsonb_build_object(
+    'contract','mizizi.recording_research_evidence.v1',
+    'determination_event_id',p_determination_event_id,
+    'determination_revision',p_determination_revision,
+    'case_id',p_case_id,'case_revision',p_case_revision,
+    'provider',p_provider,'provider_object_id',p_provider_object_id,
+    'territory',p_territory,'observation',p_observation,
+    'verification_ref',p_verification_ref,
+    'publication_state','held','playback_state','not_authorized'
+  );
+  if octet_length(v_claim::text)>16384 then
+    raise exception 'Recording assertion exceeds private evidence limit'
+      using errcode='22023';
+  end if;
+  v_fingerprint := encode(extensions.digest(convert_to(
+    jsonb_build_object('subject',p_recording_id,'claim_key',p_claim_key,
+      'claim',v_claim,'source_ref',p_source_ref,
+      'source_payload_fingerprint',p_source_payload_fingerprint,
+      'observed_at',p_observed_at,'lineage_key',p_lineage_key,
+      'source_use_basis',p_source_use_basis,
+      'source_use_detail',p_source_use_detail)::text,
+    'UTF8'),'sha256'),'hex');
+
+  insert into platform_private.registry_evidence_assertions (
+    subject_type,subject_id,claim_key,claim_payload,trust_class,
+    source_kind,source_ref,source_payload_fingerprint,observed_at,
+    recorded_by_principal_key,assertion_fingerprint,originator_ref,
+    upstream_source_ref,lineage_key,verification_method,
+    source_use_basis,source_use_detail
+  ) values (
+    'recording',p_recording_id,p_claim_key,v_claim,'EXTERNAL_EVIDENCE',
+    'provider_api',p_source_ref,p_source_payload_fingerprint,p_observed_at,
+    'system:mizizi',v_fingerprint,
+    'mizizi:recording_case:'||p_case_id::text,
+    p_source_ref,p_lineage_key,'provider_object_review',
+    p_source_use_basis,p_source_use_detail
+  ) on conflict (assertion_fingerprint) do nothing;
+  select e.* into strict v_evidence
+    from platform_private.registry_evidence_assertions e
+   where e.assertion_fingerprint=v_fingerprint for share;
+  if v_evidence.subject_type<>'recording'
+     or v_evidence.subject_id<>p_recording_id
+     or v_evidence.claim_key<>p_claim_key
+     or v_evidence.claim_payload<>v_claim
+     or v_evidence.source_ref<>p_source_ref
+     or v_evidence.source_payload_fingerprint<>p_source_payload_fingerprint
+     or v_evidence.source_use_basis is distinct from p_source_use_basis
+     or v_evidence.source_use_detail is distinct from p_source_use_detail then
+    raise exception 'Existing immutable Recording assertion fingerprint drift'
+      using errcode='23514';
+  end if;
+
+  insert into mizizi_private.case_receipt_links (
+    workspace_id,case_id,relation_type,authority_schema,
+    authority_object_type,authority_id,authority_fingerprint,
+    linked_by_actor_key,link_reason
+  ) values (
+    p_workspace_id,p_case_id,'evidence','platform_private',
+    'registry_evidence_assertions',v_evidence.id,v_fingerprint,
+    'system:mizizi',
+    'Linked immutable private Recording research evidence to exact governed MIZIZI case.'
+  ) on conflict (case_id,relation_type,authority_schema,authority_object_type,authority_id)
+    do nothing;
+  select l.* into strict v_link from mizizi_private.case_receipt_links l
+    where l.case_id=p_case_id and l.relation_type='evidence'
+      and l.authority_schema='platform_private'
+      and l.authority_object_type='registry_evidence_assertions'
+      and l.authority_id=v_evidence.id for share;
+  if v_link.workspace_id<>p_workspace_id
+     or v_link.authority_fingerprint<>v_fingerprint
+     or v_link.linked_by_actor_key<>'system:mizizi' then
+    raise exception 'Existing Recording evidence receipt drift'
+      using errcode='23514';
+  end if;
+  return v_evidence.id;
+end
+$function$;
