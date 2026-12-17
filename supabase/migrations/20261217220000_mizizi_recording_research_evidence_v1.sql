@@ -156,7 +156,7 @@ begin
      or octet_length(p_observation::text)>8192
      or p_provider is distinct from 'apple_music'
      or p_provider_object_id is null
-     or p_provider_object_id !~ '^[0-9]{4,24}
+     or p_provider_object_id !~ '^[0-9]{4,24}$'
      or p_territory is distinct from 'KE'
      or p_source_ref is null or length(btrim(p_source_ref))=0
      or p_source_ref <> 'apple_music:catalog:ke:songs:'||p_provider_object_id
