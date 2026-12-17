@@ -59,9 +59,16 @@ select mizizi_private.record_recording_research_evidence_v1(
 ) as replay_evidence_id
 \gset
 
+select set_config('wk.workspace_id', :'workspace_id', true),
+       set_config('wk.recording_id', :'recording_id', true),
+       set_config('wk.event_id', :'event_id', true),
+       set_config('wk.case_id', :'case_id', true),
+       set_config('wk.evidence_id', :'evidence_id', true),
+       set_config('wk.replay_evidence_id', :'replay_evidence_id', true);
+
 do $negative$
 begin
-  if :'evidence_id' is distinct from :'replay_evidence_id' then
+  if current_setting('wk.evidence_id') is distinct from current_setting('wk.replay_evidence_id') then
     raise exception 'Recording evidence replay created a second assertion';
   end if;
 end
@@ -71,8 +78,8 @@ $negative$;
 do $negative$
 begin
   perform mizizi_private.record_recording_research_evidence_v1(
-    :'workspace_id'::uuid,:'case_id'::uuid,2,
-    :'recording_id'::uuid,:'event_id'::uuid,1,
+    current_setting('wk.workspace_id')::uuid,current_setting('wk.case_id')::uuid,2,
+    current_setting('wk.recording_id')::uuid,current_setting('wk.event_id')::uuid,1,
     'registry.recording.identity','{"title":"Stale"}'::jsonb,
     'apple_music','disposable-object-001','KE',
     'apple_music:fixture:disposable-object-001',repeat('b',64),
@@ -98,11 +105,11 @@ begin
     from mizizi_private.case_receipt_links l
     join platform_private.registry_evidence_assertions e
       on e.id=l.authority_id
-   where l.case_id=:'case_id'::uuid
-     and l.workspace_id=:'workspace_id'::uuid
+   where l.case_id=current_setting('wk.case_id')::uuid
+     and l.workspace_id=current_setting('wk.workspace_id')::uuid
      and l.authority_fingerprint=e.assertion_fingerprint
      and e.subject_type='recording'
-     and e.subject_id=:'recording_id'::uuid
+     and e.subject_id=current_setting('wk.recording_id')::uuid
      and e.claim_payload->>'publication_state'='held'
      and e.claim_payload->>'playback_state'='not_authorized';
   if v_count<>1 then
@@ -141,8 +148,8 @@ set session authorization mizizi_executor;
 do $negative$
 begin
   perform mizizi_private.record_recording_research_evidence_v1(
-    :'workspace_id'::uuid,:'case_id'::uuid,1,
-    :'recording_id'::uuid,:'event_id'::uuid,1,
+    current_setting('wk.workspace_id')::uuid,current_setting('wk.case_id')::uuid,1,
+    current_setting('wk.recording_id')::uuid,current_setting('wk.event_id')::uuid,1,
     'registry.recording.release','{"release":"Revoked"}'::jsonb,
     'apple_music','disposable-object-001','KE',
     'apple_music:fixture:disposable-object-001',repeat('d',64),
