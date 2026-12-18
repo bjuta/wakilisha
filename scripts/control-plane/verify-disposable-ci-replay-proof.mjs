@@ -145,6 +145,29 @@ export function validateSeoPublicRowsPair(changedActive, proofs) {
   }
   return [];
 }
+export const RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE = "recording_research_disposable_ci_clean_replay_v1";
+const RECORDING_RESEARCH_MIGRATION = "supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql";
+const RECORDING_RESEARCH_WORKFLOW = "MIZIZI Recording Research Focused Checks";
+const RECORDING_RESEARCH_WORKFLOW_FILE = ".github/workflows/mizizi-recording-focused.yml";
+const RECORDING_RESEARCH_VERIFIER = "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql";
+export const RECORDING_RESEARCH_CI_MARKERS = Object.freeze([
+  "WK_RECORDING_NO_REMOTE_TARGET=PASS",
+  "WK_RECORDING_EXACT_LEDGER=306",
+  "WK_RECORDING_EXACT_LEDGER=307",
+  "WK_RECORDING_PUBLIC_EDITORIAL_TYPES_UNCHANGED=PASS",
+  "WK_RECORDING_STALE_CASE_REJECTED=PASS",
+  "WK_RECORDING_UNRELATED_PROVIDER_REJECTED=PASS",
+  "WK_RECORDING_EVIDENCE_RECEIPT=PASS",
+  "WK_RECORDING_PRIVATE_ACL=PASS",
+  "WK_RECORDING_REVOKED_DETERMINATION_REJECTED=PASS",
+  "WK_RECORDING_REVOKED_LEAD_REJECTED=PASS",
+  "WK_RECORDING_DISPOSABLE_ROLLBACK=PASS",
+  "WK_RESEARCH_MEDIA_AUTHORITY_REJECTED=PASS",
+  "WK_RESEARCH_OBSERVATION_RETENTION=PASS",
+  "WK_RESEARCH_NO_FORBIDDEN_WRITES=PASS",
+  "WK_RESEARCH_OBSERVATION_ROLLBACK=PASS",
+  "WK_RECORDING_LOCAL_CLEANUP=PASS"
+]);
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -169,7 +192,8 @@ export function isDisposableCiReplayProof(proof){
     proof?.proof_mode===SEO_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===REGISTRY_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -246,8 +270,19 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       !HEX64.test(proof.generated_baseline_types_sha256??"")||proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256||
       proof.generated_schema_delta?.added!==0||proof.generated_schema_delta?.removed!==0||proof.generated_schema_delta?.changed!==0||
       proof.migration_version!==SEO_STATEMENT_HEAD))e.push("SEO statement exact replay, schema parity and artifact proof missing");
-  const expectedWorkflow = isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isRecordingResearch = proof?.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE;
+  if(isRecordingResearch!==(migrationFile===RECORDING_RESEARCH_MIGRATION))
+    e.push("Recording research requires its own exact migration replay proof");
+  if(isRecordingResearch && (proof?.baseline_migration_count!==306 ||
+      proof?.schema_migration_count!==307 ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") ||
+      !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      !HEX64.test(proof?.generated_baseline_types_sha256??"") ||
+      proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256))
+    e.push("Recording research baseline/candidate ledger, schema parity or verifier binding missing");
+  const expectedWorkflow = isRecordingResearch ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -307,6 +342,21 @@ export function validateDisposableCiReplayRepositoryState({
       .map(x=>path.basename(x)).sort();
     const paired=proof.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE;
     const statement=proof.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
+    if(proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+      const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
+      if(delta.status!==0 || delta.stdout.trim()!=="A\t"+RECORDING_RESEARCH_MIGRATION)
+        errors.push("Recording research replay must add only its migration to the accepted baseline");
+      const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
+      if(baselineTypes.status!==0 || baselineTypes.stdout.trim()!==typesReplay.stdout.trim())
+        errors.push("Recording research private-only migration changed committed public types");
+      for(const [file,blob] of [[RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
+        [RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
+        const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
+        const now=git(["hash-object",file],{allowFailure:true});
+        if(then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || now.stdout.trim()!==blob)
+          errors.push("Recording research replay verifier/workflow bytes changed: "+file);
+      }
+    }
     if (paired||statement) {
       for (const [file,blob] of [[SEO_PUBLIC_ROWS_RUNNER,statement?proof.verifier_git_blob_sha:SEO_PUBLIC_ROWS_RUNNER_BLOB],
           [SEO_PUBLIC_ROWS_WORKFLOW,statement?proof.workflow_git_blob_sha:SEO_PUBLIC_ROWS_WORKFLOW_BLOB],
