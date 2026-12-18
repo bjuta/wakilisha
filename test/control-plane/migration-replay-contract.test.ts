@@ -260,7 +260,7 @@ describe(
         ["20261218132208_mizizi_recording_policy_job_admission_v1.sql","f6484823649eadb13e400ae7c7168cdbc98e5ee07481d5f13c74fe344488967d"],
       ];
       // Synthetic test data, never a CI receipt.
-      const candidate="3ede458283c91ae9fae979339fd8d7128e231af33b7e94cbfe710cb1b10d2f98";
+      const candidate="fc47df9fd0d04bb98fc9e0149f7270de019cd79085ae9d738be7620b11c78ab5";
       const pair=files.map(([file,digest])=>({...prior,
         proof_mode:RECORDING_ENGINE_CI_REPLAY_PROOF_MODE,
         migration_file:"supabase/migrations/"+file,migration_sha256:digest,migration_version:file.slice(0,14),
