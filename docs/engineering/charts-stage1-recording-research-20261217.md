@@ -1,6 +1,47 @@
 # Stage 1 Recording research, 17 December 2026
 
-## Revised implementation plan — 18 December 2026
+## Cost-independent research execution — 18 December 2026 (current decision)
+
+**Decision:** Remove mandatory paid LLM inference and metered web-search services from routine MIZIZI research before releasing the Recording research engine. MIZIZI must be able to discover, read, extract, verify and retain factual observations using its own server-side software and permitted source access, with no Anthropic or OpenAI key configured. This decision supersedes the flagship-model web adapter, mandatory `webModel` and `ANTHROPIC_API_KEY` requirements described in the earlier implementation record below. It does not discard the existing case/job, evidence, identity, review or Charts projection work.
+
+### Why this decision was made
+
+The 14 December Top 100 ten-Recording Mac Docker acceptance completed all ten existing jobs, with 11 retained private observations (10 Apple Music, one MusicBrainz), 97/97 focused regression tests, and zero additional provider requests or worker cycles on repeat. The web provider made 53 recorded requests, but produced no verified factual observations. Seven web investigations returned no validated evidence and three were unavailable. Spotify was not authorized. Independent Production review, public enrichment and playback were not authorized or proved. Chart and Registry state remained unchanged.
+
+These are observed local results from the user-reported acceptance, not a GitHub CI replay receipt or Production deployment. They establish that the private retention/reuse machinery works and that paid model-mediated search is not delivering sufficient factual research value. Do not repeat the paid batch or reset its source-request budgets. Preserve the existing Docker reports and the verified local runtime patch separately from this documentation commit.
+
+### Operating constraint
+
+- **Zero incremental paid research API fees:** no paid inference, paid search subscription, billable fallback, compulsory external AI subscription, or new hosting subscription. Use the existing authorized runtime and infrastructure. Existing provider credentials and subscriptions are not assumed to be free to obtain; reuse them only where already available and authorized.
+- Public pages are not blanket permission to crawl, republish or redistribute content. Respect each source's actual access policy, rate limit, authorization, robots directives and applicable licence. Do not bypass access restrictions or send private Registry/workspace data to external services. Missing or inaccessible material is a legitimate research outcome.
+- Free API quotas are limits, not guarantees of unrestricted availability. Disable any path that could incur paid charges; pause/defer research when quotas are exhausted. Existing compute, storage and bandwidth still have operational costs.
+- A locally executed open-weight model may optionally assist with difficult text in the future, subject to its licence and existing hardware capacity; it must not be required to operate, verify or complete routine research.
+
+### Replacement approach
+
+| Research capability | Initial sources and methods |
+| --- | --- |
+| Internal lookup and structured metadata | Existing Registry, chart observations, retained evidence, Apple Music with existing authorized access, MusicBrainz, Wikidata, and other explicitly permitted APIs. |
+| Discovery of official sources and music credits | Exact provider object IDs, ISRC, artist/title aliases, official artist and label sites, YouTube Data API within its available quota, official video descriptions, and links from existing sources. Discogs and other catalogues only when access is established. |
+| Open-web discovery | Permitted publisher/site-search endpoints, RSS feeds, sitemaps and relevant links from known sources. Use the free Common Crawl URL index/archive selectively when useful for known URLs or domains; it is not a turnkey full-text search service for the whole web. No dependency on scraping a commercial general-purpose search engine or on a paid metasearch backend. |
+| Source reading and extraction | Bounded direct HTTP requests through the existing worker; parse structured metadata (JSON-LD, HTML metadata, explicitly labelled credits), text and relevant contextual facts. Match source identity and Recording version before retaining small supported factual values. No media download or raw page retention as evidence. |
+| Search and reuse | Existing PostgreSQL search/Registry and evidence receipts first. A lightweight index of lawfully accessible cultural-source references may be developed incrementally if useful; it is a discovery aid, not a second evidence store and not a prerequisite for this release. |
+
+Source authorities: [MusicBrainz API rate limits](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting), [Wikimedia API access policy](https://www.mediawiki.org/wiki/Wikimedia_APIs/Access_policy), [YouTube Data API quotas](https://developers.google.com/youtube/data/determine_quota_cost), [Common Crawl data access](https://commoncrawl.org/get-started) and [URL index](https://index.commoncrawl.org/). Revalidate availability and authorization in the actual runtime before using a source; these links do not constitute an integration test or permission to retain content.
+
+### Implementation and release endpoint
+
+1. Replace the model-mediated open-web adapter in `scripts/registry/agents/mizizi/runtime/recording-research-sources-v1.ts` with direct discovery, bounded retrieval and deterministic factual extraction; update policy validation and the existing batch entry point so a paid-model key is not required. Reuse the established JIT worker, provider request budgets, case/evidence receipt writer, independent source verification and review. Enforce source-domain and redirect validation, private-network denial, time/size limits, caching, rate limiting and explicit source outcomes. Preserve historical policy fingerprints and completed evidence; a changed research policy must use the existing governed admission/revalidation path, never rewrite old jobs or receipts to make a new run appear free.
+2. Prove the replacement in the existing Mac Docker environment on an actual confirmed Recording with a permitted original web source, with no paid-inference or paid-search credentials. Capture actual discovery and successful source reading, at least one supported factual observation where evidence is available, provenance, the private retention boundary, and a repeat with no duplicate evidence or unnecessary requests. If the source yields no support, report that outcome instead of manufacturing a positive finding. Use the existing focused regression/SQL harness; retain the ten-Recording acceptance as historical evidence rather than replaying paid requests.
+3. Release the completed engine on the existing implementation branch through the one coordinated PR, generated type verification, actual CI migration replay receipt and repository promotion contract. No separate provider release, new scheduler, parallel evidence store, hosted preview, or unrelated infrastructure. Do not start the Production research batch or expose enrichment unless the cost-independent runtime and its required authority have been proved.
+
+**Definition of done (additional):** the Recording researcher operates and safely completes bounded research without a flagship LLM subscription or paid search provider; all discoveries, unavailable sources, validated facts and unresolved questions are reported truthfully. Source discovery and original-source factual retention are demonstrated in the new runtime, not inferred from the previous web-search calls. Production may operate on existing approved infrastructure only after the established release checks.
+
+---
+
+## Revised implementation plan — 18 December 2026 (historical provider design)
+
+The current cost-independent decision above supersedes the paid-model web-provider selection and its corresponding configuration; the remaining research mandate, governance and release sequence still apply.
 
 **Decision:** Build a reusable MIZIZI cultural research engine, with Charts as its first operational application. Deliver one integrated implementation on `feat/charts-mizizi-stage1-complete`, one end-to-end Mac Docker acceptance exercise and one coordinated PR/release. This plan supersedes the earlier staged next-gate/deployment sequencing below; the dated baseline and evidence remain historical records.
 
@@ -74,6 +115,8 @@ Extend/consolidate the existing Recording acceptance SQL, worker, evidence-bindi
 **Definition of done:** MIZIZI researches beyond streaming catalogues, follows genuine leads, retains and reuses evidence, distinguishes supported facts from conflicts, and delivers verified enrichment to Charts. Ten-recording and repeat-run acceptance on Docker, existing regression/replay checks, and actual Production deployment/operation must be observed. Documentation, source code, mock tests or the previous Apple Music pilot alone do not establish completion.
 
 ## Pass 1 implementation candidate (18 December)
+
+Historical implementation and prerelease configuration. The cost-independent decision above requires replacing the mandatory model-mediated web adapter before release.
 
 The implementation branch contains the batch runner, bounded structured and open-web source adapters, existing shared job completion and private evidence persistence, independent review in the existing Headquarters case panel, and the existing Charts public transport extension. There is one CLI-generated forward migration, `20261218095332_mizizi_recording_research_engine_v1.sql`. No new queue, evidence table, scheduler, or CI workflow. Historical evidence, rank and canonical admission remain unchanged. The prior grant-based planning API remains available; the batch handler enforces its current scoped JIT authority from leased SQL gateways instead of manufacturing a planner grant.
 
