@@ -12,6 +12,7 @@ on:
       - "test/registry/mizizi-recording-*.test.ts"
       - "test/registry/mizizi-research-worker-cycle.test.ts"
       - "supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql"
+      - "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
       - "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql"
   workflow_dispatch:
 
@@ -47,6 +48,7 @@ jobs:
           scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-apple-music-pilot-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
 
   recording-disposable-postgres:
     name: Disposable local PostgreSQL Recording evidence end-to-end
@@ -65,10 +67,10 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.121.0
-      - name: Replay baseline, apply candidate and prove unchanged public types
+      - name: Replay baseline, apply candidate and verify generated public types
         run: |
           set -euo pipefail
-          M="supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql"
+          M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
           mv "$M" "$CAPTURE/candidate.sql"
@@ -83,16 +85,16 @@ jobs:
             test "$(wc -l < "$CAPTURE/actual.txt")" -eq "$1"
             echo "WK_RECORDING_EXACT_LEDGER=$1"
           }
-          ledger 306
+          ledger 307
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/baseline.types.ts"
           test -s "$CAPTURE/baseline.types.ts"
           mv "$CAPTURE/candidate.sql" "$M"
           supabase migration up --local
-          ledger 307
-          test "$(tail -n 1 "$CAPTURE/actual.txt")" = 20261217214923
+          ledger 308
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = 20261218095332
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/candidate.types.ts"
-          cmp "$CAPTURE/baseline.types.ts" "$CAPTURE/candidate.types.ts"
-          echo "WK_RECORDING_PUBLIC_EDITORIAL_TYPES_UNCHANGED=PASS"
+          cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"
+          echo "WK_RECORDING_GENERATED_TYPES_MATCH=PASS"
           echo "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256=$(sha256sum "$CAPTURE/baseline.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256=$(sha256sum "$CAPTURE/candidate.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_COMMITTED_TYPES_SHA256=$(sha256sum src/types/database.types.ts | cut -d' ' -f1)"

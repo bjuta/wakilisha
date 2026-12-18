@@ -2838,6 +2838,21 @@ Deno.serve(async (req) => {
       const editionColumns = "id, program_id, edition_slug, edition_label, edition_date, period_start, period_end, entry_count, status, methodology_version, scoring_policy_version, eligibility_policy_version";
       const entryColumns = "id, rank, previous_rank, movement, artist_slug, track_slug, track_title, artist_name, artwork_url, total_score, canonical_track_id";
 
+      function publicRecordingEnrichment(raw: unknown): Record<string, string | number | string[]> {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+        const data = raw as Record<string, unknown>;
+        const result: Record<string, string | number | string[]> = {};
+        for (const key of ["isrc","releaseTitle","releaseDate","releaseType","label","distributor"]) {
+          const value = data[key];
+          if (typeof value === "string" && value.length <= 500 && !/https?:\/\/|<[^>]*>/i.test(value)) result[key] = value;
+        }
+        if (typeof data.durationMs === "number" && Number.isSafeInteger(data.durationMs) && data.durationMs > 0) result.durationMs = data.durationMs;
+        for (const key of ["credit","context"]) {
+          const value = data[key];
+          if (Array.isArray(value) && value.length <= 50 && value.every(v => typeof v === "string" && v.length <= 500 && !/https?:\/\/|<[^>]*>/i.test(v))) result[key] = value;
+        }
+        return result;
+      }
       async function loadRecordingProjection(edition: any) {
         const { data: projection, error } = await supabase.rpc("charts2_public_recording_projection_v2", { p_edition_id: edition.id });
         if (error) throw new Error("Public recording edition projection unavailable");
@@ -2861,6 +2876,7 @@ Deno.serve(async (req) => {
             peakPosition: row.peakPosition, editionAppearances: row.editionAppearances,
             trackSlug: row.trackSlug, trackTitle: row.trackTitle, canonicalTrackId: row.canonicalTrackId,
             artistNames: row.artistNames, artistSlugs: row.artistSlugs, artworkUrl: row.artworkUrl,
+            researchEnrichment: publicRecordingEnrichment(row.researchEnrichment),
           })) };
       }
 

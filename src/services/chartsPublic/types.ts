@@ -67,6 +67,7 @@ export interface ChartEditionEntry {
   trackTitle: string;
   canonicalTrackId?: string | null;
   recordingGoverned?: boolean;
+  researchEnrichment?: Record<string, string | number | string[]>;
   comparisonAvailable?: boolean;
   artistSlugs: string[];
   artistNames: string[];

@@ -357,3 +357,62 @@ describe("Recording research inside an existing read-only MIZIZI job", () => {
    request, authority, NOW)).toThrow();
  });
 });
+
+import { createRecordingResearchHandler, runRecordingResearchBatch, parseBatchArgs } from "../../scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1";
+import { parseFetchedWebCandidates, parsePolicy, sha, type Candidate } from "../../scripts/registry/agents/mizizi/runtime/recording-research-sources-v1";
+
+describe("Integrated Recording research execution",()=>{
+ const now=Date.now(),validUntil=new Date(now+86400000).toISOString();
+ const policy=parsePolicy({sources:{web:{permissionRef:"reviewed-web-research-fixture",validUntil,allowedDomains:["example.test"]}},
+  webModel:"claude-test",musicbrainzUserAgent:""},now);
+ const url="https://example.test/credits";
+ const source={type:"web_fetch_tool_result",content:{type:"web_fetch_result",url,content:{source:{type:"text",data:"Finale. Producer: Example Person."}}}};
+ const payload=(value:string,support:string)=>({stop_reason:"end_turn",content:[source,{type:"text",text:JSON.stringify({findings:[{url,field:"credit",value,support}]})}]});
+ it("retains only small facts explicitly supported by a genuinely fetched permitted source, never snippets or invented claims",()=>{
+  expect(parseFetchedWebCandidates(payload("Producer: Example Person","Producer: Example Person."),["example.test"])).toMatchObject([
+   {provider:"web",sourceRef:url,fields:{credit:"Producer: Example Person"},standing:"candidate"}
+  ]);
+  for(const p of [payload("Producer: Another Person","Producer: Example Person."),
+    payload("Producer: Example Person","not in page"),
+    {...payload("Producer: Example Person","Producer: Example Person."),content:[{type:"text",text:"{}"}]}])
+   expect(parseFetchedWebCandidates(p,["example.test"])).toEqual([]);
+  expect(parseFetchedWebCandidates(payload("Producer: Example Person","Producer: Example Person."),["other.test"])).toEqual([]);
+  expect(()=>parsePolicy({sources:{web:{permissionRef:"test-approved-source",validUntil}},webModel:"claude-test"})).toThrow("DOMAINS_REQUIRED");
+  expect(()=>parseBatchArgs(["--latest-chart","--limit=10"])).toThrow("EXPLICIT_SCOPE");
+ });
+ it("runs the exact existing worker lifecycle with scoped jobs, durable factual receipts and no requests when rerun",async()=>{
+  const evidenceId=EVENT, job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+   attempt:1,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
+  const current={...job,caseRevision:2,recordingId:"66666666-6666-4666-8666-666666666666",
+   determinationEventId:"77777777-7777-4777-8777-777777777777",determinationRevision:1,policySha:sha(policy),
+   title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,retained:[],sourceAttempts:{}};
+  const candidate:Candidate={provider:"web",objectId:"12345678",sourceRef:url,payloadSha:"a".repeat(64),fields:{credit:"Producer: Example Person"},standing:"candidate"};
+  let saved=false,doneBatch=false,reserved=0,claimCalls=0;
+  const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
+   const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
+   if(sql.includes("admit_chart_recording"))return reply({jobId:JOB,recordingId:current.recordingId,editionId:"edition",rankingSha256:"b".repeat(64),status:doneBatch?"succeeded":"queued"});
+   if(sql.includes("read_recording_research_job"))return reply({...current,retained:saved?[{evidenceId,provider:"web",fields:candidate.fields,standing:"candidate"}]:[]});
+   if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
+   if(sql.includes("record_recording_research_observation")){expect(args[2]).toBe("web");expect(JSON.parse(String(args[6]))).toEqual(candidate.fields);saved=true;return reply(evidenceId);}
+   if(sql.includes("verify_recording_research_sources"))return reply({...verifiedSource,sourceId:evidenceId,sourceUseBasis:"research_observation",
+    subjectType:"recording",observationOnly:true,observedAt:new Date(now-1000).toISOString(),validUntil});
+   if(sql.includes("batch_results"))return reply({jobId:JOB,status:doneBatch?"succeeded":"queued"});
+   return {rows:[],rowCount:0};
+  });
+  const rpc:WorkerRpc=vi.fn(async(fn,args)=>{
+   if(fn.includes("recover_recording")){expect(args.p_job_ids).toEqual([JOB]);return {data:0,error:null};}
+   if(fn.includes("claim_recording")){
+    expect(args.p_job_ids).toEqual([JOB]);claimCalls++;
+    return {data:doneBatch?[]:[{...row,lease_expires_at:job.leaseExpiresAt}],error:null};
+   }
+   if(fn.includes("complete_recording")){expect(saved).toBe(true);expect(objResult(args.p_result).sourceReferences).toEqual([evidenceId]);doneBatch=true;return {data:done,error:null};}
+   throw new Error("unexpected RPC");
+  });
+  const web=vi.fn(async(_subject,io)=>{await io(7,async()=>({usage:{server_tool_use:{web_search_requests:1,web_fetch_requests:1}}}));return [candidate];});
+  const options={query,rpc,policy,limit:1,workerId:"recording:fixture",env:{},adapters:{web}};
+  expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
+  expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
+  expect(web).toHaveBeenCalledTimes(1);expect(reserved).toBe(7);expect(claimCalls).toBe(2);
+ });
+});
+function objResult(value:unknown){return value as Record<string,unknown>;}

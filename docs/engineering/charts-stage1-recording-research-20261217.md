@@ -73,6 +73,22 @@ Extend/consolidate the existing Recording acceptance SQL, worker, evidence-bindi
 
 **Definition of done:** MIZIZI researches beyond streaming catalogues, follows genuine leads, retains and reuses evidence, distinguishes supported facts from conflicts, and delivers verified enrichment to Charts. Ten-recording and repeat-run acceptance on Docker, existing regression/replay checks, and actual Production deployment/operation must be observed. Documentation, source code, mock tests or the previous Apple Music pilot alone do not establish completion.
 
+## Pass 1 implementation candidate (18 December)
+
+The implementation branch contains the batch runner, bounded structured and open-web source adapters, existing shared job completion and private evidence persistence, independent review in the existing Headquarters case panel, and the existing Charts public transport extension. There is one CLI-generated forward migration, `20261218095332_mizizi_recording_research_engine_v1.sql`. No new queue, evidence table, scheduler, or CI workflow. Historical evidence, rank and canonical admission remain unchanged. The prior grant-based planning API remains available; the batch handler enforces its current scoped JIT authority from leased SQL gateways instead of manufacturing a planner grant.
+
+Operational entry point for the isolated Mac Docker run (only after migration replay and cohort import):
+
+```bash
+npm run registry:mizizi:recording:research -- --latest-chart --limit=10 --local-docker --confirm=MIZIZI_RECORDING_PRIVATE_RESEARCH
+```
+
+The runtime takes the existing short-lived `mizizi_executor` PG login for private operations and a separate local service-role REST endpoint via `MIZIZI_WORKER_SUPABASE_URL` and `MIZIZI_WORKER_SERVICE_ROLE_KEY`. The local adapter refuses a remote DB or REST hostname and does not disable TLS for the Production adapter. Set `MIZIZI_RESEARCH_POLICY_FILE` to a non-repository JSON policy containing `sources` (each authorized provider has a real `permissionRef` and an ISO `validUntil` at most 90 days away), `webModel` (supported Claude model), and, if MusicBrainz is authorized, `musicbrainzUserAgent` (identifying contact). The required web source has an explicit `allowedDomains` list of permitted sources. Source credentials stay in the authorized runtime: `APPLE_MUSIC_PRIVATE_KEY`, `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID`, optional `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET`, and `ANTHROPIC_API_KEY`. Only include source permissions actually in force. Do not fill missing permissions with test labels or claim a credential exists. A completed policy/determination is replayed without new requests; stale/revoked completed receipts are reported as requiring revalidation, not success. Revalidation uses renewed authority/policy.
+
+The Mac acceptance must run clean 307→308 migration replay, regenerate public/editorial database types from the local candidate, execute the extended rollback-only SQL harness, and run the actual ten-Recording batch twice. Capture the same chart ranking digest, receipt IDs, actual source outcomes, coverage, unresolved fields and current public eligibility. Source availability is not a licence. Web must make real search and source-reading calls, not merely produce an answer. The CI workflow now checks that committed types equal the candidate database-generated types; do not hand-edit generated types or fabricate the replay/seal.
+
+Pass 1 verification: 94 focused tests, strict runtime TypeScript check, application build, and isolated SQL function-definition compilation against a synthetic catalog. The latter is not migration replay, schema parity, or a live source test. The existing Docker cohort and actual source credentials are not accessible from the build environment. Full SQL execution, real open-web provider access, review/projection acceptance, generated types, proof receipt, and both live batch runs are outstanding for Pass 2. No new live production changes or PR at this point.
+
 ---
 
 ## Historical baseline — 17 December 2026

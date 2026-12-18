@@ -245,7 +245,7 @@ export function parseRecordingPilotArgumentsV1(argv: readonly string[]): Recordi
   return Object.freeze(v);
 }
 
-async function appleMusicCatalogSong(objectId:string):Promise<unknown> {
+function appleMusicDeveloperToken():string {
   const privateKey=process.env.APPLE_MUSIC_PRIVATE_KEY?.replace(/\\n/g,"\n");
   const teamId=process.env.APPLE_MUSIC_TEAM_ID;
   const keyId=process.env.APPLE_MUSIC_KEY_ID;
@@ -257,12 +257,24 @@ async function appleMusicCatalogSong(objectId:string):Promise<unknown> {
   const signature=sign("sha256",Buffer.from(message),{
     key:createPrivateKey(privateKey),dsaEncoding:"ieee-p1363",
   }).toString("base64url");
+  return message+"."+signature;
+}
+export async function appleMusicCatalogSong(objectId:string):Promise<unknown> {
   const response=await fetch(
     "https://api.music.apple.com/v1/catalog/ke/songs/"+encodeURIComponent(objectId)+"?include=albums,artists",
-    {headers:{Authorization:"Bearer "+message+"."+signature,Accept:"application/json"},
+    {headers:{Authorization:"Bearer "+appleMusicDeveloperToken(),Accept:"application/json"},
       signal:AbortSignal.timeout(12000)},
   );
   if(!response.ok) throw new Error("MIZIZI_APPLE_MUSIC_CATALOG_HTTP_"+response.status);
+  return response.json();
+}
+export async function appleMusicCatalogSearch(title:string,artist:string):Promise<unknown> {
+  const url=new URL("https://api.music.apple.com/v1/catalog/ke/search");
+  url.searchParams.set("term",title+" "+artist);
+  url.searchParams.set("types","songs");
+  url.searchParams.set("limit","5");
+  const response=await fetch(url,{headers:{Authorization:"Bearer "+appleMusicDeveloperToken(),Accept:"application/json"},signal:AbortSignal.timeout(12000)});
+  if(!response.ok)throw new Error("MIZIZI_APPLE_MUSIC_CATALOG_HTTP_"+response.status);
   return response.json();
 }
 async function main(): Promise<void> {

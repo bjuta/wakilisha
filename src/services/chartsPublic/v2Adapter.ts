@@ -87,6 +87,7 @@ type V2Entry = {
   score?: number | null;
   sourceEntryId?: string | null;
   recordingGoverned?: boolean;
+  researchEnrichment?: Record<string, string | number | string[]>;
   comparisonAvailable?: boolean;
   peakPosition?: number;
   editionAppearances?: number;
@@ -296,6 +297,7 @@ function toEntry(entry: V2Entry, editionSlug: string): ChartEditionEntry {
     peakPosition: entry.recordingGoverned ? (entry.peakPosition ?? entry.rank) : entry.rank,
     weeksOnChart: entry.recordingGoverned ? (entry.editionAppearances ?? null) : null,
     recordingGoverned: entry.recordingGoverned,
+    researchEnrichment: entry.recordingGoverned ? entry.researchEnrichment : undefined,
     comparisonAvailable: entry.comparisonAvailable,
     // A Chart entry ID is not a Registry Track slug. Do not fabricate one.
     trackSlug: entry.canonicalTrackId ? (entry.trackSlug ?? "") : "",
