@@ -29,6 +29,8 @@ const QUESTIONS=["isrc","releaseTitle","releaseDate","releaseType","durationMs",
 export function createRecordingResearchHandler(input:{query:Query;workerId:string;policy:RecordingResearchPolicy;env:NodeJS.ProcessEnv;
  adapters?:Partial<Record<Provider,(s:ResearchSubject,io:ResearchIO)=>Promise<Candidate[]>>>}){
  const {query,workerId,policy,env}=input,policySha=sha(policy);
+ // A rate-limit/service-unavailable response stops further MusicBrainz calls in this batch.
+ let musicbrainzUnavailable=false;
  const read=async(job:ResearchJobV1)=>{
   const r=one(await query(READ,[job.jobId,workerId]));
   if(r.jobId!==job.jobId||r.caseId!==job.caseId||r.workspaceId!==job.workspaceId||r.caseRevision!==job.expectedRevision||r.policySha!==policySha
@@ -58,10 +60,11 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      if(typeof obj(previous.fields).isrc==="string")isrc=String(obj(previous.fields).isrc);
     }
    }
+   let reserved=typeof r.requestsReserved==="number"?r.requestsReserved:0;
    const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io),
     spotify:(s:ResearchSubject,io:ResearchIO)=>researchSpotify(s,io,env),
     musicbrainz:(s:ResearchSubject,io:ResearchIO)=>researchMusicBrainz(s,io,policy,isrc),
-    web:async(s:ResearchSubject,io:ResearchIO)=>(await researchWeb(s,io,policy,env,QUESTIONS.filter(k=>!known.has(k)))).candidates,
+    web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved)),
     ...input.adapters};
    const existing=obj(r.sourceAttempts);
    let failure=false;
@@ -75,23 +78,47 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     if(retained.some(x=>x.provider===provider)){
      await query(ATTEMPT,[job.jobId,workerId,provider,"observed",0,retained.filter(x=>x.provider===provider).length]);continue;
     }
+    // A previous attempted web investigation may have consumed the remainder
+    // of its bounded budget. Close that source as unavailable without another
+    // reservation, fabricated finding, or reset of its request journal.
+    const prior=obj(existing[provider]);
+    if(provider==="web"&&prior.status==="failed"&&typeof prior.actualRequests==="number"
+      &&Number.isInteger(prior.actualRequests)&&prior.actualRequests>0
+      &&typeof reserved==="number"&&Number.isInteger(reserved)&&reserved>(policy.webMode==="direct_v1"?19:13)&&reserved<=20){
+     console.error("MIZIZI_RECORDING_WEB_BUDGET_EXHAUSTED");
+     await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",0,0]);continue;
+    }
+    if(provider==="musicbrainz"&&musicbrainzUnavailable){
+     await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",0,0]);continue;
+    }
     let actual=0;
     const io:ResearchIO=async(units,task)=>{
      if(Date.now()>=Date.parse(allowed.validUntil)||Date.now()+15000>=Date.parse(job.leaseExpiresAt))throw new Error("MIZIZI_RESEARCH_LEASE_OR_PERMISSION_EXPIRED");
+     if(env.MIZIZI_RESEARCH_RETAINED_ONLY==="1")throw new Error("MIZIZI_RESEARCH_RETAINED_ONLY_NETWORK_DENIED");
      const result=scalar(await query(RESERVE,[job.jobId,workerId,units]));
      if(typeof result!=="number"||result<units||result>20)throw new Error("MIZIZI_RESEARCH_BUDGET_UNCONFIRMED");
-     actual++; // The model request itself; tool calls are additionally counted below.
-     const response=await task();
-     if(provider==="web"){
-      const use=obj(obj(obj(response).usage).server_tool_use);
-      const calls=Number(use.web_search_requests??0)+Number(use.web_fetch_requests??0);
-      if(!Number.isInteger(calls)||calls<0||calls>6)throw new Error("MIZIZI_WEB_USAGE_UNCONFIRMED");
-      actual+=calls;
-     }
-     return response;
+     reserved=result;
+     actual+=units;
+     return task();
     };
     try{
-     const candidates=await adapters[provider](subject,io);
+     let candidates:Candidate[];
+     try{candidates=await adapters[provider](subject,io);}
+     catch(error){
+      const code=error instanceof Error?error.message:"";
+      // Report confirmed provider unavailability, not fictional absence of facts.
+      // Do not downgrade permission, budget, identity or evidence-write failures.
+      if(provider==="musicbrainz"&&actual>0&&/^MIZIZI_SOURCE_HTTP_(429|503)$/.test(code)){
+       musicbrainzUnavailable=true;
+       await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",actual,0]);
+       continue;
+      }
+      if(provider==="web"&&code==="MIZIZI_WEB_SOURCE_UNAVAILABLE"){
+       await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",actual,0]);
+       continue;
+      }
+      throw error;
+     }
      if(candidates.length>12||sourceRefs.size+candidates.length>20)throw new Error("MIZIZI_RESEARCH_FINDINGS_LIMIT");
      await query("begin",[]);
      try{
@@ -121,6 +148,8 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      // Configuration/permission errors are not fabricated source absence.
      // Completion is withheld while an authorized source failed. Lease retry
      // resumes from persisted source outcomes and consumed request budget.
+     const code=error instanceof Error&&/^MIZIZI_[A-Z0-9_]+$/.test(error.message)?error.message:"UNCONFIRMED";
+     console.error("MIZIZI_RECORDING_SOURCE_FAILURE "+provider+" "+code);
      await query(ATTEMPT,[job.jobId,workerId,provider,"failed",actual,0]);
      failure=true;
     }
@@ -159,6 +188,7 @@ export async function runRecordingResearchBatch(input:{query:Query;rpc:WorkerRpc
   const receipt=await runResearchWorkerCycleV1({rpc:scoped,...handler,workerId,limit:1,leaseSeconds:600,retryDelaySeconds:60});
   if(receipt.claimed===0)break;
   workerCycles++;
+  console.error("MIZIZI_RECORDING_WORKER_CYCLE="+workerCycles+"/"+jobs.length);
  }
  const result=await query(REPORT,[jobs]);
  return {cohort,results:result.rows.map(x=>{
@@ -182,6 +212,7 @@ async function main(){
  const {limit,local}=parseBatchArgs(process.argv.slice(2)),env=process.env;
  if(!env.MIZIZI_RESEARCH_POLICY_FILE||!env.MIZIZI_WORKER_SUPABASE_URL||!env.MIZIZI_WORKER_SERVICE_ROLE_KEY)throw new Error("MIZIZI_RESEARCH_RUNTIME_AUTHORITY_REQUIRED");
  const policy=parsePolicy(JSON.parse(await readFile(env.MIZIZI_RESEARCH_POLICY_FILE,"utf8")));
+ if(policy.webMode!=="direct_v1"&&env.MIZIZI_RESEARCH_RETAINED_ONLY!=="1")throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
  const origin=new URL(env.MIZIZI_WORKER_SUPABASE_URL);
  if(origin.username||origin.password||origin.pathname!=="/"||origin.search||origin.hash||
     (local?(!loopback(origin.hostname)||!loopback(env.PGHOST)||!!env.DATABASE_URL||!env.PGPORT||!env.PGDATABASE||!env.PGPASSWORD||env.PGUSER!=="mizizi_executor"):

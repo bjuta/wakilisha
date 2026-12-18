@@ -168,6 +168,52 @@ export const RECORDING_RESEARCH_CI_MARKERS = Object.freeze([
   "WK_RESEARCH_OBSERVATION_ROLLBACK=PASS",
   "WK_RECORDING_LOCAL_CLEANUP=PASS"
 ]);
+// One clean 307 -> 309 replay covers the engine and its admission repair.
+// The earlier 306 -> 307 private-only proof remains immutable.
+export const RECORDING_ENGINE_CI_REPLAY_PROOF_MODE = "recording_research_engine_paired_disposable_ci_clean_replay_v1";
+const RECORDING_ENGINE_PAIR = Object.freeze({
+  "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql": "0d3ae708fee92815e4c2ca7071be2462da890013deb8d5b3c705b80df094293a",
+  "supabase/migrations/20261218132208_mizizi_recording_policy_job_admission_v1.sql": "f6484823649eadb13e400ae7c7168cdbc98e5ee07481d5f13c74fe344488967d",
+});
+const RECORDING_ENGINE_FINAL_HEAD = "20261218132208";
+const RECORDING_ENGINE_BASELINE_TYPES = "9434103e83bf93957bc6f9eabe98960f196d2ce5eabd5a2ca76aa1beab9ffb49";
+const RECORDING_ENGINE_CANDIDATE_TYPES = "3ede458283c91ae9fae979339fd8d7128e231af33b7e94cbfe710cb1b10d2f98";
+export const RECORDING_ENGINE_CI_MARKERS = Object.freeze([
+  "WK_RECORDING_NO_REMOTE_TARGET=PASS",
+  "WK_RECORDING_EXACT_LEDGER=307",
+  "WK_RECORDING_EXACT_LEDGER=309",
+  "WK_RECORDING_GENERATED_TYPES_MATCH=PASS",
+  "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256="+RECORDING_ENGINE_BASELINE_TYPES,
+  "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256="+RECORDING_ENGINE_CANDIDATE_TYPES,
+  "WK_RECORDING_COMMITTED_TYPES_SHA256="+RECORDING_ENGINE_CANDIDATE_TYPES,
+  "WK_RECORDING_MIGRATION_SHA256="+Object.values(RECORDING_ENGINE_PAIR)[0],
+  ...RECORDING_RESEARCH_CI_MARKERS.slice(4,-2),
+  "WK_ENGINE_EXACT_SUBJECT=PASS",
+  "WK_ENGINE_RESEARCH_DEDUPLICATED=PASS",
+  "WK_ENGINE_RESEARCH_RECEIPT_VERIFIED=PASS",
+  "WK_ENGINE_MEDIA_AND_WRONG_LEASE_REJECTED=PASS",
+  "WK_ENGINE_RESEARCH_RETAINED_PUBLICATION_HELD=PASS",
+  "WK_RECORDING_POLICY_REPLAY=PASS",
+  "WK_RECORDING_NEW_POLICY_SAME_CASE=PASS",
+  "WK_RECORDING_DUPLICATE_AND_CONCURRENT_POLICY_REJECTED=PASS",
+  ...RECORDING_RESEARCH_CI_MARKERS.slice(-2),
+]);
+export function validateRecordingEnginePair(changedActive, proofs) {
+  const expected=Object.keys(RECORDING_ENGINE_PAIR);
+  if (!changedActive.some(entry=>Object.hasOwn(RECORDING_ENGINE_PAIR,entry.path))) return [];
+  if (changedActive.length!==expected.length ||
+      !expected.every((file,i)=>changedActive[i]?.path===file && changedActive[i]?.status==="A" &&
+        proofs.get(file)?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE))
+    return ["Recording engine requires both exact added migrations in one paired replay"];
+  const pair=expected.map(file=>proofs.get(file));
+  for (const key of ["base_main_sha","replay_candidate_head_sha","workflow_run_id",
+      "schema_types_sha256","baseline_migration_count","schema_migration_count","schema_migration_head",
+      "verifier_git_blob_sha","workflow_git_blob_sha","generated_baseline_types_sha256",
+      "generated_candidate_types_sha256","verified_at"]) {
+    if (pair[0][key]!==pair[1][key]) return ["Recording engine paired replay evidence disagrees: "+key];
+  }
+  return [];
+}
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -193,7 +239,8 @@ export function isDisposableCiReplayProof(proof){
     proof?.proof_mode===REGISTRY_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -281,8 +328,20 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       !HEX64.test(proof?.generated_baseline_types_sha256??"") ||
       proof.generated_baseline_types_sha256!==proof.generated_candidate_types_sha256))
     e.push("Recording research baseline/candidate ledger, schema parity or verifier binding missing");
-  const expectedWorkflow = isRecordingResearch ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isRecordingEngine=proof?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE;
+  if(isRecordingEngine!==Object.hasOwn(RECORDING_ENGINE_PAIR,migrationFile))
+    e.push("Recording engine evidence is limited to its exact paired migrations");
+  if(isRecordingEngine && (proof?.migration_sha256!==RECORDING_ENGINE_PAIR[migrationFile] ||
+      proof?.migration_version!==path.basename(migrationFile).slice(0,14) ||
+      proof?.baseline_migration_count!==307 || proof?.schema_migration_count!==309 ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") || !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_ENGINE_BASELINE_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_ENGINE_CANDIDATE_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_ENGINE_CANDIDATE_TYPES))
+    e.push("Recording engine exact paired ledger, generated schema delta or verifier binding missing");
+  const expectedWorkflow = (isRecordingResearch || isRecordingEngine) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -300,7 +359,7 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
   if(!Number.isInteger(proof?.schema_migration_count)||proof.schema_migration_count<1)
     e.push("disposable CI migration count invalid");
   const version=path.basename(migrationFile).match(/^(\d{14})_/ )?.[1];
-  if(proof?.schema_migration_head!==(isSeoPublicRows ? SEO_PUBLIC_ROWS_FINAL_HEAD : version))e.push("disposable CI migration head mismatch");
+  if(proof?.schema_migration_head!==(isSeoPublicRows ? SEO_PUBLIC_ROWS_FINAL_HEAD : isRecordingEngine ? RECORDING_ENGINE_FINAL_HEAD : version))e.push("disposable CI migration head mismatch");
   if(!Number.isFinite(Date.parse(proof?.verified_at??"")))
     e.push("disposable CI proof timestamp invalid");
   return e;
@@ -308,7 +367,7 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
 export function validateDisposableCiReplayRepositoryState({
   changedActive,proofs,mergeBase,baseline,migrations,latestMigration,actualTypesSha256,
 }){
-  const errors=validateSeoPublicRowsPair(changedActive,proofs);
+  const errors=[...validateSeoPublicRowsPair(changedActive,proofs),...validateRecordingEnginePair(changedActive,proofs)];
   const statementLatest=changedActive.at(-1)?.path===SEO_STATEMENT_MIGRATION&&proofs.get(SEO_STATEMENT_MIGRATION)?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
   // The newest changed migration owns the full current-set clean replay.
   // Earlier CI and offline receipts remain immutable historical evidence,
@@ -342,13 +401,15 @@ export function validateDisposableCiReplayRepositoryState({
       .map(x=>path.basename(x)).sort();
     const paired=proof.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE;
     const statement=proof.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
-    if(proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    const recordingEngine=proof.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE;
+    if(recordingEngine || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      if(delta.status!==0 || delta.stdout.trim()!=="A\t"+RECORDING_RESEARCH_MIGRATION)
-        errors.push("Recording research replay must add only its migration to the accepted baseline");
+      const expectedDelta=recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+RECORDING_RESEARCH_MIGRATION;
+      if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
+        errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
-      if(baselineTypes.status!==0 || baselineTypes.stdout.trim()!==typesReplay.stdout.trim())
-        errors.push("Recording research private-only migration changed committed public types");
+      if(baselineTypes.status!==0 || (recordingEngine ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
+        errors.push("Recording research committed public types do not match the required schema transition");
       for(const [file,blob] of [[RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
         [RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
         const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
@@ -369,7 +430,7 @@ export function validateDisposableCiReplayRepositoryState({
     }
     if(proof.schema_types_sha256!==actualTypesSha256 ||
        proof.schema_migration_count!==atReplayNames.length ||
-       proof.schema_migration_head!==(paired ? SEO_PUBLIC_ROWS_FINAL_HEAD : path.basename(entry.path).slice(0,14)))
+       proof.schema_migration_head!==(paired ? SEO_PUBLIC_ROWS_FINAL_HEAD : recordingEngine ? RECORDING_ENGINE_FINAL_HEAD : path.basename(entry.path).slice(0,14)))
       errors.push(entry.path+": proof metadata does not match its actual accepted replay");
     if(entry.path===latestEntry.path){
       if(JSON.stringify(atReplayNames)!==JSON.stringify(migrations))

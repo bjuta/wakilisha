@@ -476,6 +476,65 @@ where e.id=:'engine_evidence'::uuid and j.id=:'engine_job'::uuid
   select 1/0;
 \endif
 
+
+-- A genuinely different policy may research the same confirmed Recording
+-- after completion. The old case, command, evidence and stage fence stay intact.
+select 'charts.recording.research:8bc50000-0000-4000-8000-000000000002:1:'||repeat('a',64) as next_reason,
+       'charts.recording.research:8bc50000-0000-4000-8000-000000000002:1:'||repeat('b',64) as concurrent_reason
+\gset
+select encode(extensions.digest(convert_to(:'research_case'||E'\n'||:'research_workspace'||E'\n1\nread_only_research\n'||:'next_reason','UTF8'),'sha256'),'hex') as next_fp,
+       encode(extensions.digest(convert_to(:'research_case'||E'\n'||:'research_workspace'||E'\n1\nread_only_research\n'||:'concurrent_reason','UTF8'),'sha256'),'hex') as concurrent_fp
+\gset
+select set_config('wk.acceptance.next_reason',:'next_reason',true),
+       set_config('wk.acceptance.next_fp',:'next_fp',true),
+       set_config('wk.acceptance.concurrent_reason',:'concurrent_reason',true),
+       set_config('wk.acceptance.concurrent_fp',:'concurrent_fp',true);
+set session authorization mizizi_executor;
+select job_id as next_job from mizizi_private.admit_case_research_job_v1(
+  :'research_case'::uuid,:'research_workspace'::uuid,1,'system:mizizi',
+  'recording-research:disposable-engine-v2',:'next_fp',:'next_reason')
+\gset
+select (job_id=:'next_job'::uuid and outcome='replayed') as next_replay
+from mizizi_private.admit_case_research_job_v1(
+  :'research_case'::uuid,:'research_workspace'::uuid,1,'system:mizizi',
+  'recording-research:disposable-engine-v2',:'next_fp',:'next_reason')
+\gset
+\if :next_replay
+  \echo WK_RECORDING_POLICY_REPLAY=PASS
+\else
+  select 1/0;
+\endif
+do $policy_negative$
+begin
+  begin
+    perform mizizi_private.admit_case_research_job_v1(
+      current_setting('wk.acceptance.research_case')::uuid,current_setting('wk.acceptance.research_workspace')::uuid,1,
+      'system:mizizi','recording-research:duplicate-policy',current_setting('wk.acceptance.next_fp'),current_setting('wk.acceptance.next_reason'));
+    raise exception 'Duplicate policy admitted';
+  exception when sqlstate '23505' then null;
+  end;
+  begin
+    perform mizizi_private.admit_case_research_job_v1(
+      current_setting('wk.acceptance.research_case')::uuid,current_setting('wk.acceptance.research_workspace')::uuid,1,
+      'system:mizizi','recording-research:concurrent-policy',current_setting('wk.acceptance.concurrent_fp'),current_setting('wk.acceptance.concurrent_reason'));
+    raise exception 'Concurrent policy admitted';
+  exception when sqlstate '55000' then null;
+  end;
+end $policy_negative$;
+reset session authorization;
+select (count(*)=2 and count(distinct job_key)=2 and
+  count(*) filter(where status='succeeded' and id=:'engine_job'::uuid)=1 and
+  count(*) filter(where status='queued' and id=:'next_job'::uuid)=1) as policy_jobs
+from platform_private.jobs where resource_id=:'research_case'::uuid
+and command_type='mizizi.case_research_v1'
+\gset
+\if :policy_jobs
+  \echo WK_RECORDING_NEW_POLICY_SAME_CASE=PASS
+  \echo WK_RECORDING_DUPLICATE_AND_CONCURRENT_POLICY_REJECTED=PASS
+\else
+  select 1/0;
+\endif
+
 rollback;
 
 \echo WK_RESEARCH_OBSERVATION_ROLLBACK=PASS
