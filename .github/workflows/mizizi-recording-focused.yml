@@ -11,7 +11,7 @@ on:
       - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
       - "test/registry/mizizi-recording-*.test.ts"
       - "test/registry/mizizi-research-worker-cycle.test.ts"
-      - "supabase/migrations/20261217220000_mizizi_recording_research_evidence_v1.sql"
+      - "supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql"
       - "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql"
   workflow_dispatch:
 
