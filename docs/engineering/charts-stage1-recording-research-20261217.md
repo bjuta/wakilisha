@@ -1,5 +1,84 @@
 # Stage 1 Recording research, 17 December 2026
 
+## Revised implementation plan — 18 December 2026
+
+**Decision:** Build a reusable MIZIZI cultural research engine, with Charts as its first operational application. Deliver one integrated implementation on `feat/charts-mizizi-stage1-complete`, one end-to-end Mac Docker acceptance exercise and one coordinated PR/release. This plan supersedes the earlier staged next-gate/deployment sequencing below; the dated baseline and evidence remain historical records.
+
+### Starting position
+
+[PR #1497](https://github.com/bjuta/wakilisha/pull/1497) established the private Recording evidence writer and governed `research_observation` retention. The live Apple Music Kenyan storefront pilot found Finale by Bien & Alikiba (catalogue object `1846452662`) and retained a factual observation in the disposable Mac Docker database; this was not a live Production Recording evidence write. Publication and playback remained held, without retained media asset URLs. The corrected permanent migration was deployed separately. Do not repeat that component pilot or treat it as proof of the complete researcher.
+
+Existing MIZIZI case, job, research planner, evidence, review and Charts public-read infrastructure are the foundation. The outstanding work is an operational research handler, broader source discovery, durable research reuse and verified enrichment delivery.
+
+### 1. Connect research sources
+
+Give the existing server-side research worker three complementary capabilities, rather than creating individual integrations for every website:
+
+| Capability | Research sources | Implementation |
+| --- | --- | --- |
+| Internal research | WAKILISHA Registry, archives, chart determinations and retained evidence | Reuse existing database readers and source references. |
+| Structured research | Apple Music, Spotify, MusicBrainz | Reuse existing API adapter/client code; validate actual permitted credentials and scope. Apple Music is the only live source proved for this Recording pipeline. |
+| Open-web research | Discogs, Wikidata, YouTube, Audiomack, Mdundo, Boomplay, official artist/label/distributor websites, publications, interviews and other relevant sources | Implement one real server-side web search and source-reading capability. Use the original cited sources, not generated answers or search-result snippets as evidence. |
+
+Open-web investigation is part of this release, not deferred. The exact web-search runtime/provider must be selected from accepted deployment authority and verified against real source access before acceptance; ChatGPT session tools are not a Production dependency. Named sources are research scope, not a claim of currently operational integrations or permissions. Read only permitted sources, respect source-specific restrictions, and report unavailable material honestly. No audio, video or artwork acquisition.
+
+### 2. Implement the actual researcher
+
+Connect `recording-research-mandate-v1.ts`, `run-exact-case-research-job.ts` and `research-worker-cycle-v1.ts` to a real handler. Reuse the existing Apple Music pilot and trusted evidence writer. Use the existing `mizizi.case_research_v1` case/job infrastructure, not a second queue.
+
+For each confirmed Recording:
+
+1. Read existing knowledge and retained evidence before spending external requests.
+2. Identify missing or contradictory information and formulate specific research questions.
+3. Select the most relevant permitted sources; follow useful leads instead of querying every provider mechanically.
+4. Check identity and version against exact current determination, provider IDs, ISRC where available, release, duration, credits and corroboration. Title similarity or search confidence does not establish identity.
+5. Compare sources; retain factual observations, provenance and contradictory evidence. Distinguish supported findings from unresolved questions.
+6. Complete the existing job only after its actual research outcome and evidence receipts are verified. Respect existing bounds, expiry, revocation, retry and cancellation.
+
+Research example: for Finale by Bien & Alikiba, Apple Music can supply a catalogue lead and release metadata; official video descriptions, artist/label announcements and interviews may supply producer, songwriter and collaborator credits. Investigate those sources rather than inventing missing credits.
+
+### 3. Retain and reuse research memory
+
+Use the existing evidence/assertion and case receipt infrastructure to store findings, source object IDs or original URLs, observation dates, source lineage/fingerprints, context, conflicting claims, uncertainty and prior conclusions. Extend existing trusted worker source verification to accept scoped factual `research_observation` receipts. A private observation is not a publication or playback right.
+
+Reuse prior current, permitted evidence across chart editions and later investigations. Do not create duplicate cases or repeatedly request unchanged information. Revalidate superseded determinations and expired/revoked evidence; preserve historical observations. Use existing review mechanisms for independent verification, conflicts and disposition; do not invent reviewer approvals or automatically overwrite canonical facts.
+
+### 4. Integrate with Charts
+
+Read distinct currently confirmed Recording identities from the latest published Kenya Top 100, then create/reuse existing MIZIZI research cases and jobs for missing knowledge.
+
+Research Recording/version identifiers, ISRC, release title/date/type, duration, artist and collaborator attribution, songwriter/producer/contributor credits, label and distributor relationships, listening destinations, artwork/preview availability, and relevant cultural context.
+
+Extend the current `charts2_public_recording_projection_v2` and existing public-content read transport to expose independently verified, eligible enrichment without requiring canonical Track admission. Keep private evidence private. Artwork, links and previews are distinct from factual research; expose only fields that have their own actual display/use/territory authority. No automated canonical admission, ranking or score changes, frozen identity changes, historical edition rewrites or chart redesign.
+
+Provide one operational batch entry point (proposed command: `npm run registry:mizizi:recording:research -- --latest-chart --limit=10`), configurable to cover the full Top 100. Execute through the existing authorized server-side job runtime in Production, independently of the Mac. The command is a deliverable, not a claim it already exists.
+
+### 5. One integrated acceptance exercise
+
+Use the Mac's existing Docker installation, exact clean repository baseline and candidate migrations, and authorized local JIT execution. No hosted preview. Preserve existing unrelated containers and pilot evidence. Transfer only the minimum authorized real cohort snapshot: exact currently confirmed Recording/determination identities and relevant source leads, not invented test identities or a Production write. Generate any migration filename with the accepted CLI; prove clean replay, schema parity and the existing SQL verifiers.
+
+Run the complete system on ten distinct current Recordings from the latest published Top 100, beginning with the known Apple Music lead where present. Compare the exact edition and ranking digest before and after. For each Recording report initial knowledge, sources investigated, actual requests, new observations retained, conflicts/unresolved fields, independent verification and eligible public enrichment. Report artwork and playable coverage separately, with no fabricated availability.
+
+Repeat the same batch to prove durable research reuse and deduplicated cases/jobs; exercise retries, stale/revoked authority and conflicting/alternate versions. Acceptance requires genuine open-web research in addition to structured sources, durable factual findings, no unsupported identity promotion, no unauthorized canonical mutation or private leakage, and no ranking/history change. Unavailable sources or facts are truthful outcomes, not reasons to fabricate coverage. Expand execution to the full Top 100 once the integrated acceptance succeeds.
+
+Extend/consolidate the existing Recording acceptance SQL, worker, evidence-binding and provider tests and the existing focused CI/replay workflow. No new CI workflow or automatic net test growth.
+
+### 6. Release and operate
+
+- One implementation branch, one coherent PR, and one release through the existing protected CI and repository migration promotion contract.
+- One consolidated forward migration where SQL changes are required; generate it with the accepted CLI, never invent the timestamp.
+- Deploy only changed runtime/Edge surfaces; frontend deployment only if actual frontend changes need it.
+- Verify Production schema/runtime and existing Chart read behavior, then run the first authorized Production research batch. Record actual outcomes and retain the evidence. Routine subsequent editions reuse the existing authorized job execution mechanism; no separate scheduler or framework.
+- No new dashboards, parallel evidence stores, parallel queues, hosted previews, unrelated infrastructure, or redesign.
+
+**Definition of done:** MIZIZI researches beyond streaming catalogues, follows genuine leads, retains and reuses evidence, distinguishes supported facts from conflicts, and delivers verified enrichment to Charts. Ten-recording and repeat-run acceptance on Docker, existing regression/replay checks, and actual Production deployment/operation must be observed. Documentation, source code, mock tests or the previous Apple Music pilot alone do not establish completion.
+
+---
+
+## Historical baseline — 17 December 2026
+
+The following original record describes the earlier baseline, including its then-open pilot and proposed preview gate. It is retained for provenance, not as current runtime authority or the revised execution sequence.
+
 The private planner implements part of the [Charts mandate](https://github.com/bjuta/wakilisha/blob/a0573d231280b08d50f79e83feaa44d8bfe09934/docs/engineering/charts-stage1-cultural-research-mandate-v1-20261217.md) on main `5e3b4608ca`. Provider execution, case admission, public projection and the pilot remain open.
 
 ## What the latest top ten already tell us
