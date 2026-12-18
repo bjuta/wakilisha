@@ -40,6 +40,8 @@ import {
   SEO_STATEMENT_CI_REPLAY_PROOF_MODE,
   SEO_STATEMENT_CI_MARKERS,
   validateSeoPublicRowsPair,
+  RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE,
+  RECORDING_RESEARCH_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -231,6 +233,22 @@ describe(
       expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,ci_markers:charts.ci_markers}})).toContain("disposable CI missing ordered independent replay/auth/storage/cleanup markers");
       for(const drift of [{verifier_sha256:"0".repeat(64)},{behavior_fixture_sha256:"0".repeat(64)},{generated_candidate_types_sha256:"4".repeat(64)}])
         expect(validateDisposableCiReplayProof({...registryArgs,proof:{...registry,...drift}})).toContain("Registry CI exact verifier, fixture or unchanged schema evidence missing");
+      // Synthetic unit-test data: the actual receipt is recorded only after CI succeeds.
+      const recordingMigration="supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql";
+      const recording={...charts,proof_mode:RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE,
+        migration_file:recordingMigration,schema_migration_head:"20261217214923",
+        baseline_migration_count:306,schema_migration_count:307,
+        workflow_name:"MIZIZI Recording Research Focused Checks",
+        ci_markers:[...RECORDING_RESEARCH_CI_MARKERS],
+        verifier_file:"scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql",
+        verifier_git_blob_sha:"a".repeat(40),workflow_git_blob_sha:"b".repeat(40),
+        generated_baseline_types_sha256:"c".repeat(64),generated_candidate_types_sha256:"c".repeat(64)};
+      const recordingArgs={proof:recording,migrationFile:recordingMigration,migrationSha256:recording.migration_sha256,baseMainSha:recording.base_main_sha};
+      expect(validateDisposableCiReplayProof(recordingArgs)).toEqual([]);
+      for(const drift of [{proof_mode:charts.proof_mode},{baseline_migration_count:305},
+          {schema_migration_count:306},{ci_markers:charts.ci_markers},{verifier_git_blob_sha:"invalid"},
+          {generated_candidate_types_sha256:"d".repeat(64)},{workflow_name:charts.workflow_name}])
+        expect(validateDisposableCiReplayProof({...recordingArgs,proof:{...recording,...drift}})).not.toEqual([]);
     });
     it("requires exact paired SEO replay evidence without claiming an intermediate CI ledger", () => {
       const files=["docs/engineering/replay-proofs/20261212060230_seo_governed_public_rows_v1.sql.json","docs/engineering/replay-proofs/20261212064201_seo_chart_read_transport_v1.sql.json"];

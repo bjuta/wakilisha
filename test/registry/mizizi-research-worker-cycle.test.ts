@@ -1,3 +1,4 @@
+import { planRecordingResearchV1, type RecordingAuthorityV1, type RecordingEvidenceV1 } from "../../scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1";
 import { describe, expect, it, vi } from "vitest";
 import {
   runResearchWorkerCycleV1,
@@ -46,7 +47,7 @@ function harness(overrides:{claimed?:unknown;recovered?:unknown;
  });
  return {rpc,calls};
 }
-const cycle=(rpc:WorkerRpc,handler:()=>Promise<any>=async()=>finding,
+const cycle=(rpc:WorkerRpc,handler:(job:ResearchJobV1)=>Promise<any>=async()=>finding,
  extra:Record<string,unknown>={})=>
  runResearchWorkerCycleV1({rpc,research:handler,workerId:"scoped-worker",now:()=>NOW,...extra});
 
@@ -225,4 +226,134 @@ describe("Actual MIZIZI shared worker transport lifecycle adapter",()=>{
   expect(calls.at(-1)?.fn).toBe("mizizi_fail_case_research_job_v1");
  });
 
+});
+
+describe("Recording research inside an existing read-only MIZIZI job", () => {
+ const recording = "66666666-6666-4666-8666-666666666666";
+ const actor = "77777777-7777-4777-8777-777777777777";
+ const grantId = "88888888-8888-4888-8888-888888888888";
+ const job: ResearchJobV1 = {
+  jobId: JOB, receiptId: RECEIPT, caseId: CASE, expectedRevision: 2,
+  workspaceId: WORKSPACE, attempt: 1, maxAttempts: 3, leaseExpiresAt: row.lease_expires_at,
+ };
+ const subject = { recording_id: recording, determination_event_id: EVENT, determination_revision: 3 };
+ const request = {
+  subject, actorId: actor, territory: "KE", questions: ["artwork", "preview", "identity"],
+ } as const;
+ const authority: RecordingAuthorityV1 = {
+  current: { id: EVENT, recording_id: recording, revision: 3, state: "confirmed", canonical_track_id: null },
+  researchCase: {
+   id: CASE, workspace_id: WORKSPACE, revision: 2, case_state: "in_progress", next_action_at: null,
+   current_stage: "research", subject_type: "recording", subject_id: recording,
+   policy_ruleset_version: "rules.1",
+  },
+  grant: {
+   id: grantId, actorId: actor, purpose: "charts.recording_research", receiptId: RECEIPT,
+   jobId: JOB, caseId: CASE, caseRevision: 2, workspaceId: WORKSPACE, subject,
+   territory: "KE", policyVersion: "rules.1", cancelled: false, revokedAt: null,
+   deadlineMs: NOW + 50000, requestLimit: 2, requestsUsed: 0,
+   capabilities: { identity: ["apple_music"], preview: ["spotify"], artwork: ["apple_music"] },
+  },
+  evidence: [],
+ };
+ const fact: RecordingEvidenceV1 = {
+  ...verifiedSource, subject, territory: "KE", policyVersion: "rules.1",
+  question: "identity", provider: "apple_music", objectId: "apple-example-song", origin: { kind: "direct_observation" },
+  privateEvidenceRetentionAllowed: true, displayAllowed: true, playbackAllowed: false,
+  freshUntilMs: NOW + 10000, versionFingerprint: "b".repeat(64),
+  conclusionFingerprint: "c".repeat(64), standing: "established", outcome: "observed", verificationRef: "review:version-1",
+ };
+ const cover = { ...fact, sourceId: JOB, question: "artwork", freshUntilMs: NOW + 20000 } as const;
+ const plan = (evidence: readonly RecordingEvidenceV1[], patch: Partial<RecordingAuthorityV1["grant"]> = {}) =>
+  planRecordingResearchV1(job, request, { ...authority, grant: { ...authority.grant, ...patch }, evidence }, NOW);
+
+ it("reuses permitted conclusions across editions and attempts without exporting private data or completing a job", () => {
+  const result = plan([cover, fact]);
+  expect(result.questions).toMatchObject([
+   { question: "identity", action: "reuse" },
+   { question: "artwork", action: "reuse", sourceReferences: [JOB], publication: "held", recheckAtMs: NOW + 10000 },
+   { question: "preview", action: "investigate", capabilities: ["spotify"] },
+  ]);
+  const retry = planRecordingResearchV1({ ...job, attempt: 2 }, { ...request,
+   questions: ["identity", "artwork", "preview"] }, { ...authority, evidence: [fact, cover] }, NOW);
+  expect(retry.questions).toEqual(result.questions);
+  expect(result).toMatchObject({ requestCeiling: 1, deadlineMs: NOW + 50000 });
+  expect(result).not.toHaveProperty("status");
+  const nextSubject = { ...subject, determination_revision: 4, determination_event_id: JOB };
+  const revised = planRecordingResearchV1(job, { ...request, subject: nextSubject }, {
+   ...authority, current: { ...authority.current, id: JOB, revision: 4 },
+   grant: { ...authority.grant, subject: nextSubject }, evidence: [fact, cover],
+  }, NOW);
+  expect(revised.questions[0].key).not.toBe(result.questions[0].key);
+  expect(revised.questions.map(q => q.action)).toEqual(["investigate", "await_identity", "await_identity"]);
+  for (const secret of [recording, fact.sourceOriginRef, fact.permissionAuthorityRef, fact.objectId])
+   expect(JSON.stringify(result)).not.toContain(secret);
+  expect(plan([fact], { requestsUsed: 1 }).questions.map(q => q.action))
+   .toEqual(["reuse", "investigate", "defer"]);
+  expect(plan([fact], { requestsUsed: 2 }).questions.map(q => q.action))
+   .toEqual(["reuse", "defer", "defer"]);
+  expect(plan([fact], { capabilities: { identity: [], artwork: [] } }).questions.map(q => q.action))
+   .toEqual(["reuse", "no_capability", "prohibited"]);
+  const missing = { ...cover, sourceId: CASE, question: "preview", outcome: "unavailable" } as const;
+  expect(plan([fact, cover, missing])).toMatchObject({ requestCeiling: 0 });
+  expect(plan([fact, cover, missing]).questions[2].action).toBe("unavailable");
+  expect(plan([fact, cover, { ...missing, freshUntilMs: NOW }]).questions[2].action).toBe("investigate");
+ });
+
+ it("holds alternate versions, uncertainty and missing rights independently of ranking and Registry admission", () => {
+  for (const alternative of [
+   { ...fact, sourceId: CASE, versionFingerprint: "d".repeat(64) },
+   { ...fact, sourceId: CASE, standing: "contested" as const },
+  ]) {
+   const result = plan([fact, alternative, cover]);
+   expect(result.questions[0]).toMatchObject({ action: "review", standing: "contested" });
+   expect(result.questions[0].sourceReferences).toHaveLength(2);
+   expect(result.requestCeiling).toBe(0);
+   expect(result.questions.slice(1).every(q => q.action === "await_identity")).toBe(true);
+  }
+  for (const patch of [{ revokedAt: new Date(NOW).toISOString() }, { freshUntilMs: NOW },
+   { validUntil: new Date(NOW).toISOString() }, { privateResearchAllowed: false },
+   { privateEvidenceRetentionAllowed: false }, { territory: "UG" }, { caseId: JOB },
+   { sourcePayloadFingerprint: "bad" }, { subject: { ...subject, determination_revision: 2 } },
+   { policyVersion: "rules.0" }]) {
+   expect(plan([{ ...fact, ...patch }, cover]).questions.map(q => q.action))
+    .toEqual(["investigate", "await_identity", "await_identity"]);
+  }
+  const link = { kind: "registry_track_provider_link", trackId: CASE, active: true, matchStatus: "matched" } as const;
+  expect(plan([fact, { ...cover, origin: link }]).questions[1].action).toBe("investigate");
+  for (const origin of [link, { ...link, active: false }, { ...link, matchStatus: "stale" },
+   { ...link, trackId: JOB }]) {
+   const withTrack = planRecordingResearchV1(job, request, { ...authority,
+    current: { ...authority.current, canonical_track_id: CASE }, evidence: [fact, { ...cover, origin }],
+   }, NOW);
+   expect(withTrack.questions[1].action).toBe(origin === link ? "reuse" : "investigate");
+  }
+  expect(() => plan([fact, { ...cover, sourceId: fact.sourceId, objectId: "another" }]))
+   .toThrow("SOURCE_DRIFT");
+  expect(() => plan([{ ...fact, verificationRef: null }])).toThrow("INVALID_CONCLUSION");
+  expect(plan([{ ...fact, standing: "supported", verificationRef: null }, cover]).questions[1].action)
+   .toBe("await_identity");
+  expect(plan([fact, { ...cover, displayAllowed: false },
+   { ...cover, sourceId: RECEIPT, question: "preview", playbackAllowed: false }])
+   .questions.slice(1).map(q => q.publication)).toEqual(["prohibited", "prohibited"]);
+ });
+
+ it("requires the exact current Recording, case, grant and live lease before planning", () => {
+  for (const patch of [{ actorId: CASE }, { jobId: CASE }, { receiptId: CASE }, { workspaceId: JOB },
+   { subject: { ...subject, determination_event_id: JOB } }, { policyVersion: "rules.2" },
+   { caseRevision: 1 }, { territory: "US" }, { revokedAt: "now" }, { cancelled: true },
+   { deadlineMs: NOW }, { requestLimit: Infinity }, { requestsUsed: -1 }])
+   expect(() => plan([], patch)).toThrow();
+  for (const current of [{ ...authority.current, revision: 4 }, { ...authority.current, id: JOB },
+   { ...authority.current, state: "revoked" as const }])
+   expect(() => planRecordingResearchV1(job, request, { ...authority, current }, NOW)).toThrow();
+  for (const input of [{ ...request, subject: { ...subject, recording_id: "song-title" } },
+   { ...request, rank: 1 }, { ...request, provider: "spotify" }, { ...request, questions: ["preview"] }])
+   expect(() => planRecordingResearchV1(job, input as typeof request, authority, NOW)).toThrow();
+  expect(() => plan([], { capabilities: { identity: ["youtube" as never] } })).toThrow("CAPABILITIES");
+  expect(() => planRecordingResearchV1(job, request, { ...authority,
+   researchCase: { ...authority.researchCase, current_stage: "triage" } }, NOW)).toThrow();
+  expect(() => planRecordingResearchV1({ ...job, leaseExpiresAt: new Date(NOW).toISOString() },
+   request, authority, NOW)).toThrow();
+ });
 });
