@@ -98,7 +98,16 @@ jobs:
           ledger 309
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$POLICY_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/candidate.types.ts"
-          cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"
+          if ! cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"; then
+            wc -c src/types/database.types.ts "$CAPTURE/candidate.types.ts"
+            sha256sum src/types/database.types.ts "$CAPTURE/candidate.types.ts"
+            echo "Committed first 128 bytes:"
+            od -An -tx1 -N128 src/types/database.types.ts
+            echo "Generated first 128 bytes:"
+            od -An -tx1 -N128 "$CAPTURE/candidate.types.ts"
+            diff -u src/types/database.types.ts "$CAPTURE/candidate.types.ts" | head -n 200 || true
+            exit 1
+          fi
           echo "WK_RECORDING_GENERATED_TYPES_MATCH=PASS"
           echo "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256=$(sha256sum "$CAPTURE/baseline.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256=$(sha256sum "$CAPTURE/candidate.types.ts" | cut -d' ' -f1)"
