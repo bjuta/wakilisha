@@ -166,15 +166,22 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
  };
 }
 
-export async function runRecordingResearchBatch(input:{query:Query;rpc:WorkerRpc;policy:RecordingResearchPolicy;env:NodeJS.ProcessEnv;limit:number;workerId:string;
- adapters?:Parameters<typeof createRecordingResearchHandler>[0]["adapters"]}){
- const {query,rpc,policy,limit,workerId}=input;
+type BatchInput={query:Query;rpc:WorkerRpc;policy:RecordingResearchPolicy;env:NodeJS.ProcessEnv;limit:number;workerId:string;
+ adapters?:Parameters<typeof createRecordingResearchHandler>[0]["adapters"]};
+export async function runRecordingResearchBatch(input:BatchInput){
+ const {query,policy,limit}=input;
  if(!Number.isInteger(limit)||limit<1||limit>100)throw new Error("MIZIZI_RESEARCH_INVALID_LIMIT");
  const admission=await query(ADMIT,[limit,sha(policy)]);
- const cohort=admission.rows.map(x=>obj(x.result));
+ return runAdmittedRecordingResearchBatch(input,admission.rows.map(x=>obj(x.result)));
+}
+/** Admin execution consumes the exact persisted cohort, never a second latest-chart admission. */
+export async function runAdmittedRecordingResearchBatch(input:BatchInput,cohort:Record<string,unknown>[],deadlineMs=Infinity){
+ const {query,rpc,limit,workerId}=input;
+ if(!Number.isInteger(limit)||limit<1||limit>100)throw new Error("MIZIZI_RESEARCH_INVALID_LIMIT");
  if(cohort.length!==limit||new Set(cohort.map(x=>x.recordingId)).size!==limit||new Set(cohort.map(x=>x.rankingSha256)).size!==1||new Set(cohort.map(x=>x.editionId)).size!==1)
   throw new Error("MIZIZI_RESEARCH_COHORT_UNCONFIRMED");
  const jobs=cohort.filter(x=>typeof x.jobId==="string"&&UUID.test(x.jobId)).map(x=>String(x.jobId));
+ if(new Set(jobs).size!==jobs.length)throw new Error("MIZIZI_RESEARCH_DUPLICATE_JOB");
  if(!jobs.length)return {cohort,results:[],workerCycles:0};
  const scoped:WorkerRpc=(fn,args)=>{
   const name=fn==="mizizi_claim_case_research_jobs_v1"?"mizizi_claim_recording_research_jobs_v1":
@@ -185,6 +192,8 @@ export async function runRecordingResearchBatch(input:{query:Query;rpc:WorkerRpc
  const handler=createRecordingResearchHandler(input);
  let workerCycles=0;
  for(let i=0;i<jobs.length;i++){
+  // A 600-second lease plus margin must fit before the JIT window closes.
+  if(Date.now()+660_000>=deadlineMs)break;
   const receipt=await runResearchWorkerCycleV1({rpc:scoped,...handler,workerId,limit:1,leaseSeconds:600,retryDelaySeconds:60});
   if(receipt.claimed===0)break;
   workerCycles++;

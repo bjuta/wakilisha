@@ -538,3 +538,124 @@ and command_type='mizizi.case_research_v1'
 rollback;
 
 \echo WK_RESEARCH_OBSERVATION_ROLLBACK=PASS
+
+-- Existing acceptance harness: Admin transport privileges, verified actor and
+-- exact cohort binding. All fixture changes roll back; never dispatch HTTP.
+begin;
+select (not has_function_privilege('authenticated','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE')
+  and not has_function_privilege('anon','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE')
+  and has_function_privilege('service_role','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE')
+  and not has_table_privilege('service_role','mizizi_private.recording_admin_dispatches_v1','INSERT')
+  and not has_table_privilege('authenticated','mizizi_private.recording_admin_dispatches_v1','SELECT')
+  and not has_function_privilege('service_role','mizizi_private.admit_recording_admin_dispatch_v1(uuid,text)','EXECUTE')
+  and has_function_privilege('mizizi_executor','mizizi_private.admit_recording_admin_dispatch_v1(uuid,text)','EXECUTE')) as admin_dispatch_grants
+\gset
+\if :admin_dispatch_grants
+  \echo WK_RECORDING_ADMIN_DISPATCH_GRANTS=PASS
+\else
+  select 1/0;
+\endif
+
+-- Create a disposable authenticated actor; derive the actual role assignments
+-- from the installed capability authority rather than assume a role name.
+select gen_random_uuid() as dispatch_actor,gen_random_uuid() as dispatch_session
+\gset
+insert into auth.users(id,is_sso_user,is_anonymous) values(:'dispatch_actor'::uuid,false,false);
+insert into auth.sessions(id,user_id) values(:'dispatch_session'::uuid,:'dispatch_actor'::uuid);
+select set_config('wk.acceptance.dispatch_actor',:'dispatch_actor',true),
+       set_config('wk.acceptance.dispatch_session',:'dispatch_session',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true),
+       set_config('request.jwt.claim.role','service_role',true),
+       set_config('request.jwt.claim.sub','',true);
+do $admin_denied$
+begin
+  begin
+    perform public.admin_mizizi_recording_dispatch_v1(
+      current_setting('wk.acceptance.dispatch_actor')::uuid,current_setting('wk.acceptance.dispatch_session')::uuid,
+      'start','charts2-recording-'||repeat('a',64),repeat('b',64),repeat('c',64),
+      'Run private research on these exact 100 Recordings; no publication or playback authority.');
+    raise exception 'Unauthorized actor accepted';
+  exception when insufficient_privilege then null;
+  end;
+end $admin_denied$;
+\echo WK_RECORDING_ADMIN_UNAUTHORIZED_DENIED=PASS
+
+insert into public.user_role_assignments(user_id,role_key,status,notes)
+select :'dispatch_actor'::uuid,role_key,'active','Rollback-only Admin dispatch fixture'
+from (select distinct on (capability_key) role_key,capability_key
+      from public.role_capabilities where capability_key in ('manage_charts','manage_registry')
+      order by capability_key,role_key) roles group by role_key;
+insert into mizizi_private.workspace_memberships(workspace_id,user_id,member_role,grant_source,granted_by,last_changed_by,change_reason)
+select id,:'dispatch_actor'::uuid,'steward','operator_review',:'dispatch_actor'::uuid,:'dispatch_actor'::uuid,
+       'Rollback-only Admin dispatch fixture'
+from mizizi_private.workspaces where workspace_key='wakilisha-internal';
+
+do $admin_invalid$
+begin
+  begin
+    perform public.admin_mizizi_recording_dispatch_v1(
+      current_setting('wk.acceptance.dispatch_actor')::uuid,current_setting('wk.acceptance.dispatch_session')::uuid,
+      'start','charts2-recording-'||repeat('a',64),repeat('b',64),repeat('c',64),
+      'Run private research on these exact 100 Recordings; no publication or playback authority.');
+    raise exception 'Non-current edition accepted';
+  exception when sqlstate '55000' then null;
+  end;
+end $admin_invalid$;
+\echo WK_RECORDING_ADMIN_INVALID_EDITION_DENIED=PASS
+
+-- The historical Mac Docker fixture includes the imported real 100. A clean
+-- CI baseline need not contain a published edition: run the actual cohort
+-- test whenever present, and require the marker in the Mac runner.
+select exists(select 1 from public.wk_chart_editions_v2 e join platform_private.charts2_private_freezes_v1 f
+  on platform_private.charts2_public_edition_id_v2(f.id)=e.id where e.program_id='top100' and e.status='published') as admin_has_cohort
+\gset
+\if :admin_has_cohort
+  select e.id as admin_edition,f.ranking_sha256 as admin_ranking
+  from public.wk_chart_editions_v2 e join platform_private.charts2_private_freezes_v1 f
+  on platform_private.charts2_public_edition_id_v2(f.id)=e.id
+  where e.program_id='top100' and e.status='published' order by e.edition_date desc,e.id desc limit 1
+  \gset
+  select (r->'progress'->>'requestId') as admin_request,(r->>'dispatchReserved')::boolean as admin_first_reservation
+  from public.admin_mizizi_recording_dispatch_v1(:'dispatch_actor'::uuid,:'dispatch_session'::uuid,
+     'start',:'admin_edition',:'admin_ranking',repeat('e',64),
+     'Run private research on these exact 100 Recordings; no publication or playback authority.') r
+  \gset
+  \if :admin_first_reservation
+  \else
+    select 1/0;
+  \endif
+  select ((r->'progress'->>'requestId')=:'admin_request' and (r->>'dispatchReserved')::boolean=false) as admin_replay
+  from public.admin_mizizi_recording_dispatch_v1(:'dispatch_actor'::uuid,:'dispatch_session'::uuid,
+     'start',:'admin_edition',:'admin_ranking',repeat('e',64),
+     'Run private research on these exact 100 Recordings; no publication or playback authority.') r
+  \gset
+  \if :admin_replay
+  \else
+    select 1/0;
+  \endif
+  set session authorization mizizi_executor;
+  select (count(*)=100 and count(distinct x->>'jobId')=100 and count(distinct x->>'recordingId')=100
+       and bool_and(x->>'editionId'=:'admin_edition' and x->>'rankingSha256'=:'admin_ranking')) as admin_bound
+  from mizizi_private.admit_recording_admin_dispatch_v1(:'admin_request'::uuid,repeat('e',64)) x
+  \gset
+  \if :admin_bound
+  \else
+    select 1/0;
+  \endif
+  select jsonb_agg(x order by (x->>'rank')::integer)::text as replay_cohort
+  from mizizi_private.admit_recording_admin_dispatch_v1(:'admin_request'::uuid,repeat('e',64)) x
+  \gset
+  reset session authorization;
+  select cohort=:'replay_cohort'::jsonb as admin_same_jobs
+  from mizizi_private.recording_admin_dispatches_v1 where id=:'admin_request'::uuid
+  \gset
+  \if :admin_same_jobs
+    \echo WK_RECORDING_ADMIN_EXACT_100_REPLAY=PASS
+  \else
+    select 1/0;
+  \endif
+\else
+  \echo WK_RECORDING_ADMIN_EXACT_100_REPLAY=NO_PUBLISHED_FIXTURE
+\endif
+rollback;
+\echo WK_RECORDING_ADMIN_ROLLBACK=PASS
