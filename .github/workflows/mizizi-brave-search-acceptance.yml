@@ -1,0 +1,30 @@
+name: MIZIZI isolated Brave acceptance
+on:
+  push:
+    branches: ['acceptance/mizizi-brave-20261219T175719Z']
+    paths:
+      - '.github/workflows/mizizi-brave-search-acceptance.yml'
+      - 'scripts/acceptance/mizizi-brave-search-acceptance.mjs'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/acceptance/mizizi-brave-search-acceptance.mjs --self-test
+      - run: node scripts/acceptance/mizizi-brave-search-acceptance.mjs
+        env:
+          MIZIZI_BRAVE_SEARCH_API_KEY: ${{ secrets.MIZIZI_BRAVE_SEARCH_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mizizi-brave-report
+          path: brave-report.json
+          retention-days: 7
