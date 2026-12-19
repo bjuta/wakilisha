@@ -1,17 +1,14 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-18T13:48:40.9265322Z",
-  "typesSha256": "fc47df9fd0d04bb98fc9e0149f7270de019cd79085ae9d738be7620b11c78ab5",
+  "generatedAt": "2026-12-19T11:10:21.542Z",
+  "typesSha256": "288da50afe7572532ee71caa35a6b78fd0bc42820f770e3849eb0a81ec3d2219",
   "authoritativeMigrationDirectory": "supabase/migrations",
   "migrationCount": 309,
   "latestMigration": "20261218132208_mizizi_recording_policy_job_admission_v1.sql",
   "schemaSeal": {
-    "mode": "disposable_ci",
-    "sourceProjectRef": "unlinked-local-ci",
-    "migrationHead": "20261218132208",
-    "baseMainSha": "ed15cb43712d2ad1ccc252f58574300621727e46",
-    "replayCandidateHeadSha": "4ccddcd96c750870bdccc40b14e45f05a0302491",
-    "workflowRunId": 50308108760
+    "mode": "production",
+    "sourceProjectRef": "pgzizndxdyhqmtyywjmt",
+    "migrationHead": "20261218132208"
   }
 }
