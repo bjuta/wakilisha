@@ -42,6 +42,9 @@ import {
   validateSeoPublicRowsPair,
   RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE,
   RECORDING_RESEARCH_CI_MARKERS,
+  RECORDING_ENGINE_CI_REPLAY_PROOF_MODE,
+  RECORDING_ENGINE_CI_MARKERS,
+  validateRecordingEnginePair,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -249,6 +252,38 @@ describe(
           {schema_migration_count:306},{ci_markers:charts.ci_markers},{verifier_git_blob_sha:"invalid"},
           {generated_candidate_types_sha256:"d".repeat(64)},{workflow_name:charts.workflow_name}])
         expect(validateDisposableCiReplayProof({...recordingArgs,proof:{...recording,...drift}})).not.toEqual([]);
+    });
+    it("binds both Recording engine migrations to the same exact 307 to 309 replay", () => {
+      const prior=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261217214923_mizizi_recording_research_evidence_v1.sql.json","utf8"));
+      const files=[
+        ["20261218095332_mizizi_recording_research_engine_v1.sql","0d3ae708fee92815e4c2ca7071be2462da890013deb8d5b3c705b80df094293a"],
+        ["20261218132208_mizizi_recording_policy_job_admission_v1.sql","f6484823649eadb13e400ae7c7168cdbc98e5ee07481d5f13c74fe344488967d"],
+      ];
+      // Synthetic test data, never a CI receipt.
+      const candidate="fc47df9fd0d04bb98fc9e0149f7270de019cd79085ae9d738be7620b11c78ab5";
+      const pair=files.map(([file,digest])=>({...prior,
+        proof_mode:RECORDING_ENGINE_CI_REPLAY_PROOF_MODE,
+        migration_file:"supabase/migrations/"+file,migration_sha256:digest,migration_version:file.slice(0,14),
+        baseline_migration_count:307,schema_migration_count:309,schema_migration_head:"20261218132208",
+        generated_candidate_types_sha256:candidate,schema_types_sha256:candidate,
+        ci_markers:[...RECORDING_ENGINE_CI_MARKERS],
+      }));
+      const entries=pair.map(proof=>({path:proof.migration_file,status:"A"}));
+      const map=new Map(pair.map(proof=>[proof.migration_file,proof]));
+      expect(validateRecordingEnginePair(entries,map)).toEqual([]);
+      expect(validateRecordingEnginePair(entries.slice(0,1),map)).not.toEqual([]);
+      expect(validateRecordingEnginePair([{...entries[0],status:"M"},entries[1]],map)).not.toEqual([]);
+      expect(validateRecordingEnginePair([...entries,{path:"supabase/migrations/20261218140000_other.sql",status:"A"}],map)).not.toEqual([]);
+      expect(validateRecordingEnginePair(entries,new Map([[entries[0].path,pair[0]],[entries[1].path,{...pair[1],workflow_run_id:99}]]))).not.toEqual([]);
+      for (const proof of pair) {
+        const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+        expect(validateDisposableCiReplayProof(args)).toEqual([]);
+        for (const drift of [{schema_migration_head:"20261218095332"},{schema_migration_count:308},
+          {proof_mode:RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE},{schema_types_sha256:prior.schema_types_sha256},
+          {generated_baseline_types_sha256:candidate},{ci_markers:prior.ci_markers},
+          {migration_version:"20261217214923"},{migration_sha256:"0".repeat(64)},{workflow_git_blob_sha:"invalid"}])
+          expect(validateDisposableCiReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
+      }
     });
     it("requires exact paired SEO replay evidence without claiming an intermediate CI ledger", () => {
       const files=["docs/engineering/replay-proofs/20261212060230_seo_governed_public_rows_v1.sql.json","docs/engineering/replay-proofs/20261212064201_seo_chart_read_transport_v1.sql.json"];

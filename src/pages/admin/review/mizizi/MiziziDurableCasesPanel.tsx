@@ -11,6 +11,9 @@ import {
   canOfferInternalWorkspaceSetupV1,
   HeadquartersAuthorizationDeniedError,
   loadHeadquartersDashboardV1,
+  loadRecordingResearchObservations,
+  reviewRecordingResearchField,
+  type RecordingResearchObservation,
   loadHeadquartersCaseEventsV1,
   type HeadquartersCaseEvent,
   type HeadquartersDashboardLoadV1,
@@ -28,6 +31,47 @@ function ReasonField({value,onChange,label}:{value:string;onChange:(v:string)=>v
     <Label className="mb-1 block text-[12px] font-semibold text-wk-text">{label}</Label>
     <TextArea rows={2} className="wk-input min-w-0 w-full resize-y rounded-xl border-wk-border bg-wk-surface p-3 text-[13px] text-wk-text" />
   </TextField>;
+}
+
+const reviewableRecordingFields=new Set(["isrc","releaseTitle","releaseDate","releaseType","durationMs","label","credit","distributor","context"]);
+function RecordingResearchReview({caseId}:{caseId:string}){
+  const [open,setOpen]=useState(false);
+  const [rows,setRows]=useState<readonly RecordingResearchObservation[]>([]);
+  const [reason,setReason]=useState("");
+  const [notice,setNotice]=useState<string|null>(null);
+  const [busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{try{setRows(await loadRecordingResearchObservations(caseId));setNotice(null);}
+    catch{setNotice("Could not verify retained research.");}},[caseId]);
+  useEffect(()=>{if(open)void load();},[open,load]);
+  const act=async(row:RecordingResearchObservation,field:string,decision:"approve_display"|"revoke_display"|"revoke_source")=>{
+    setBusy(true);
+    try{
+      await reviewRecordingResearchField({caseId,evidenceId:row.evidenceId,field,decision,reason,
+        validUntil:decision==="approve_display"?row.validUntil:null});
+      setReason("");await load();setNotice("Research decision recorded.");
+    }catch{setNotice("Decision not confirmed. Refresh and inspect the recorded state.");}
+    finally{setBusy(false);}
+  };
+  return <div className="mt-3 space-y-2">
+    <WkButton variant="ghost" className="wk-button-sm" disabled={busy} onClick={()=>setOpen(!open)}>{open?"Hide Research":"Review Retained Research"}</WkButton>
+    {open?<section className="space-y-3" aria-label="Recording research review">
+      <ReasonField value={reason} onChange={setReason} label="Review reason (verify the exact version, fact and permitted display use)" />
+      {rows.length===0?<p className="text-[12px] text-wk-text-muted">No retained research observations found.</p>:null}
+      {rows.map(row=><article key={row.evidenceId} className="space-y-2 rounded-xl border border-wk-border p-3">
+        <p className="text-[12px] font-semibold text-wk-text">{row.provider} · {row.standing}{row.current?"":" · Stale or expired"}</p>
+        <a href={row.sourceRef.startsWith("https://")?row.sourceRef:undefined} target="_blank" rel="noreferrer" className="break-all text-[12px] text-wk-brand">{row.sourceRef}</a>
+        {Object.entries(row.fields).map(([field,value])=><div key={field} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[12px] text-wk-text">{field}: {String(value)} {row.reviews[field]==="approve_display"?" · Display approved":""}</span>
+          {reviewableRecordingFields.has(field)?<div className="flex flex-wrap gap-2">
+            <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"||row.reviews.source==="revoke_source"} onClick={()=>void act(row,field,"approve_display")}>Approve Fact for Display</WkButton>
+            {row.reviews[field]==="approve_display"?<WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)} onClick={()=>void act(row,field,"revoke_display")}>Revoke Display</WkButton>:null}
+          </div>:null}
+        </div>)}
+        <WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)||row.reviews.source==="revoke_source"} onClick={()=>void act(row,"source","revoke_source")}>Withdraw Source</WkButton>
+      </article>)}
+      {notice?<p role="status" className="text-[12px] text-wk-text-muted">{notice}</p>:null}
+    </section>:null}
+  </div>;
 }
 
 /** The Registry queue above remains the source of review facts.
@@ -147,6 +191,7 @@ export function MiziziDurableCasesPanel() {
               <p className="mt-1 text-[11px] text-wk-text-muted">Recorded <WkZonedTimestamp value={event.recordedAt}/></p>
             </div>)}
           </section> : null}
+          {item.subjectType==="recording"?<RecordingResearchReview caseId={item.caseId}/>:null}
           {item.reviewId ? <a className="mt-2 inline-block text-[12px] font-semibold text-wk-brand hover:underline"
             href={`/admin/review/queue?review=${encodeURIComponent(item.reviewId)}`}>Inspect Source Review</a> : null}
           {item.state==="open"&&item.stage==="triage" ? <div className="mt-3">

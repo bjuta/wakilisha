@@ -218,3 +218,25 @@ export async function releaseWorkspaceHoldV1(
   if(result.status!=="released"||uuid(result.holdId)!==hold.holdId||
     revision(result.revision)!==hold.revision+1)throw new TypeError("Hold release receipt mismatch");
 }
+
+export type RecordingResearchObservation = Readonly<{
+  evidenceId:string;sourceRef:string;provider:string;fields:Record<string,string|number|boolean>;
+  standing:string;current:boolean;validUntil:string;observedAt:string;reviews:Record<string,string>;
+}>;
+export async function loadRecordingResearchObservations(caseId:string,rpc:HeadquartersRpc=directRpc):Promise<readonly RecordingResearchObservation[]>{
+  return list(await call(rpc,"admin_mizizi_recording_observations_v1",{p_case:uuid(caseId)})).map(v=>{
+    const r=obj(v),fields=obj(r.fields),reviews=obj(r.reviews);
+    if(Object.values(fields).some(x=>!["string","number","boolean"].includes(typeof x))||
+      Object.values(reviews).some(x=>typeof x!=="string")||typeof r.current!=="boolean")throw new TypeError("Invalid research observation");
+    return {evidenceId:uuid(r.evidenceId),sourceRef:str(r.sourceRef),provider:str(r.provider),
+      fields:fields as RecordingResearchObservation["fields"],standing:str(r.standing),current:r.current,
+      validUntil:date(r.validUntil),observedAt:date(r.observedAt),reviews:reviews as Record<string,string>};
+  });
+}
+export async function reviewRecordingResearchField(input:{caseId:string;evidenceId:string;field:string;
+  decision:"approve_display"|"revoke_display"|"revoke_source";reason:string;validUntil:string|null},rpc:HeadquartersRpc=directRpc):Promise<string>{
+  return uuid(await call(rpc,"admin_mizizi_review_recording_field_v1",{
+    p_case:uuid(input.caseId),p_evidence:uuid(input.evidenceId),p_field:input.field,
+    p_decision:input.decision,p_reason:input.reason.trim(),p_valid_until:input.validUntil
+  }));
+}

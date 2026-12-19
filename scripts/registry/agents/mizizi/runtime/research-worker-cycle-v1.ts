@@ -25,7 +25,9 @@ export type ResearchJobHandlerV1=(job:ResearchJobV1)=>Promise<ReadOnlyResearchRe
  * Shared lineage/payload hashes are NOT independent corroborations. */
 export type VerifiedResearchSourceV1=Readonly<{
  sourceId:string;caseId:string;workspaceId:string;
- sourceUseBasis:"first_party"|"documented_consent"|"documented_contract"|"open_license";
+ sourceUseBasis:"first_party"|"documented_consent"|"documented_contract"|"open_license"|"research_observation";
+ /** This flag is returned only by the trusted Recording receipt reader. */
+ subjectType?: "recording"; observationOnly?: true;
  permissionAuthorityRef:string;privateResearchAllowed:boolean;
  sourceOriginRef:string;lineageKey:string;sourcePayloadFingerprint:string;
  observedAt:string;validUntil:string|null;revokedAt:string|null;
@@ -85,7 +87,8 @@ export function isCurrentResearchSourceV1(
    const observedMs=Date.parse(String(source.observedAt));
    const validUntilMs=source.validUntil===null?null:Date.parse(String(source.validUntil));
    return uuid(source.caseId)===job.caseId&&uuid(source.workspaceId)===job.workspaceId&&
-      SOURCE_USE.has(String(source.sourceUseBasis))&&source.privateResearchAllowed===true&&
+      (SOURCE_USE.has(String(source.sourceUseBasis))||(source.sourceUseBasis==="research_observation"&&
+        source.subjectType==="recording"&&source.observationOnly===true))&&source.privateResearchAllowed===true&&
       boundedSourceRef(source.permissionAuthorityRef)&&boundedSourceRef(source.sourceOriginRef)&&
       boundedSourceRef(source.lineageKey)&&typeof source.sourcePayloadFingerprint==="string"&&
       SOURCE_SHA256.test(source.sourcePayloadFingerprint)&&Number.isFinite(nowMs)&&
