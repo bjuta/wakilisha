@@ -15,8 +15,18 @@ on:
       - "supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql"
       - "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
       - "supabase/migrations/*_mizizi_recording_policy_job_admission_v1.sql"
+      - "supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
+      - ".github/workflows/mizizi-recording-admin-research.yml"
+      - "supabase/functions/charts2-capture/index.ts"
+      - "src/pages/admin/charts/studio/page.tsx"
       - "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql"
   workflow_dispatch:
+    inputs:
+      capture_types:
+        description: Capture generated types from an unlinked disposable replay (not a PR seal)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +61,7 @@ jobs:
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-apple-music-pilot-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-admin-dispatch-v1.ts
 
   recording-disposable-postgres:
     name: Disposable local PostgreSQL Recording evidence end-to-end
@@ -74,12 +85,15 @@ jobs:
           set -euo pipefail
           M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
+          ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
+          test -f "$ADMIN_M"
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
           mv "$M" "$CAPTURE/candidate.sql"
           mv "$POLICY_M" "$CAPTURE/policy.sql"
-          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; rm -rf "$CAPTURE"' EXIT
+          mv "$ADMIN_M" "$CAPTURE/admin.sql"
+          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -99,12 +113,7 @@ jobs:
           ledger 309
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$POLICY_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/candidate.types.ts"
-          # Hosted Production generation and unlinked local generation use different
-          # formats. After promotion, retain exact replay byte authority and let the
-          # critical-core live-schema gate compare the hosted snapshot independently.
-          SEAL_MODE="$(python3 -c 'import json; print(json.load(open("docs/engineering/live-schema-baseline.json"))["schemaSeal"]["mode"])')"
-          if [ "$SEAL_MODE" = production ]; then
-            python3 - "$CAPTURE" "$M" "$POLICY_M" <<'PY'
+          python3 - "$CAPTURE" "$M" "$POLICY_M" <<'PY'
           import hashlib
           import json
           import pathlib
@@ -113,43 +122,39 @@ jobs:
           capture, *migrations = map(pathlib.Path, sys.argv[1:])
           def digest(path):
               return hashlib.sha256(path.read_bytes()).hexdigest()
-
-          def read_json(path):
-              return json.loads(path.read_text())
-
-          seal = read_json(pathlib.Path("docs/engineering/live-schema-baseline.json"))
-          assert seal["migrationCount"] == 309
-          assert seal["latestMigration"] == migrations[-1].name
-          assert seal["schemaSeal"]["migrationHead"] == migrations[-1].name.split("_")[0]
-          assert seal["schemaSeal"]["sourceProjectRef"] == seal["projectRef"]
-          assert seal["typesSha256"] == digest(pathlib.Path("src/types/database.types.ts"))
           for migration in migrations:
-              proof = read_json(pathlib.Path("docs/engineering/replay-proofs") / (migration.name + ".json"))
+              proof = json.loads((pathlib.Path("docs/engineering/replay-proofs") / (migration.name + ".json")).read_text())
               assert proof["proof_mode"] == "recording_research_engine_paired_disposable_ci_clean_replay_v1"
               assert proof["migration_sha256"] == digest(migration)
               assert proof["baseline_migration_count"] == 307
               assert proof["schema_migration_count"] == 309
-              assert proof["schema_migration_head"] == seal["schemaSeal"]["migrationHead"]
+              assert proof["schema_migration_head"] == migrations[-1].name.split("_")[0]
               assert proof["generated_baseline_types_sha256"] == digest(capture / "baseline.types.ts")
               assert proof["generated_candidate_types_sha256"] == proof["schema_types_sha256"] == digest(capture / "candidate.types.ts")
           print("WK_RECORDING_GENERATED_TYPES_MATCH_ACCEPTED_REPLAY=PASS")
           PY
-          elif ! cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"; then
-            wc -c src/types/database.types.ts "$CAPTURE/candidate.types.ts"
-            sha256sum src/types/database.types.ts "$CAPTURE/candidate.types.ts"
-            echo "Committed first 128 bytes:"
-            od -An -tx1 -N128 src/types/database.types.ts
-            echo "Generated first 128 bytes:"
-            od -An -tx1 -N128 "$CAPTURE/candidate.types.ts"
-            diff -u src/types/database.types.ts "$CAPTURE/candidate.types.ts" | head -n 200 || true
-            exit 1
-          else
-            echo "WK_RECORDING_GENERATED_TYPES_MATCH=PASS"
-          fi
           echo "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256=$(sha256sum "$CAPTURE/baseline.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256=$(sha256sum "$CAPTURE/candidate.types.ts" | cut -d' ' -f1)"
-          echo "WK_RECORDING_COMMITTED_TYPES_SHA256=$(sha256sum src/types/database.types.ts | cut -d' ' -f1)"
           echo "WK_RECORDING_MIGRATION_SHA256=$(sha256sum "$M" | cut -d' ' -f1)"
+          mv "$CAPTURE/admin.sql" "$ADMIN_M"
+          supabase migration up --local
+          ledger 310
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$ADMIN_M" | cut -d_ -f1)"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/admin.types.ts"
+          ADMIN_TYPES_SHA="$(sha256sum "$CAPTURE/admin.types.ts" | cut -d' ' -f1)"
+          ADMIN_MIGRATION_SHA="$(sha256sum "$ADMIN_M" | cut -d' ' -f1)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.capture_types }}" = "true" ]; then
+            ARTIFACT="$RUNNER_TEMP/wk-recording-admin-schema"
+            mkdir -p "$ARTIFACT"
+            cp "$CAPTURE/admin.types.ts" "$ARTIFACT/database.types.ts"
+            printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$ADMIN_MIGRATION_SHA" "types_sha256=$ADMIN_TYPES_SHA" "baseline_migration_count=309" "schema_migration_count=310" > "$ARTIFACT/replay.txt"
+            echo "WK_RECORDING_ADMIN_TYPES_CAPTURE_ONLY=PASS"
+          else
+            cmp src/types/database.types.ts "$CAPTURE/admin.types.ts"
+            echo "WK_RECORDING_ADMIN_GENERATED_TYPES_MATCH=PASS"
+          fi
+          echo "WK_RECORDING_ADMIN_GENERATED_TYPES_SHA256=$ADMIN_TYPES_SHA"
+          echo "WK_RECORDING_ADMIN_MIGRATION_SHA256=$ADMIN_MIGRATION_SHA"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
           set -euo pipefail
@@ -158,6 +163,14 @@ jobs:
           test -n "$DB"
           test "$(echo "$DB" | wc -l | tr -d ' ')" = 1
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
+      - name: Retain generated Admin schema for a manual replay capture
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_types == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: wk-recording-admin-schema-${{ github.sha }}
+          path: ${{ runner.temp }}/wk-recording-admin-schema/
+          if-no-files-found: error
+          retention-days: 3
       - name: Destroy local containers and volumes
         if: always()
         run: |

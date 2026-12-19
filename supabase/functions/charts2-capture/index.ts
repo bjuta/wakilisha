@@ -186,6 +186,60 @@ const TRACK_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 async function studioAction(mode:string,req:Request,server:any,authClient:any,verifiedActor:string) {
   // Gate 1 private determination route; no freeze or publisher activation.
   // Same verified user session and original-byte checks as existing Studio.
+  if(mode==="studio_recording_research") {
+    await requireRegistryReviewer(authClient);
+    const body=await req.json().catch(()=>null);
+    const ack="Run private research on these exact 100 Recordings; no publication or playback authority.";
+    if(!body||typeof body!=="object"||Array.isArray(body)||
+       !["read","start"].includes(body.action)||
+       Object.keys(body).some(k=>!["action","edition_id","ranking_sha256",...(body.action==="start"?["ack"]:[])].includes(k))||
+       typeof body.edition_id!=="string"||!/^charts2-recording-[a-f0-9]{64}$/.test(body.edition_id)||
+       typeof body.ranking_sha256!=="string"||!(/^[a-f0-9]{64}$/).test(body.ranking_sha256)||
+       (body.action==="start"&&body.ack!==ack))throw new Reject(400,"charts2_research_invalid_request");
+    let claim:any;
+    try {
+      const token=(req.headers.get("authorization")??"").slice(7);
+      const p=token.split(".")[1].replaceAll("-","+").replaceAll("_","/");
+      claim=JSON.parse(atob(p.padEnd(Math.ceil(p.length/4)*4,"=")));
+    }catch{throw new Reject(401,"charts2_research_session_denied");}
+    if(claim?.sub!==verifiedActor||claim?.role!=="authenticated"||
+       typeof claim?.session_id!=="string"||!TRACK_UUID.test(claim.session_id))
+      throw new Reject(401,"charts2_research_session_denied");
+    const policy=Deno.env.get("MIZIZI_RECORDING_RESEARCH_POLICY_SHA256")??"";
+    const dispatchToken=Deno.env.get("MIZIZI_GITHUB_DISPATCH_TOKEN")??"";
+    if(!/^[a-f0-9]{64}$/.test(policy)||!dispatchToken){
+      if(body.action==="start")throw new Reject(409,"charts2_research_configuration_required");
+      return {state:"recording_research",configured:false,result:null,transport:"not_requested"};
+    }
+    const outcome=await server.rpc("admin_mizizi_recording_dispatch_v1",{
+      p_actor:verifiedActor,p_session:claim.session_id,p_action:body.action,
+      p_edition:body.edition_id,p_ranking:body.ranking_sha256,p_policy:policy,p_ack:body.ack??null});
+    if(outcome.error||!outcome.data){
+      const code=outcome.error?.message;
+      throw new Reject(outcome.error?.code==="42501"?403:409,typeof code==="string"&&/^charts2_research_[a-z_]+$/.test(code)?code:"charts2_research_failed");
+    }
+    let transport="not_requested";
+    let runId:number|null=null;
+    if(body.action==="start"&&outcome.data.dispatchReserved===true){
+      const id=outcome.data.progress?.requestId;
+      if(typeof id!=="string"||!TRACK_UUID.test(id))throw new Reject(409,"charts2_research_receipt_invalid");
+      transport="unconfirmed";
+      try{
+        const response=await fetch("https://api.github.com/repos/bjuta/wakilisha/actions/workflows/mizizi-recording-admin-research.yml/dispatches",{
+          method:"POST",redirect:"error",signal:AbortSignal.timeout(12000),
+          headers:{Authorization:"Bearer "+dispatchToken,Accept:"application/vnd.github+json",
+            "Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10"},
+          body:JSON.stringify({ref:"main",inputs:{request_id:id}})});
+        if(response.status===200){
+          const receipt=await response.json().catch(()=>null);
+          if(Number.isSafeInteger(receipt?.workflow_run_id)&&receipt.workflow_run_id>0){
+            runId=receipt.workflow_run_id;transport="accepted";
+          }
+        }
+      }catch{/* Durable intent remains; no transport success is inferred. */}
+    }
+    return {state:"recording_research",configured:true,result:outcome.data,transport,runId};
+  }
   if(mode==="studio_recording_workflow") {
     const body=await req.json().catch(()=>null);
     if(!body||typeof body!=="object"||Array.isArray(body))throw new Reject(400,"charts2_workflow_request_invalid");
@@ -544,7 +598,7 @@ async function handle(req:Request) {
   const url=new URL(req.url);
   const mode=url.searchParams.get("mode")??"upload";
   if(["studio_preview","studio_track_search","studio_review_link","studio_freeze",
-      "studio_determination_preview","studio_save_determination","studio_recording_freeze_preflight","studio_recording_workflow"].includes(mode))
+      "studio_determination_preview","studio_save_determination","studio_recording_freeze_preflight","studio_recording_workflow","studio_recording_research"].includes(mode))
     return studioAction(mode,req,server,authClient,user.id);
   let key:string, endpoint:string, target_period_key:string|null=null;
   let contentType:string, bytes:Uint8Array, methodRevision:number|null=null;

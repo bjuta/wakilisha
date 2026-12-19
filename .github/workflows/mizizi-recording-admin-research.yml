@@ -1,0 +1,43 @@
+name: MIZIZI Recording Admin Research
+run-name: MIZIZI Recording request ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Exact private Admin dispatch receipt UUID
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: mizizi-production-jit-control-plane
+  queue: max
+jobs:
+  recording-research:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      SUPABASE_PROJECT_REF: pgzizndxdyhqmtyywjmt
+      SUPABASE_REGION: eu-west-2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Consume authenticated Admin dispatch
+        run: node_modules/.bin/tsx scripts/registry/agents/mizizi/runtime/run-recording-admin-dispatch-v1.ts
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MIZIZI_ADMIN_REQUEST_ID: ${{ inputs.request_id }}
+          MIZIZI_WORKER_SERVICE_ROLE_KEY: ${{ secrets.MIZIZI_WORKER_SERVICE_ROLE_KEY }}
+          MIZIZI_RECORDING_RESEARCH_POLICY_JSON: ${{ secrets.MIZIZI_RECORDING_RESEARCH_POLICY_JSON }}
+          APPLE_MUSIC_PRIVATE_KEY: ${{ secrets.APPLE_MUSIC_PRIVATE_KEY }}
+          APPLE_MUSIC_TEAM_ID: ${{ secrets.APPLE_MUSIC_TEAM_ID }}
+          APPLE_MUSIC_KEY_ID: ${{ secrets.APPLE_MUSIC_KEY_ID }}
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}

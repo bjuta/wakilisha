@@ -90,6 +90,81 @@ function assertExactRelease(value:ExactRelease) {
   if(!value||!RELEASE_DIGEST.test(value.input_sha256)||!RELEASE_DIGEST.test(value.ranking_sha256)||!Array.isArray(value.ranking)||value.ranking.length!==100||new Set(value.ranking.map(row=>row.recording_id)).size!==100||value.ranking.some((row,i)=>row.position!==i+1||!RELEASE_UUID.test(row.recording_id)||row.recording?.recording_id!==row.recording_id||!fieldValue(row.recording,"title")||!fieldValue(row.recording,"artist_display"))||value.disclosure?.conflicts!==0||value.disclosure?.mathematical_completeness_claimed!==false||!Array.isArray(value.source_receipts)||value.source_receipts.length!==5)throw new Error("The exact reviewed edition could not be verified. No approval was sent.");
   return value;
 }
+const RESEARCH_APPROVAL="Run private research on these exact 100 Recordings; no publication or playback authority.";
+type RecordingResearchRead={
+  configured:boolean;transport:"not_requested"|"accepted"|"unconfirmed";runId?:number|null;
+  result:null|{latest:boolean;dispatchReserved:boolean;progress:null|{
+    requestId:string;total:number;admitted:boolean;counts:Record<string,number>;lastDispatchAttemptAt:string|null;
+  }};
+};
+function RecordingAdminResearch({editionId,rankingSha256,disabled}:{editionId:string;rankingSha256:string;disabled:boolean}){
+  const [view,setView]=useState<RecordingResearchRead|null>(null);
+  const [consent,setConsent]=useState(false);
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [runId,setRunId]=useState<number|null>(null);
+  const request=useCallback((action:"read"|"start")=>invokeStudio("studio_recording_research",{
+    action,edition_id:editionId,ranking_sha256:rankingSha256,
+    ...(action==="start"?{ack:RESEARCH_APPROVAL}:{})
+  }) as Promise<RecordingResearchRead>,[editionId,rankingSha256]);
+  const active=useRef(false);
+  useEffect(()=>{
+    let cancelled=false;
+    const refresh=async()=>{
+      if(active.current)return;
+      active.current=true;
+      try{const next=await request("read");if(!cancelled){setView(next);setError("");}}
+      catch(e){if(!cancelled)setError(e instanceof Error?e.message:"Research progress unavailable.");}
+      finally{active.current=false;}
+    };
+    void refresh();
+    const timer=window.setInterval(()=>void refresh(),15000);
+    return()=>{cancelled=true;window.clearInterval(timer);};
+  },[request]);
+  const operate=async(action:"read"|"start")=>{
+    if(active.current||pending)return;
+    active.current=true;setPending(true);setError("");
+    try{
+      const next=await request(action);setView(next);
+      if(action==="start"){
+        setConsent(false);
+        if(next.runId)setRunId(next.runId);
+        setNotice(next.transport==="accepted"?"Research request accepted by the worker dispatcher. Execution is not yet confirmed.":
+          next.transport==="unconfirmed"?"The request was recorded, but dispatch is unconfirmed. Check progress before retrying.":
+          "The existing request was retained. No additional dispatch was reserved.");
+      }
+    }catch(e){setError(e instanceof Error?e.message:"Research request unavailable.");}
+    finally{active.current=false;setPending(false);}
+  };
+  const progress=view?.result?.progress;
+  const counts=progress?.counts??{};
+  const outstanding=!progress?.admitted||((counts.queued??0)+(counts.running??0)+(counts.retry_wait??0)>0);
+  const cooldown=progress?.lastDispatchAttemptAt?Date.now()-Date.parse(progress.lastDispatchAttemptAt)<600000:false;
+  return <section className="space-y-3 border-t border-wk-border pt-4">
+    <h3 className="text-[15px] font-semibold">MIZIZI Recording research</h3>
+    {view?.configured===false&&<p className="text-[13px] text-wk-warning">Research execution is not configured.</p>}
+    {view?.configured&&view.result?.latest===false&&<p className="text-[13px] text-wk-text-muted">Only the current published edition can start research.</p>}
+    {progress&&<>
+      <p className="text-[13px]">{progress.admitted?"100 Recording jobs bound to this edition.":"Research request recorded; waiting for job admission."}</p>
+      {progress.admitted&&<dl className="grid grid-cols-2 gap-2 text-[13px] sm:grid-cols-3">
+        {Object.entries(counts).sort(([a],[b])=>a.localeCompare(b)).map(([status,count])=><div key={status}><dt className="text-wk-text-muted">{status.replaceAll("_"," ")}</dt><dd className="font-semibold">{count}</dd></div>)}
+      </dl>}
+      <p className="text-[12px] text-wk-text-muted">Job completion does not imply that every field was resolved or approved.</p>
+    </>}
+    {view?.configured&&view.result?.latest&&outstanding&&<>
+      <WkCheckbox checked={consent} onChange={setConsent}>{RESEARCH_APPROVAL}</WkCheckbox>
+      <WkButton disabled={disabled||pending||!consent||cooldown} onClick={()=>void operate("start")}>{progress?"Resume research":"Run Research"}</WkButton>
+      {cooldown&&<p className="text-[12px] text-wk-text-muted">A recent dispatch attempt is recorded. Check progress before retrying.</p>}
+    </>}
+    <div className="flex flex-wrap items-center gap-3">
+      <WkButton variant="ghost" disabled={pending||disabled} onClick={()=>void operate("read")}>Refresh progress</WkButton>
+      <Link className="text-[13px] underline" to="/admin/review/mizizi">Review findings in MIZIZI</Link>
+    </div>
+    {notice&&<p role="status" className="text-[13px] text-wk-text-muted">{notice} {runId&&<a className="underline" href={"https://github.com/bjuta/wakilisha/actions/runs/"+runId} target="_blank" rel="noreferrer">Worker run</a>}</p>}
+    {error&&<p role="alert" className="text-[13px] text-wk-warning">{error}</p>}
+  </section>;
+}
 function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blocked:boolean;busy:string;canReview:boolean;canPublish:boolean;operate:(key:string,fn:()=>Promise<void>)=>Promise<void>}) {
   const [read,setRead]=useState<WorkflowRead|null>(null);
   const [candidate,setCandidate]=useState<(ExactRelease & {previous:string|null})|null>(null);
@@ -191,6 +266,7 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
       </>}
       {edition?.status==="draft"&&read.historical_snapshot!==true&&<><p className="text-[13px] text-wk-text-muted">Draft date: {edition.date}. {read.fresh?"Review the exact 100 recordings above. Publication makes this edition public.":stale}</p><WkCheckbox checked={consent==="publish"} onChange={v=>setConsent(v?"publish":null)}>I approve publishing this exact Kenya Top 100 edition on the stated edition date, with the disclosed uncertainty.</WkCheckbox><WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.fresh!==true||consent!=="publish"} onClick={()=>change("publish")}>Publish exact edition</WkButton></>}
       {edition?.status==="published"&&<><p className="text-[13px] text-wk-text-muted">This edition is published. Withdrawal hides it from public chart readers and preserves its recorded ranking. Withdrawal cannot be undone by republishing the same edition.</p><WkCheckbox checked={consent==="withdraw"} onChange={v=>setConsent(v?"withdraw":null)}>I approve withdrawing this exact Kenya Top 100 edition.</WkCheckbox><WkButton variant="ghost" disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||consent!=="withdraw"} onClick={()=>change("withdraw")}>Withdraw exact edition</WkButton></>}
+      {edition?.status==="published"&&canReview&&read.freeze&&<RecordingAdminResearch key={edition.id+read.freeze.ranking_sha256} editionId={edition.id} rankingSha256={read.freeze.ranking_sha256} disabled={disabled}/>}
       {edition?.status==="withdrawn"&&<p className="text-[13px] text-wk-text-muted">This edition was withdrawn. Its immutable ranking is retained. Prepare a subsequent qualified edition to recover public operation.</p>}
     </WkSurface>}
   </section>;

@@ -214,6 +214,32 @@ export function validateRecordingEnginePair(changedActive, proofs) {
   }
   return [];
 }
+// Separate 309 -> 310 Admin dispatch replay. CI has no published edition
+// fixture; exact 100-row acceptance is separately proven by the operator.
+export const RECORDING_ADMIN_CI_REPLAY_PROOF_MODE = "recording_admin_dispatch_disposable_ci_clean_replay_v1";
+const RECORDING_ADMIN_MIGRATION = "supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql";
+const RECORDING_ADMIN_MIGRATION_SHA = "2e2845899e699fcd70ccc483523d3da3a751d8175cc1d13f433b750699b62edc";
+const RECORDING_ADMIN_TYPES = "cabe03a53b5d85d0ba43285d1c1b326b821d976ed2497a1db970c5367c3a90e6";
+export const RECORDING_ADMIN_CI_MARKERS = Object.freeze([
+  "WK_RECORDING_NO_REMOTE_TARGET=PASS",
+  "WK_RECORDING_EXACT_LEDGER=307",
+  "WK_RECORDING_EXACT_LEDGER=309",
+  "WK_RECORDING_GENERATED_TYPES_MATCH_ACCEPTED_REPLAY=PASS",
+  "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256="+RECORDING_ENGINE_BASELINE_TYPES,
+  "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256="+RECORDING_ENGINE_CANDIDATE_TYPES,
+  "WK_RECORDING_MIGRATION_SHA256="+Object.values(RECORDING_ENGINE_PAIR)[0],
+  "WK_RECORDING_EXACT_LEDGER=310",
+  "WK_RECORDING_ADMIN_GENERATED_TYPES_MATCH=PASS",
+  "WK_RECORDING_ADMIN_GENERATED_TYPES_SHA256="+RECORDING_ADMIN_TYPES,
+  "WK_RECORDING_ADMIN_MIGRATION_SHA256="+RECORDING_ADMIN_MIGRATION_SHA,
+  ...RECORDING_ENGINE_CI_MARKERS.slice(8,-1),
+  "WK_RECORDING_ADMIN_DISPATCH_GRANTS=PASS",
+  "WK_RECORDING_ADMIN_UNAUTHORIZED_DENIED=PASS",
+  "WK_RECORDING_ADMIN_INVALID_EDITION_DENIED=PASS",
+  "WK_RECORDING_ADMIN_EXACT_100_REPLAY=NO_PUBLISHED_FIXTURE",
+  "WK_RECORDING_ADMIN_ROLLBACK=PASS",
+  "WK_RECORDING_LOCAL_CLEANUP=PASS",
+]);
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -240,7 +266,8 @@ export function isDisposableCiReplayProof(proof){
     proof?.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===RECORDING_ADMIN_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -340,8 +367,21 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ENGINE_CANDIDATE_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ENGINE_CANDIDATE_TYPES))
     e.push("Recording engine exact paired ledger, generated schema delta or verifier binding missing");
-  const expectedWorkflow = (isRecordingResearch || isRecordingEngine) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isRecordingAdmin=proof?.proof_mode===RECORDING_ADMIN_CI_REPLAY_PROOF_MODE;
+  if(isRecordingAdmin!==(migrationFile===RECORDING_ADMIN_MIGRATION))
+    e.push("Recording Admin dispatch requires its own exact migration replay proof");
+  if(isRecordingAdmin && (proof?.migration_sha256!==RECORDING_ADMIN_MIGRATION_SHA ||
+      proof?.migration_version!=="20261219122406" ||
+      proof?.baseline_migration_count!==309 || proof?.schema_migration_count!==310 ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") ||
+      !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_ENGINE_CANDIDATE_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
+    e.push("Recording Admin exact ledger, generated schema or verifier binding missing");
+  const expectedWorkflow = (isRecordingResearch || isRecordingEngine || isRecordingAdmin) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -402,13 +442,14 @@ export function validateDisposableCiReplayRepositoryState({
     const paired=proof.proof_mode===SEO_PUBLIC_ROWS_CI_REPLAY_PROOF_MODE;
     const statement=proof.proof_mode===SEO_STATEMENT_CI_REPLAY_PROOF_MODE;
     const recordingEngine=proof.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE;
-    if(recordingEngine || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    const recordingAdmin=proof.proof_mode===RECORDING_ADMIN_CI_REPLAY_PROOF_MODE;
+    if(recordingEngine || recordingAdmin || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+RECORDING_RESEARCH_MIGRATION;
+      const expectedDelta=recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
-      if(baselineTypes.status!==0 || (recordingEngine ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
+      if(baselineTypes.status!==0 || ((recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
         errors.push("Recording research committed public types do not match the required schema transition");
       for(const [file,blob] of [[RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
         [RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){

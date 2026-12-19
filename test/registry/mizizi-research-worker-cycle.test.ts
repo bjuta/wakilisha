@@ -358,7 +358,7 @@ describe("Recording research inside an existing read-only MIZIZI job", () => {
  });
 });
 
-import { createRecordingResearchHandler, runRecordingResearchBatch, parseBatchArgs } from "../../scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1";
+import { createRecordingResearchHandler, runRecordingResearchBatch, runAdmittedRecordingResearchBatch, parseBatchArgs } from "../../scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1";
 import { researchDirectWeb, extractDirectCredits, publicIPv4, robotsAllows, parseRobots } from "../../scripts/registry/agents/mizizi/runtime/recording-direct-web-v1";
 import { parsePolicy, researchWeb, sha, type Candidate } from "../../scripts/registry/agents/mizizi/runtime/recording-research-sources-v1";
 
@@ -480,6 +480,22 @@ describe("Integrated Recording research execution",()=>{
   expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
   expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
   expect(web).toHaveBeenCalledTimes(1);expect(reserved).toBe(3);expect(claimCalls).toBe(2);
+ });
+});
+describe("Admin Recording dispatch uses existing bound job IDs",()=>{
+ it("does not admit a new edition or claim when the execution window is too short",async()=>{
+  const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
+   expect(sql).toContain("batch_results");expect(args).toEqual([[JOB]]);
+   return {rows:[{result:{jobId:JOB,status:"queued"}}],rowCount:1};
+  });
+  const rpc:WorkerRpc=vi.fn(async()=>{throw new Error("No claim permitted");});
+  const policy={sources:{web:{permissionRef:"fixture",validUntil:"2099-01-01T00:00:00Z",allowedDomains:["example.com"],discoveryUrls:[]}},webMode:"direct_v1" as const,webUserAgent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)",musicbrainzUserAgent:""};
+  const input={query,rpc,policy,limit:1,workerId:"recording:fixture",env:{}};
+  const row={jobId:JOB,recordingId:CASE,editionId:"edition",rankingSha256:"b".repeat(64)};
+  const result=await runAdmittedRecordingResearchBatch(input,[row],Date.now()+1000);
+  expect(result.workerCycles).toBe(0);expect(result.results[0].status).toBe("queued");expect(rpc).not.toHaveBeenCalled();
+  expect(query).toHaveBeenCalledTimes(1);
+  await expect(runAdmittedRecordingResearchBatch({...input,limit:2},[row,{...row,recordingId:EVENT}])).rejects.toThrow("DUPLICATE_JOB");
  });
 });
 function objResult(value:unknown){return value as Record<string,unknown>;}
