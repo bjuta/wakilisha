@@ -99,7 +99,42 @@ jobs:
           ledger 309
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$POLICY_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/candidate.types.ts"
-          if ! cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"; then
+          # Hosted Production generation and unlinked local generation use different
+          # formats. After promotion, retain exact replay byte authority and let the
+          # critical-core live-schema gate compare the hosted snapshot independently.
+          SEAL_MODE="$(python3 -c 'import json; print(json.load(open("docs/engineering/live-schema-baseline.json"))["schemaSeal"]["mode"])')"
+          if [ "$SEAL_MODE" = production ]; then
+            python3 - "$CAPTURE" "$M" "$POLICY_M" <<'PY'
+          import hashlib
+          import json
+          import pathlib
+          import sys
+
+          capture, *migrations = map(pathlib.Path, sys.argv[1:])
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+          def read_json(path):
+              return json.loads(path.read_text())
+
+          seal = read_json(pathlib.Path("docs/engineering/live-schema-baseline.json"))
+          assert seal["migrationCount"] == 309
+          assert seal["latestMigration"] == migrations[-1].name
+          assert seal["schemaSeal"]["migrationHead"] == migrations[-1].name.split("_")[0]
+          assert seal["schemaSeal"]["sourceProjectRef"] == seal["projectRef"]
+          assert seal["typesSha256"] == digest(pathlib.Path("src/types/database.types.ts"))
+          for migration in migrations:
+              proof = read_json(pathlib.Path("docs/engineering/replay-proofs") / (migration.name + ".json"))
+              assert proof["proof_mode"] == "recording_research_engine_paired_disposable_ci_clean_replay_v1"
+              assert proof["migration_sha256"] == digest(migration)
+              assert proof["baseline_migration_count"] == 307
+              assert proof["schema_migration_count"] == 309
+              assert proof["schema_migration_head"] == seal["schemaSeal"]["migrationHead"]
+              assert proof["generated_baseline_types_sha256"] == digest(capture / "baseline.types.ts")
+              assert proof["generated_candidate_types_sha256"] == proof["schema_types_sha256"] == digest(capture / "candidate.types.ts")
+          print("WK_RECORDING_GENERATED_TYPES_MATCH_ACCEPTED_REPLAY=PASS")
+          PY
+          elif ! cmp src/types/database.types.ts "$CAPTURE/candidate.types.ts"; then
             wc -c src/types/database.types.ts "$CAPTURE/candidate.types.ts"
             sha256sum src/types/database.types.ts "$CAPTURE/candidate.types.ts"
             echo "Committed first 128 bytes:"
@@ -108,8 +143,9 @@ jobs:
             od -An -tx1 -N128 "$CAPTURE/candidate.types.ts"
             diff -u src/types/database.types.ts "$CAPTURE/candidate.types.ts" | head -n 200 || true
             exit 1
+          else
+            echo "WK_RECORDING_GENERATED_TYPES_MATCH=PASS"
           fi
-          echo "WK_RECORDING_GENERATED_TYPES_MATCH=PASS"
           echo "WK_RECORDING_GENERATED_BASELINE_TYPES_SHA256=$(sha256sum "$CAPTURE/baseline.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_GENERATED_CANDIDATE_TYPES_SHA256=$(sha256sum "$CAPTURE/candidate.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_COMMITTED_TYPES_SHA256=$(sha256sum src/types/database.types.ts | cut -d' ' -f1)"
