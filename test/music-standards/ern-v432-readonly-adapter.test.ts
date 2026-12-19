@@ -1080,10 +1080,10 @@ describe("DDEX ERN 4.3.2 read-only adapter", () => {
       fs.readFileSync(path.join(root, "package.json"), "utf8"),
     ) as {
       scripts?: Record<string, string>;
-      devDependencies?: Record<string, string>;
+      dependencies?: Record<string, string>;
     };
 
-    expect(packageJson.devDependencies?.saxes).toBe("6.0.0");
+    expect(packageJson.dependencies?.saxes).toBe("6.0.0");
     expect(packageJson.scripts?.["test:critical"]).toContain(
       "test/music-standards/ern-v432-readonly-adapter.test.ts",
     );
