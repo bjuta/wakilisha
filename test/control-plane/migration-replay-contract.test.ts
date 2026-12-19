@@ -45,6 +45,8 @@ import {
   RECORDING_ENGINE_CI_REPLAY_PROOF_MODE,
   RECORDING_ENGINE_CI_MARKERS,
   validateRecordingEnginePair,
+  RECORDING_ADMIN_CI_REPLAY_PROOF_MODE,
+  RECORDING_ADMIN_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -284,6 +286,26 @@ describe(
           {migration_version:"20261217214923"},{migration_sha256:"0".repeat(64)},{workflow_git_blob_sha:"invalid"}])
           expect(validateDisposableCiReplayProof({...args,proof:{...proof,...drift}})).not.toEqual([]);
       }
+      // Admin uses the same focused workflow, but a distinct 309 -> 310 proof.
+      const adminMigration="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql";
+      const adminTypes="cabe03a53b5d85d0ba43285d1c1b326b821d976ed2497a1db970c5367c3a90e6";
+      const admin={...pair[1],proof_mode:RECORDING_ADMIN_CI_REPLAY_PROOF_MODE,
+        migration_file:adminMigration,migration_version:"20261219122406",
+        migration_sha256:"2e2845899e699fcd70ccc483523d3da3a751d8175cc1d13f433b750699b62edc",
+        baseline_migration_count:309,schema_migration_count:310,schema_migration_head:"20261219122406",
+        generated_baseline_types_sha256:candidate,generated_candidate_types_sha256:adminTypes,
+        schema_types_sha256:adminTypes,ci_markers:[...RECORDING_ADMIN_CI_MARKERS]};
+      const adminArgs={proof:admin,migrationFile:adminMigration,migrationSha256:admin.migration_sha256,baseMainSha:admin.base_main_sha};
+      expect(isDisposableCiReplayProof(admin)).toBe(true);
+      expect(validateDisposableCiReplayProof(adminArgs)).toEqual([]);
+      for(const drift of [{proof_mode:RECORDING_ENGINE_CI_REPLAY_PROOF_MODE},
+        {workflow_event:"workflow_dispatch"},{baseline_migration_count:307},{schema_migration_count:309},
+        {schema_types_sha256:candidate},{generated_baseline_types_sha256:adminTypes},
+        {migration_version:"20261218132208"},{workflow_git_blob_sha:"invalid"},
+        {ci_markers:admin.ci_markers.map(marker=>marker.replace("NO_PUBLISHED_FIXTURE","PASS"))},
+        {ci_markers:admin.ci_markers.map(marker=>marker.replace("ADMIN_GENERATED_TYPES_MATCH","ADMIN_TYPES_CAPTURE_ONLY"))}])
+        expect(validateDisposableCiReplayProof({...adminArgs,proof:{...admin,...drift}})).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({...adminArgs,migrationFile:pair[0].migration_file})).not.toEqual([]);
     });
     it("requires exact paired SEO replay evidence without claiming an intermediate CI ledger", () => {
       const files=["docs/engineering/replay-proofs/20261212060230_seo_governed_public_rows_v1.sql.json","docs/engineering/replay-proofs/20261212064201_seo_chart_read_transport_v1.sql.json"];
