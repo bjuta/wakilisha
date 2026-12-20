@@ -159,9 +159,15 @@ jobs:
           fi
           echo "WK_RECORDING_ADMIN_GENERATED_TYPES_SHA256=$ADMIN_TYPES_SHA"
           echo "WK_RECORDING_ADMIN_MIGRATION_SHA256=$ADMIN_MIGRATION_SHA"
+          echo "WK_RECORDING_ISRC_BASELINE_LEDGER=310"
           mv "$CAPTURE/isrc.sql" "$ISRC_M"
           supabase migration up --local
           ledger 311
+          echo "WK_RECORDING_ISRC_CANDIDATE_LEDGER=311"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/isrc.types.ts"
+          cmp src/types/database.types.ts "$CAPTURE/isrc.types.ts"
+          echo "WK_RECORDING_ISRC_TYPES_MATCH=PASS"
+          echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$ISRC_M" | cut -d_ -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
