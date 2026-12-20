@@ -659,3 +659,192 @@ select exists(select 1 from public.wk_chart_editions_v2 e join platform_private.
 \endif
 rollback;
 \echo WK_RECORDING_ADMIN_ROLLBACK=PASS
+
+-- Run only in the disposable local database. All fixture changes roll back.
+\set ON_ERROR_STOP on
+begin;
+do $$
+declare r text; p text;
+begin
+ if has_function_privilege('anon','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','execute')
+  or has_function_privilege('authenticated','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','execute')
+  or has_function_privilege('service_role','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','execute')
+  or not has_function_privilege('mizizi_executor','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','execute')
+  or has_function_privilege('mizizi_executor','mizizi_private.issue_recording_isrc_grant_v1(uuid,text)','execute')
+ then raise exception 'Unexpected admission ACL'; end if;
+end $$;
+\echo ADMISSION_ACL=PASS
+
+select id as workspace from mizizi_private.workspaces where workspace_key='wakilisha-internal' and status='active'
+\gset
+insert into platform_private.charts2_recording_determination_events_v1(
+ id,recording_id,revision,request_id,request_sha256,actor_id,state,appearances,assertions,review_note,evidence_url)
+values('8bc60000-0000-4000-8000-000000000002','8bc60000-0000-4000-8000-000000000001',1,
+ '8bc60000-0000-4000-8000-000000000003',repeat('a',64),'8bc60000-0000-4000-8000-000000000004',
+ 'confirmed','[{"rank":1,"receipt_id":"8bc60000-0000-4000-8000-000000000005","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]',
+ '[{"field":"title","value":"Fixture Song"},{"field":"artist_display","value":"Fixture Artist"}]',
+ 'Disposable governed ISRC fixture for isolated machine admission acceptance.','https://example.test/fixture');
+set session authorization mizizi_executor;
+select mizizi_private.open_recording_research_case_v1(:'workspace'::uuid,
+ '8bc60000-0000-4000-8000-000000000001','8bc60000-0000-4000-8000-000000000002',1,
+ 'charts.recording_research.v1') as case_id
+\gset
+select mizizi_private.read_recording_research_case_revision_v1(:'case_id'::uuid,:'workspace'::uuid,
+ '8bc60000-0000-4000-8000-000000000001') as revision
+\gset
+reset session authorization;
+select 'charts.recording.research:8bc60000-0000-4000-8000-000000000002:1:'||repeat('f',64) as reason
+\gset
+select encode(extensions.digest(convert_to(:'case_id'||E'\n'||:'workspace'||E'\n'||:'revision'||E'\nread_only_research\n'||:'reason','UTF8'),'sha256'),'hex') as fp
+\gset
+set session authorization mizizi_executor;
+select job_id as job from mizizi_private.admit_case_research_job_v1(:'case_id'::uuid,:'workspace'::uuid,
+ :'revision'::integer,'system:mizizi','recording-research:governed-isrc-fixture',:'fp',:'reason')
+\gset
+reset session authorization;
+select set_config('request.jwt.claim.role','service_role',true);
+select job_id as claimed from public.mizizi_claim_recording_research_jobs_v1(array[:'job'::uuid],'fixture-worker',1,600)
+\gset
+set session authorization mizizi_executor;
+select mizizi_private.reserve_recording_research_requests_v1(:'job'::uuid,'fixture-worker',3);
+select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','apple_music','1846452662',
+ 'https://music.apple.com/ke/song/1846452662',repeat('b',64),
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate',
+ 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as no_grant
+\gset
+\if :no_grant
+\else
+ select 1/0;
+\endif
+reset session authorization;
+
+-- Fixture authority only; rolled back with the rest of this transaction.
+insert into auth.users(id,email) values('8bc60000-0000-4000-8000-000000000006','mizizi-isrc-fixture@example.test');
+insert into platform_private.system_actor_capability_grants(actor_key,capability_key,scope,status,valid_from,
+ expires_at,granted_by_user_id,grant_reason)
+values('mizizi','admit_recording_isrc_knowledge',
+ '{"operation_key":"registry.recording.isrc.admit","operation_version":1,"subject_type":"recording","max_rows":1}',
+ 'active',now()-interval '1 minute',now()+interval '1 day','8bc60000-0000-4000-8000-000000000006',
+ 'Disposable acceptance fixture');
+set session authorization mizizi_executor;
+select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as insufficient
+\gset
+\if :insufficient
+\else
+ select 1/0;
+\endif
+select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKL',
+ 'https://open.spotify.com/track/0123456789ABCDEFGHIJKL',repeat('c',64),
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate',
+ 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+select mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker') as admitted
+\gset
+select (:'admitted'::jsonb->>'status')='admitted' as success
+\gset
+\if :success
+\else
+ select 1/0;
+\endif
+select mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker') as replay
+\gset
+select (:'admitted'::jsonb->>'decisionId')=(:'replay'::jsonb->>'decisionId') as same
+\gset
+\if :same
+\else
+ select 1/0;
+\endif
+reset session authorization;
+select (mizizi_private.recording_isrc_decision_current_v1(
+ mizizi_private.recording_research_job_subject_v1(:'job'::uuid,'fixture-worker'),
+ (:'admitted'::jsonb->>'decisionId')::uuid)) as current_decision
+\gset
+\if :current_decision
+\else
+ select 1/0;
+\endif
+savepoint completion_receipt;
+select set_config('request.jwt.claim.role','service_role',true);
+select (public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
+ jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',:'case_id',
+  'status','evidence_recorded','sourceReferences',:'admitted'::jsonb->'evidenceIds',
+  'admissionDecisionId',:'admitted'::jsonb->>'decisionId'))->>'job_status')='succeeded' as completed
+\gset
+\if :completed
+\else
+ select 1/0;
+\endif
+rollback to savepoint completion_receipt;
+release savepoint completion_receipt;
+set session authorization mizizi_executor;
+select set_config('wk.isrc_job',:'job',true);
+do $$
+begin
+ begin
+  perform mizizi_private.admit_recording_isrc_knowledge_v1(current_setting('wk.isrc_job')::uuid,'wrong-worker');
+  raise exception 'Wrong lease accepted';
+ exception when sqlstate '55000' then null;
+ end;
+end $$;
+reset session authorization;
+update platform_private.system_actor_capability_grants
+ set status='revoked',revoked_at=clock_timestamp(),revoked_by_user_id='8bc60000-0000-4000-8000-000000000006',
+     revoke_reason='Disposable revocation fixture'
+ where actor_key='mizizi' and capability_key='admit_recording_isrc_knowledge' and status='active';
+savepoint source_withdrawal;
+insert into platform_private.registry_evidence_assertions(subject_type,subject_id,claim_key,claim_payload,
+ trust_class,source_kind,source_ref,source_payload_fingerprint,observed_at,recorded_by_principal_key,assertion_fingerprint)
+select 'recording',e.subject_id,'registry.recording.research_review',
+ jsonb_build_object('evidence_id',e.id,'decision','revoke_source'),'TRUSTED_CONTROL','headquarters_review',
+ 'fixture:source-withdrawal',repeat('e',64),now(),'system:mizizi',repeat('f',64)
+from platform_private.registry_evidence_assertions e
+where e.subject_type='recording' and e.claim_key='registry.recording.research'
+ and e.claim_payload->>'provider'='apple_music'
+ and e.subject_id='8bc60000-0000-4000-8000-000000000001';
+select not mizizi_private.recording_isrc_decision_current_v1(
+ mizizi_private.recording_research_job_subject_v1(:'job'::uuid,'fixture-worker'),
+ (:'admitted'::jsonb->>'decisionId')::uuid) as invalidated
+\gset
+\if :invalidated
+\else
+ select 1/0;
+\endif
+rollback to savepoint source_withdrawal;
+release savepoint source_withdrawal;
+set session authorization mizizi_executor;
+select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as revoked
+\gset
+\if :revoked
+\else
+ select 1/0;
+\endif
+reset session authorization;
+insert into platform_private.system_actor_capability_grants(actor_key,capability_key,scope,status,valid_from,
+ expires_at,granted_by_user_id,grant_reason)
+values('mizizi','admit_recording_isrc_knowledge',
+ '{"operation_key":"registry.recording.isrc.admit","operation_version":1,"subject_type":"recording","max_rows":1}',
+ 'active',now()-interval '1 minute',now()+interval '1 day','8bc60000-0000-4000-8000-000000000006',
+ 'Disposable replacement authority');
+set session authorization mizizi_executor;
+select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKM',
+ 'https://open.spotify.com/track/0123456789ABCDEFGHIJKM',repeat('d',64),
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600002"}','conflict',
+ 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as conflict
+\gset
+\if :conflict
+\else
+ select 1/0;
+\endif
+reset session authorization;
+select (count(*)=1 and bool_and(o.verifier_status='passed' and o.status='succeeded')) as verified
+from platform_private.registry_mutation_operations o
+where o.operation_key='registry.recording.isrc.admit'
+ and o.result_payload->>'decision_id'=(:'admitted'::jsonb->>'decisionId')
+\gset
+\if :verified
+\else
+ select 1/0;
+\endif
+rollback;
+\echo GOVERNED_ISRC_ACCEPTANCE=PASS

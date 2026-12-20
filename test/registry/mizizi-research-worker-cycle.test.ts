@@ -412,6 +412,7 @@ describe("Integrated Recording research execution",()=>{
   let reserved=9;
   const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
    const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
+   if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
    if(sql.includes("read_recording_research_job"))return reply({...job,jobId:args[0],caseRevision:2,policySha:sha(admitted),
     title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,retained:[],sourceAttempts:{}});
    if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
@@ -433,6 +434,7 @@ describe("Integrated Recording research execution",()=>{
   const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
    attempt:3,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
   const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
+   if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
    if(sql.includes("read_recording_research_job"))return {rows:[{result:{...job,caseRevision:2,policySha:sha(policy),
     title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,requestsReserved:16,
     retained:[{evidenceId:EVENT,provider:"apple_music",standing:"candidate",fields:{title:"Finale"}}],
@@ -458,6 +460,7 @@ describe("Integrated Recording research execution",()=>{
   const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
    const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
    if(sql.includes("admit_chart_recording"))return reply({jobId:JOB,recordingId:current.recordingId,editionId:"edition",rankingSha256:"b".repeat(64),status:doneBatch?"succeeded":"queued"});
+   if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
    if(sql.includes("read_recording_research_job"))return reply({...current,retained:saved?[{evidenceId,provider:"web",fields:candidate.fields,standing:"candidate"}]:[]});
    if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
    if(sql.includes("record_recording_research_observation")){expect(args[2]).toBe("web");expect(JSON.parse(String(args[6]))).toEqual(candidate.fields);saved=true;return reply(evidenceId);}
@@ -480,6 +483,7 @@ describe("Integrated Recording research execution",()=>{
   expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
   expect((await runRecordingResearchBatch(options)).results[0].status).toBe("succeeded");
   expect(web).toHaveBeenCalledTimes(1);expect(reserved).toBe(3);expect(claimCalls).toBe(2);
+  expect(query.mock.calls.filter(([sql])=>sql.includes("admit_recording_isrc_knowledge_v1"))).toHaveLength(1);
  });
 });
 describe("Admin Recording dispatch uses existing bound job IDs",()=>{
