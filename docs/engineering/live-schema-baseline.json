@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-20T08:48:41Z",
+  "generatedAt": "2026-12-20T11:05:10Z",
   "typesSha256": "cabe03a53b5d85d0ba43285d1c1b326b821d976ed2497a1db970c5367c3a90e6",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 311,
-  "latestMigration": "20261220072308_mizizi_recording_isrc_machine_admission_v1.sql",
+  "migrationCount": 312,
+  "latestMigration": "20261220104425_mizizi_recording_server_dispatch_v1.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "a26191b7f8ebe28a00f182e709af5d6cbc53b75f",
-    "replayCandidateHeadSha": "68a7ec9cd574abf3d8767ce9e71269bd11fed133",
-    "workflowRunId": 50603643306,
-    "migrationHead": "20261220072308"
+    "baseMainSha": "2e59c8c89d0ac7f5816400c90dabbe49b30a33f6",
+    "replayCandidateHeadSha": "3c0519ac2394df3b98f79bc23c03283cccdbd840",
+    "workflowRunId": 50616709050,
+    "migrationHead": "20261220104425"
   }
 }

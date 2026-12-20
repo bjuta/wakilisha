@@ -1,6 +1,7 @@
 /** Research sources return private candidates, not assertions of identity or
  * display authority. Only public chart labels leave WAKILISHA; no media fetched. */
 import { createHash } from "node:crypto";
+import { researchBraveWeb } from "./recording-brave-web-v1";
 import { directUrl, researchDirectWeb } from "./recording-direct-web-v1";
 import { appleMusicCatalogSong, appleMusicCatalogSearch, parseAppleMusicSongV1 } from "./run-recording-apple-music-pilot-v1";
 
@@ -8,7 +9,7 @@ export const RESEARCH_PROVIDERS = ["apple_music","spotify","musicbrainz","web"] 
 export type Provider = typeof RESEARCH_PROVIDERS[number];
 export type Fields = Record<string,string|number|boolean>;
 export type SourcePolicy = Readonly<{ permissionRef:string; validUntil:string; allowedDomains?:readonly string[]; discoveryUrls?:readonly string[] }>;
-export type RecordingResearchPolicy = Readonly<{ sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
+export type RecordingResearchPolicy = Readonly<{ sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
 export type ResearchSubject = Readonly<{ title:string; artist:string; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[] }>;
 export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict" }>;
 export type ResearchIO = (units:number, task:()=>Promise<unknown>)=>Promise<unknown>;
@@ -118,10 +119,12 @@ export async function researchMusicBrainz(s:ResearchSubject,io:ResearchIO,policy
  })).slice(0,3);
 }
 
-/** Legacy policy fingerprints remain readable for completed jobs. They can
- * never initiate a paid model request. New jobs use explicit direct sources. */
-export async function researchWeb(s:ResearchSubject,io:ResearchIO,policy:RecordingResearchPolicy,maxRequests:number):Promise<Candidate[]>{
- if(policy.webMode!=="direct_v1"||!policy.webUserAgent)throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
+/** Brave supplies discovery leads. Publisher pages supply evidence. */
+export async function researchWeb(s:ResearchSubject,io:ResearchIO,policy:RecordingResearchPolicy,maxRequests:number,env:NodeJS.ProcessEnv=process.env):Promise<Candidate[]>{
+ if(!policy.webUserAgent)throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
+ if(policy.webMode==="brave_v1")return researchBraveWeb(s,io,{domains:policy.sources.web?.allowedDomains??[],
+  agent:policy.webUserAgent,maxRequests,key:env.MIZIZI_BRAVE_SEARCH_API_KEY});
+ if(policy.webMode!=="direct_v1")throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
  return researchDirectWeb(s,io,{domains:policy.sources.web?.allowedDomains??[],
   discoveryUrls:policy.sources.web?.discoveryUrls??[],agent:policy.webUserAgent,maxRequests});
 }
@@ -141,9 +144,9 @@ export function parsePolicy(raw:unknown,now=Date.now()):RecordingResearchPolicy{
     ...(v.webMode==="direct_v1"?{discoveryUrls:[...new Set(discovery as string[])].sort()}: {})}: {})};
  }
  if(!result.web)throw new Error("MIZIZI_WEB_RESEARCH_DOMAINS_REQUIRED");
- if(v.webMode==="direct_v1"){
+ if(v.webMode==="direct_v1"||v.webMode==="brave_v1"){
   if(typeof v.webUserAgent!=="string"||!/^WAKILISHAResearch\/1\.0 \(https:\/\/wakilisha\.africa\)$/.test(v.webUserAgent))throw new Error("MIZIZI_WEB_USER_AGENT_REQUIRED");
  }else if(v.webMode!==undefined||typeof v.webModel!=="string"||!/^claude-[a-z0-9.-]+$/.test(v.webModel))throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
  if(result.musicbrainz&&(typeof v.musicbrainzUserAgent!=="string"||v.musicbrainzUserAgent.length<12))throw new Error("MIZIZI_MUSICBRAINZ_USER_AGENT_REQUIRED");
- return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??"")};
+ return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:v.webMode==="brave_v1"?{webMode:"brave_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??"")};
 }

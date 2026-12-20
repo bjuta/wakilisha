@@ -26,13 +26,13 @@ async function main() {
   if (args.length === 1 && args[0] === "--policy-hash") {
     if (!env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE) throw new Error("MIZIZI_SERVER_POLICY_REQUIRED");
     const policy = parsePolicy(JSON.parse(await readFile(env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE, "utf8")));
-    if (policy.webMode !== "direct_v1") throw new Error("MIZIZI_SERVER_DIRECT_POLICY_REQUIRED");
+    if (policy.webMode !== "brave_v1") throw new Error("MIZIZI_SERVER_BRAVE_POLICY_REQUIRED");
     console.log(sha(policy));
     return;
   }
   if (args.length) throw new Error("MIZIZI_SERVER_ARGUMENTS_INVALID");
   if (env.CI || env.GITHUB_ACTIONS || !env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE ||
-      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN ||
+      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN || !env.MIZIZI_BRAVE_SEARCH_API_KEY ||
       env.npm_config_offline !== "true")
     throw new Error("MIZIZI_SERVER_AUTHORITY_REQUIRED");
   const cli = resolve("node_modules/.bin/supabase");
@@ -40,8 +40,8 @@ async function main() {
     throw new Error("MIZIZI_SERVER_PINNED_CLI_REQUIRED");
   const raw = await readFile(env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE, "utf8");
   const policy = parsePolicy(JSON.parse(raw));
-  if (policy.webMode !== "direct_v1" || env.MIZIZI_RESEARCH_RETAINED_ONLY === "1")
-    throw new Error("MIZIZI_SERVER_DIRECT_POLICY_REQUIRED");
+  if (policy.webMode !== "brave_v1" || env.MIZIZI_RESEARCH_RETAINED_ONLY === "1")
+    throw new Error("MIZIZI_SERVER_BRAVE_POLICY_REQUIRED");
   const service = env.MIZIZI_WORKER_SERVICE_ROLE_KEY;
   const workerEnv = {...env, MIZIZI_RECORDING_RESEARCH_POLICY_JSON:raw};
   const policyHash = sha(policy);

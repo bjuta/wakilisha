@@ -1,4 +1,5 @@
 import { pollRecordingRequests, RETRY_DELAY_MS } from "../../scripts/registry/agents/mizizi/runtime/recording-server-poll-v1";
+import { researchBraveWeb } from "../../scripts/registry/agents/mizizi/runtime/recording-brave-web-v1";
 import { planRecordingResearchV1, type RecordingAuthorityV1, type RecordingEvidenceV1 } from "../../scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -542,5 +543,43 @@ describe("MIZIZI server dispatch polling", () => {
       run: async () => { throw new Error("MIZIZI_JIT_RESTORE_UNCONFIRMED"); }}))
       .rejects.toThrow("MIZIZI_JIT_RESTORE_UNCONFIRMED");
     expect(retryAfter.size).toBe(0);
+  });
+});
+
+describe("Brave discovery for Recording research", () => {
+  const subject = {title:"Finale", artist:"Example Artist", leads:[], assertions:[]};
+  const options = {domains:["example.test"], agent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)", maxRequests:7, key:"fixture-key"};
+  it("uses open search for leads and accepts only permitted original-page credits", async () => {
+    const calls: string[] = [];
+    const io = async (n:number, task:()=>Promise<unknown>) => { expect(n).toBe(1); return task(); };
+    const search = vi.fn(async (url:URL, key:string) => {
+      expect(url.origin).toBe("https://api.search.brave.com");
+      expect(url.searchParams.get("q")).toContain('"Finale" "Example Artist"');
+      expect(key).toBe("fixture-key");
+      return {web:{results:[{url:"https://unapproved.test/credit"},{url:"https://example.test/credit"}]}};
+    });
+    const transport = async (url:URL) => {
+      calls.push(url.href);
+      return url.pathname === "/robots.txt"
+        ? {status:200,contentType:"text/plain",body:"User-agent: *\nAllow: /"}
+        : {status:200,contentType:"text/html",body:"<h1>Finale by Example Artist</h1><p>Producer: Example Person</p>"};
+    };
+    const result = await researchBraveWeb(subject, io, options, transport, search);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["https://example.test/robots.txt","https://example.test/credit"]);
+    expect(result).toMatchObject([{sourceRef:"https://example.test/credit",fields:{credit:"Producer: Example Person"}}]);
+  });
+  it("fails closed on missing credentials and unavailable search", async () => {
+    const io = async (_n:number, task:()=>Promise<unknown>) => task();
+    await expect(researchBraveWeb(subject,io,{...options,key:undefined})).rejects.toThrow("MIZIZI_BRAVE_NOT_CONFIGURED");
+    await expect(researchBraveWeb(subject,io,options,undefined,async()=>{throw new Error("offline");}))
+      .rejects.toThrow("MIZIZI_WEB_SOURCE_UNAVAILABLE");
+  });
+  it("accepts a Brave policy without fixed discovery pages", () => {
+    const policy = parsePolicy({sources:{web:{permissionRef:"fixture-approved-publishers",
+      validUntil:new Date(Date.now()+86400000).toISOString(),allowedDomains:["example.test"]}},
+      webMode:"brave_v1",webUserAgent:options.agent,musicbrainzUserAgent:""});
+    expect(policy.webMode).toBe("brave_v1");
+    expect(policy.sources.web?.discoveryUrls).toBeUndefined();
   });
 });

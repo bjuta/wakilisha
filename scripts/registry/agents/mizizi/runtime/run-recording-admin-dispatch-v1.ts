@@ -17,7 +17,8 @@ export async function runRecordingAdminDispatch(request:string,env:NodeJS.Proces
  const token=env.SUPABASE_ACCESS_TOKEN,service=env.MIZIZI_WORKER_SERVICE_ROLE_KEY,raw=env.MIZIZI_RECORDING_RESEARCH_POLICY_JSON;
  if(!token||!service||!raw)throw new Error("MIZIZI_ADMIN_RUNTIME_AUTHORITY_REQUIRED");
  const policy=parsePolicy(JSON.parse(raw));
- if(policy.webMode!=="direct_v1"||env.MIZIZI_RESEARCH_RETAINED_ONLY==="1")throw new Error("MIZIZI_ADMIN_DIRECT_POLICY_REQUIRED");
+ if(policy.webMode!=="brave_v1"||env.MIZIZI_RESEARCH_RETAINED_ONLY==="1")throw new Error("MIZIZI_ADMIN_BRAVE_POLICY_REQUIRED");
+ if(!env.MIZIZI_BRAVE_SEARCH_API_KEY)throw new Error("MIZIZI_BRAVE_NOT_CONFIGURED");
  if(policy.sources.apple_music&&(!env.APPLE_MUSIC_PRIVATE_KEY||!env.APPLE_MUSIC_TEAM_ID||!env.APPLE_MUSIC_KEY_ID))
   throw new Error("MIZIZI_ADMIN_APPLE_AUTHORITY_REQUIRED");
  if(policy.sources.spotify&&(!env.SPOTIFY_CLIENT_ID||!env.SPOTIFY_CLIENT_SECRET))
