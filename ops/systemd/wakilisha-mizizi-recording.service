@@ -8,6 +8,7 @@ Type=simple
 User=wakilisha-mizizi
 Group=wakilisha-mizizi
 EnvironmentFile=/etc/wakilisha-mizizi/worker.env
+UnsetEnvironment=SUPABASE_ACCESS_TOKEN MIZIZI_WORKER_SERVICE_ROLE_KEY
 Environment=HOME=/var/lib/wakilisha-mizizi
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=npm_config_offline=true
@@ -34,3 +35,4 @@ TasksMax=64
 
 [Install]
 WantedBy=multi-user.target
+

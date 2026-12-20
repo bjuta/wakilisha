@@ -265,6 +265,20 @@ export const RECORDING_SERVER_CI_MARKERS = Object.freeze([
   "GOVERNED_ISRC_ACCEPTANCE=PASS",
   "WK_RECORDING_LOCAL_CLEANUP=PASS",
 ]);
+export const RECORDING_WORKER_CI_REPLAY_PROOF_MODE = "recording_worker_logins_disposable_ci_clean_replay_v1";
+const RECORDING_WORKER_MIGRATION = "supabase/migrations/20261220141738_mizizi_recording_worker_logins_v1.sql";
+const RECORDING_WORKER_SHA = "396d2cab72f1fc3da5684083e9e53e03c3433a1252b073c8a5caa1ba8b90290c";
+export const RECORDING_WORKER_CI_MARKERS = Object.freeze([
+  "WK_RECORDING_NO_REMOTE_TARGET=PASS",
+  "WK_RECORDING_EXACT_LEDGER=312",
+  "WK_RECORDING_SERVER_TYPES_UNCHANGED=PASS",
+  "WK_RECORDING_EXACT_LEDGER=313",
+  "WK_RECORDING_WORKER_LOGINS=PASS",
+  "ADMISSION_ACL=PASS",
+  "GOVERNED_ISRC_ACCEPTANCE=PASS",
+  "RECORDING_WORKER_LOGINS=PASS",
+  "WK_RECORDING_LOCAL_CLEANUP=PASS",
+]);
 const CI_MARKERS = Object.freeze([
   "WK100_CI_DISPOSABLE_NO_REMOTE_TARGET=PASS",
   "WK100_CI_LOCAL_FULL_MIGRATION_REPLAY=PASS",
@@ -294,7 +308,8 @@ export function isDisposableCiReplayProof(proof){
     proof?.proof_mode===RECORDING_ENGINE_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===RECORDING_ADMIN_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===RECORDING_ISRC_CI_REPLAY_PROOF_MODE ||
-    proof?.proof_mode===RECORDING_SERVER_CI_REPLAY_PROOF_MODE;
+    proof?.proof_mode===RECORDING_SERVER_CI_REPLAY_PROOF_MODE ||
+    proof?.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
 }
 export function validateDisposableCiReplayProof({proof,migrationFile,migrationSha256,baseMainSha}){
   const e=[];
@@ -431,8 +446,20 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording server exact ledger, public type parity or verifier binding missing");
-  const expectedWorkflow = (isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const isRecordingWorker=proof?.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
+  if(isRecordingWorker!==(migrationFile===RECORDING_WORKER_MIGRATION))
+    e.push("Recording worker logins require their exact migration replay proof");
+  if(isRecordingWorker && (proof?.migration_sha256!==RECORDING_WORKER_SHA ||
+      proof?.migration_version!=="20261220141738" ||
+      proof?.baseline_migration_count!==312 || proof?.schema_migration_count!==313 ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") || !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
+    e.push("Recording worker exact ledger, public type parity or verifier binding missing");
+  const expectedWorkflow = (isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -496,9 +523,10 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingAdmin=proof.proof_mode===RECORDING_ADMIN_CI_REPLAY_PROOF_MODE;
     const recordingIsrc=proof.proof_mode===RECORDING_ISRC_CI_REPLAY_PROOF_MODE;
     const recordingServer=proof.proof_mode===RECORDING_SERVER_CI_REPLAY_PROOF_MODE;
-    if(recordingEngine || recordingAdmin || recordingIsrc || recordingServer || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    const recordingWorker=proof.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
+    if(recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});

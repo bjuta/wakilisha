@@ -103,7 +103,13 @@ Deno.serve(async req => {
         const row = shared.find(r=>r.setting_key===name);
         status[key]={configured:!!row,updatedAt:row?.updated_at??null};
       }
-      return reply(200,{status,providers:MIZIZI_PROVIDER_SETTINGS});
+      const workerLogins = await sql`select r.rolname as role, r.rolcanlogin as login_enabled,
+          coalesce(b.status='active',false) as authorized,
+          (select count(*)::int from pg_catalog.pg_stat_activity a where a.usename=r.rolname) as connections
+        from pg_catalog.pg_roles r left join platform_private.system_actor_executor_bindings b
+          on b.actor_key='mizizi' and b.executor_kind='database_role' and b.executor_key=r.rolname
+        where r.rolname in ('mizizi_worker_a','mizizi_worker_b') order by r.rolname`;
+      return reply(200,{status,providers:MIZIZI_PROVIDER_SETTINGS,workerLogins});
     }
     if (!isMiziziCredential(body.key)) return reply(400,{error:"Unknown credential"});
     const key = body.key;
@@ -143,3 +149,4 @@ Deno.serve(async req => {
     return reply(503,{error:"Credential storage unavailable"});
   } finally { await sql.end({timeout:2}).catch(()=>{}); }
 });
+

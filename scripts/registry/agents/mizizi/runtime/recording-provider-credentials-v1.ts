@@ -35,9 +35,12 @@ export function applyRecordingProviderCredentials(
   env: NodeJS.ProcessEnv, credentials: Record<string,string>,
 ): NodeJS.ProcessEnv {
   const result = {...env};
+  delete result.SUPABASE_ACCESS_TOKEN;
+  delete result.MIZIZI_WORKER_SERVICE_ROLE_KEY;
   for (const key of KEYS) {
     delete result[key];
     if (credentials[key]) result[key] = credentials[key];
   }
   return result;
 }
+
