@@ -23,13 +23,25 @@ Never commit or print them.
 | Setting | Purpose |
 | --- | --- |
 | `MIZIZI_RECORDING_RESEARCH_POLICY_FILE` | Absolute path to the approved, readable policy JSON |
+| `MIZIZI_BRAVE_SEARCH_API_KEY` | Brave Search discovery subscription token |
 | `SUPABASE_ACCESS_TOKEN` | Scoped management authority for the existing JIT protocol |
 | `MIZIZI_WORKER_SERVICE_ROLE_KEY` | Server-only Supabase RPC authority |
 | `APPLE_MUSIC_PRIVATE_KEY`, `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` | Required when Apple Music is enabled |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Required when Spotify is enabled |
 
-The policy must use `direct_v1` and contain the approved web domains,
-discovery URLs and current permission references. Its permissions expire.
+The policy must use `brave_v1` and contain the approved publisher domains
+and current permission references. Brave discovers pages across the web.
+Only authorized publisher pages can provide evidence. Its permissions expire.
+The proposed directory in
+`ops/mizizi/recording-research-policy.template.json` contains 100 publisher
+domains and example links. It is a starting point for the updateable policy,
+not an authorization to access those sites. The template intentionally has
+no permission reference or expiry and cannot be loaded by the worker.
+Review the applicable access terms and paths, exclude restricted publishers
+or sections, then create the approved server policy with its actual
+permission reference and expiry. Example links establish subject relevance
+only. Robots rules are checked separately at request time.
+
 The service user must be able to read the policy file. Do not infer approval
 from search results or use a test policy in production.
 

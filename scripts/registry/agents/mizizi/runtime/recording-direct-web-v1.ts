@@ -21,7 +21,7 @@ export function directUrl(raw:string,domains:readonly string[],base?:URL):URL|nu
  try{
   const u=new URL(raw,base);
   if(u.protocol!=="https:"||u.username||u.password||u.port||u.search||u.hash||
-    !domains.includes(u.hostname)||!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(u.hostname)||u.href.length>500||
+    !domains.some(d=>d.replace(/^www\./,"")===u.hostname.replace(/^www\./,""))||!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(u.hostname)||u.href.length>500||
     /\.(mp[34]|m4[av]|aac|wav|flac|ogg|webm|jpg|jpeg|png|gif|webp|svg|pdf|zip|mov)(?:$|\/)/i.test(u.pathname))return null;
   return u;
  }catch{return null;}

@@ -64,7 +64,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io),
     spotify:(s:ResearchSubject,io:ResearchIO)=>researchSpotify(s,io,env),
     musicbrainz:(s:ResearchSubject,io:ResearchIO)=>researchMusicBrainz(s,io,policy,isrc),
-    web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved)),
+    web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved),env),
     ...input.adapters};
    const existing=obj(r.sourceAttempts);
    let failure=false;
@@ -84,7 +84,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     const prior=obj(existing[provider]);
     if(provider==="web"&&prior.status==="failed"&&typeof prior.actualRequests==="number"
       &&Number.isInteger(prior.actualRequests)&&prior.actualRequests>0
-      &&typeof reserved==="number"&&Number.isInteger(reserved)&&reserved>(policy.webMode==="direct_v1"?19:13)&&reserved<=20){
+      &&typeof reserved==="number"&&Number.isInteger(reserved)&&reserved>(policy.webMode==="direct_v1"||policy.webMode==="brave_v1"?19:13)&&reserved<=20){
      console.error("MIZIZI_RECORDING_WEB_BUDGET_EXHAUSTED");
      await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",0,0]);continue;
     }
@@ -233,7 +233,7 @@ async function main(){
  const {limit,local}=parseBatchArgs(process.argv.slice(2)),env=process.env;
  if(!env.MIZIZI_RESEARCH_POLICY_FILE||!env.MIZIZI_WORKER_SUPABASE_URL||!env.MIZIZI_WORKER_SERVICE_ROLE_KEY)throw new Error("MIZIZI_RESEARCH_RUNTIME_AUTHORITY_REQUIRED");
  const policy=parsePolicy(JSON.parse(await readFile(env.MIZIZI_RESEARCH_POLICY_FILE,"utf8")));
- if(policy.webMode!=="direct_v1"&&env.MIZIZI_RESEARCH_RETAINED_ONLY!=="1")throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
+ if(policy.webMode!=="direct_v1"&&policy.webMode!=="brave_v1"&&env.MIZIZI_RESEARCH_RETAINED_ONLY!=="1")throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
  const origin=new URL(env.MIZIZI_WORKER_SUPABASE_URL);
  if(origin.username||origin.password||origin.pathname!=="/"||origin.search||origin.hash||
     (local?(!loopback(origin.hostname)||!loopback(env.PGHOST)||!!env.DATABASE_URL||!env.PGPORT||!env.PGDATABASE||!env.PGPASSWORD||env.PGUSER!=="mizizi_executor"):
