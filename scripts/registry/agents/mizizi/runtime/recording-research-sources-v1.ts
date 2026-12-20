@@ -9,7 +9,11 @@ export const RESEARCH_PROVIDERS = ["apple_music","spotify","musicbrainz","web"] 
 export type Provider = typeof RESEARCH_PROVIDERS[number];
 export type Fields = Record<string,string|number|boolean>;
 export type SourcePolicy = Readonly<{ permissionRef:string; validUntil:string; allowedDomains?:readonly string[]; discoveryUrls?:readonly string[] }>;
-export type RecordingResearchPolicy = Readonly<{ sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
+export type IsrcEvidenceRule = Readonly<{
+ sourceRef?:string; provider?:"apple_music"|"spotify"|"musicbrainz"; originGroup:string;
+ sourceClass:"primary_authority"|"independent_reporting"|"lead";
+}>;
+export type RecordingResearchPolicy = Readonly<{ isrcEvidenceRules?:readonly IsrcEvidenceRule[]; sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
 export type ResearchSubject = Readonly<{ title:string; artist:string; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[] }>;
 export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict" }>;
 export type ResearchIO = (units:number, task:()=>Promise<unknown>)=>Promise<unknown>;
@@ -148,5 +152,23 @@ export function parsePolicy(raw:unknown,now=Date.now()):RecordingResearchPolicy{
   if(typeof v.webUserAgent!=="string"||!/^WAKILISHAResearch\/1\.0 \(https:\/\/wakilisha\.africa\)$/.test(v.webUserAgent))throw new Error("MIZIZI_WEB_USER_AGENT_REQUIRED");
  }else if(v.webMode!==undefined||typeof v.webModel!=="string"||!/^claude-[a-z0-9.-]+$/.test(v.webModel))throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
  if(result.musicbrainz&&(typeof v.musicbrainzUserAgent!=="string"||v.musicbrainzUserAgent.length<12))throw new Error("MIZIZI_MUSICBRAINZ_USER_AGENT_REQUIRED");
- return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:v.webMode==="brave_v1"?{webMode:"brave_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??"")};
+ let rules: IsrcEvidenceRule[]|undefined;
+ if(v.isrcEvidenceRules!==undefined){
+  if(!Array.isArray(v.isrcEvidenceRules)||v.isrcEvidenceRules.length<1||v.isrcEvidenceRules.length>1000)
+   throw new Error("MIZIZI_ISRC_SOURCE_RULES_INVALID");
+  rules=v.isrcEvidenceRules.map(raw=>{
+   const r=obj(raw), ref=sourceUrl(r.sourceRef);
+   const provider=typeof r.provider==="string"&&["apple_music","spotify","musicbrainz"].includes(r.provider)
+    ? r.provider as IsrcEvidenceRule["provider"]:undefined;
+   if((r.sourceRef!==undefined&&(!ref||ref!==r.sourceRef))||(r.provider!==undefined&&!provider)
+    ||Boolean(ref)===Boolean(provider)||typeof r.originGroup!=="string"||!/^[A-Za-z0-9:_-]{4,128}$/.test(r.originGroup)
+    ||!["primary_authority","independent_reporting","lead"].includes(String(r.sourceClass)))
+    throw new Error("MIZIZI_ISRC_SOURCE_RULES_INVALID");
+   return {...(ref?{sourceRef:ref}:{provider}),originGroup:r.originGroup,sourceClass:r.sourceClass as IsrcEvidenceRule["sourceClass"]};
+  });
+  const selector=(r:IsrcEvidenceRule)=>r.sourceRef?"url:"+r.sourceRef:"provider:"+r.provider;
+  if(new Set(rules.map(selector)).size!==rules.length)throw new Error("MIZIZI_ISRC_SOURCE_RULES_INVALID");
+  rules.sort((a,b)=>selector(a)<selector(b)?-1:selector(a)>selector(b)?1:0);
+ }
+ return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:v.webMode==="brave_v1"?{webMode:"brave_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??""),...(rules?{isrcEvidenceRules:rules}:{})};
 }

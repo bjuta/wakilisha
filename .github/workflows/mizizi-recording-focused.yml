@@ -23,6 +23,9 @@ on:
       - "supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
       - "supabase/migrations/*_mizizi_recording_server_dispatch_v1.sql"
       - "supabase/migrations/*_mizizi_recording_worker_logins_v1.sql"
+      - "supabase/migrations/*_mizizi_recording_source_classes_v2.sql"
+      - "src/services/miziziDurableCases.ts"
+      - "src/pages/admin/review/mizizi/MiziziDurableCasesPanel.tsx"
       - "ops/systemd/wakilisha-mizizi-recording.service"
       - "supabase/migrations/*_mizizi_recording_isrc_machine_admission_v1.sql"
       - "supabase/functions/charts2-capture/index.ts"
@@ -55,6 +58,8 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - name: Run focused MIZIZI Recording contracts
         run: |
+          node --experimental-strip-types --test scripts/acceptance/check-recording-source-assessment-v1.mts
+          node --import tsx --test scripts/acceptance/check-recording-source-policy-v2.mts
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
@@ -100,6 +105,8 @@ jobs:
           ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
           SERVER_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_server_dispatch_v1.sql')"
           AUTH_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_worker_logins_v1.sql')"
+          CLASS_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_source_classes_v2.sql')"
+          test -f "$CLASS_M"
           test -f "$AUTH_M"
           test -f "$SERVER_M"
           test -f "$ISRC_M"
@@ -107,13 +114,14 @@ jobs:
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
+          mv "$CLASS_M" "$CAPTURE/classes.sql"
           mv "$M" "$CAPTURE/candidate.sql"
           mv "$POLICY_M" "$CAPTURE/policy.sql"
           mv "$ADMIN_M" "$CAPTURE/admin.sql"
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -198,6 +206,13 @@ jobs:
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/auth.types.ts"
           cmp "$CAPTURE/server.types.ts" "$CAPTURE/auth.types.ts"
           echo "WK_RECORDING_WORKER_LOGINS=PASS"
+          mv "$CAPTURE/classes.sql" "$CLASS_M"
+          supabase migration up --local
+          ledger 314
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$CLASS_M" | cut -d_ -f1)"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/classes.types.ts"
+          cmp "$CAPTURE/auth.types.ts" "$CAPTURE/classes.types.ts"
+          echo "WK_RECORDING_SOURCE_CLASS_TYPES_UNCHANGED=PASS"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |

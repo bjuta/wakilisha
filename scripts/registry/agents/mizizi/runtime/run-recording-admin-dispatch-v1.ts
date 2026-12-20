@@ -13,6 +13,7 @@ export async function runRecordingAdminDispatch(request:string,env:NodeJS.Proces
  const raw=env.MIZIZI_RECORDING_RESEARCH_POLICY_JSON;
  if(!env.MIZIZI_WORKER_DATABASE_FILE||!raw)throw new Error("MIZIZI_ADMIN_RUNTIME_AUTHORITY_REQUIRED");
  const policy=parsePolicy(JSON.parse(raw));
+ if(!policy.isrcEvidenceRules)throw new Error("MIZIZI_ISRC_SOURCE_CLASSES_REQUIRED");
  if(policy.webMode!=="brave_v1"||env.MIZIZI_RESEARCH_RETAINED_ONLY==="1")throw new Error("MIZIZI_ADMIN_BRAVE_POLICY_REQUIRED");
  if(!env.MIZIZI_BRAVE_SEARCH_API_KEY)throw new Error("MIZIZI_BRAVE_NOT_CONFIGURED");
  if(policy.sources.apple_music&&(!env.APPLE_MUSIC_PRIVATE_KEY||!env.APPLE_MUSIC_TEAM_ID||!env.APPLE_MUSIC_KEY_ID))

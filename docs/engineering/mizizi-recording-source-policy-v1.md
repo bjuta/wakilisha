@@ -1,58 +1,64 @@
 # Recording source assessment
 
-Status: proposed contract and executable reference. Research remains disabled.
-This proposal does not grant database execution, publisher access, publication,
-playback, or Registry write authority.
+The worker remains disabled until the policy, replay and deployment gates are
+accepted. Discovery, access permission, factual admission and publication are
+separate decisions. Brave can discover the open web. The existing page reader
+only fetches permitted domains after its robots checks. A search result is a
+lead, never evidence of a claim.
 
-## Separate decisions
+## Source classes
 
-Brave may discover open-web leads. Fetching and retaining evidence requires
-current access permission, applicable terms and robots checks. The existing
-publisher template is unapproved. A publisher's access permission does not
-establish the truth of its claims. Do not infer either permission or authority
-from a search ranking or domain name.
+The existing worker policy can include `isrcEvidenceRules`. Each entry selects
+one authenticated provider or one exact HTTPS web source, an `originGroup`,
+and a `sourceClass`. The canonical policy hash is bound to the authorized job.
+Rules are updateable with the existing policy provisioning process. Example
+shape only, with no authority granted by this document
 
-Assess each exact recording, field and value. The trusted server resolves
-publisher identity, original source lineage, applicable field authority and
-current permission from governed evidence. A web page or browser request may
-not assign its own class or origin group.
+```json
+{
+  "isrcEvidenceRules": [
+    {"provider":"apple_music","originGroup":"catalogue-a","sourceClass":"primary_authority"},
+    {"provider":"spotify","originGroup":"catalogue-b","sourceClass":"independent_reporting"}
+  ]
+}
+```
 
-## Decision rules
+Only designate a provider as a field authority after verifying its authority
+for the relevant claims. Assign the same origin group to sources sharing
+upstream data. Separate providers do not automatically imply independent
+origins. Exact URL rules apply to retained web evidence only.
 
-The reference uses integer policy points, not estimated probabilities.
-A verified primary authority for the exact field contributes 4 points and can
-support a direct recommendation. An independent report contributes 2 points.
-A lead contributes 0. Count each verified original lineage once. Syndicated
-copies and articles quoting the same source share a lineage. Unknown lineage
-cannot contribute to corroboration. Two independent reports with matching
-values reach 4 points. Conflicting eligible values require review even if a
-primary source exists. No eligible evidence means defer.
+| Class | Points | Decision |
+| --- | ---: | --- |
+| Primary authority | 4 | Direct, when bound to the current recording |
+| Independent reporting | 2 | Two independently established origins must agree |
+| Lead | 0 | Defer or request an explicit evidence-legitimacy review |
 
-Direct and corroborated recommendations are inputs to the existing execution
-grant, verifier and audit ledger. They do not replace those checks. For ISRC,
-the existing version and Chart determination binding, exact identifier format,
-current Registry conflict checks and rollback history remain mandatory.
-Weights are policy thresholds and require validation against labelled cases
-before they may authorize execution.
+These are policy points, not probabilities. Count an origin once at its
+highest weight. Conflicts block admission. The existing Chart determination,
+recording identity, policy hash, grant, executor, verifier and immutable
+decision checks remain in force. No Registry entity is created and no
+publication or playback permission is granted.
 
-## Review
+## Review and correction
 
-A review must show the exact recording and determination revision, field,
-proposed and competing values, source URL, publisher, permitted excerpt,
-observation time, original lineage, permission and reason. Show only evidence
-the reviewer is authorized to see. Approve and reject must bind to the exact
-evidence fingerprints, policy version and current subject revision. Record the
-reviewer, decision, timestamp and rationale in the existing immutable history.
-A later correction must supersede the decision and reassess dependent claims.
-A deferred lead must not automatically create an administrator task.
+Admin shows the retained field, source link, observation time, lineage and
+fingerprints. Authorized reviewers may approve or reject the legitimacy of
+that exact observation with a reason. This records a separate immutable
+decision. Rejection or source withdrawal invalidates dependent admission
+authority on reassessment. Display approval remains separate. Deferred
+evidence does not create a mandatory review task.
 
-## Integration gate
+The current web extractor retains explicit producer credits only. ISRC
+admission currently uses provider observations and requires the existing
+Apple Chart association. General web extraction and automatic lineage
+inference are not enabled. A policy must explicitly attest source authority
+and independence before use.
 
-The reference assessor is not called by the production worker or database.
-Before enabling research, persist trusted provenance and policy versions in
-the existing evidence contract, implement the same assessment in the existing
-SQL grant/verifier path, and expose the bound review payload and decision
-commands in Admin. Test duplicate lineage, conflicts, expiry, revocation,
-reassessment and rollback in disposable PostgreSQL. Existing ISRC admission
-still requires Apple Music and Spotify; it must not be bypassed by this
-reference. Keep the worker stopped until the integration and replay proof pass.
+## Release gate
+
+Run the focused contracts and disposable unlinked Supabase replay, including
+the existing grant and verifier tests. Bind the actual successful replay to
+the migration and generated types before merging. Keep production research
+stopped until the policy is approved and the normal deployment process has
+completed. Do not place credentials in the policy or repository.
