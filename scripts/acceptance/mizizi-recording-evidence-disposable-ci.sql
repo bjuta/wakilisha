@@ -866,3 +866,58 @@ select (public.admin_mizizi_recording_dispatch_v1(null,null,'server_list',null,n
 reset role;
 rollback;
 \echo GOVERNED_ISRC_ACCEPTANCE=PASS
+
+
+-- Restricted worker logins retain the same governed entry points. No password
+-- or production connection is needed for this disposable authorization proof.
+begin;
+select not pg_has_role('mizizi_worker_a','mizizi_executor','MEMBER')
+   and not pg_has_role('mizizi_worker_b','service_role','MEMBER')
+   and not has_table_privilege('mizizi_worker_a','mizizi_private.cases','SELECT,INSERT,UPDATE,DELETE')
+   and not has_function_privilege('mizizi_worker_a','mizizi_private.issue_recording_isrc_grant_v1(uuid,text)','EXECUTE')
+   and not has_function_privilege('mizizi_worker_b','mizizi_private.close_stewardship_authority_window_v1(text,uuid,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE') as scoped_grants
+\gset
+\if :scoped_grants
+\else
+ select 1/0;
+\endif
+set session authorization mizizi_worker_a;
+do $test$
+begin
+  if not mizizi_private.is_recording_worker_login_v1() then raise exception 'Worker A binding missing'; end if;
+  perform public.admin_mizizi_recording_dispatch_v1(null,null,'server_list',null,null,repeat('0',64),'[]');
+  perform set_config('request.jwt.claim.role','service_role',true);
+  begin
+    perform public.admin_mizizi_recording_dispatch_v1(null,null,'start',null,null,repeat('0',64),'[]');
+    raise exception 'Worker was allowed to start admin dispatch';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform 1 from mizizi_private.cases limit 1;
+    raise exception 'Worker was allowed direct table access';
+  exception when insufficient_privilege then null; end;
+end $test$;
+reset session authorization;
+set session authorization mizizi_worker_b;
+do $test$
+begin
+  if not mizizi_private.is_recording_worker_login_v1() then raise exception 'Worker B binding missing'; end if;
+  perform public.admin_mizizi_recording_dispatch_v1(null,null,'server_list',null,null,repeat('0',64),'[]');
+end $test$;
+reset session authorization;
+update platform_private.system_actor_executor_bindings set status='disabled'
+ where actor_key='mizizi' and executor_kind='database_role' and executor_key='mizizi_worker_a';
+set session authorization mizizi_worker_a;
+do $test$
+begin
+  if mizizi_private.is_recording_worker_login_v1() then raise exception 'Disabled worker still active'; end if;
+  perform set_config('request.jwt.claim.role','service_role',true);
+  begin
+    perform public.admin_mizizi_recording_dispatch_v1(null,null,'server_list',null,null,repeat('0',64),'[]');
+    raise exception 'Disabled worker was allowed to dispatch';
+  exception when insufficient_privilege then null; end;
+end $test$;
+reset session authorization;
+rollback;
+\echo RECORDING_WORKER_LOGINS=PASS

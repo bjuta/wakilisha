@@ -6,17 +6,19 @@ import { WkUploadField } from "@/components/design-system/primitives/UploadField
 
 type Key = string;
 type Status = Record<Key,{configured:boolean;updatedAt:string|null}>;
+type WorkerLogin = {role:string;login_enabled:boolean;authorized:boolean;connections:number};
 type ProviderGroup = {title:string;description:string;fields:{key:Key;label:string;secret:boolean;file:boolean}[]};
 
 async function request(body: Record<string,unknown>) {
   const {data,error} = await supabase.functions.invoke("mizizi-provider-credentials",{body});
   if (error || !data || data.error) throw new Error("Could not reach credential settings. Check your permissions and try again.");
-  return data as {status?:Status;providers?:ProviderGroup[];ok?:boolean};
+  return data as {status?:Status;providers?:ProviderGroup[];workerLogins?:WorkerLogin[];ok?:boolean};
 }
 
 export function MiziziProviderCredentials() {
   const [status,setStatus] = useState<Status>({});
   const [groups,setGroups] = useState<ProviderGroup[]>([]);
+  const [workerLogins,setWorkerLogins] = useState<WorkerLogin[]|null>(null);
   const [values,setValues] = useState<Partial<Record<Key,string>>>({});
   const [busy,setBusy] = useState<string|null>(null);
   const [confirmRemove,setConfirmRemove] = useState<Key|null>(null);
@@ -26,6 +28,7 @@ export function MiziziProviderCredentials() {
     if (!result.status || !Array.isArray(result.providers)) throw new Error("Credential status unavailable.");
     setStatus(result.status);
     setGroups(result.providers);
+    setWorkerLogins(result.workerLogins??null);
   },[]);
   useEffect(()=>{void refresh().catch(()=>setMessage("Credential status unavailable."));},[refresh]);
   const change = async (key:Key, action:"save"|"clear") => {
@@ -45,6 +48,15 @@ export function MiziziProviderCredentials() {
       <h2 className="text-[14px] font-bold text-[var(--wk-text)]">MIZIZI provider credentials</h2>
       <p className="text-[12px] text-[var(--wk-text-muted)]">Manage research keys in one place. Changes to shared provider credentials also affect their platform integrations.</p>
     </div>
+    <section className="space-y-2 rounded-lg border border-[var(--wk-border)] p-4">
+      <h3 className="font-semibold text-[var(--wk-text)]">Recording worker database access</h3>
+      {!workerLogins?.length ? <p role="status">Database roles unavailable. Apply the worker access migration and refresh.</p> :
+        workerLogins.map(role=><p key={role.role} className="text-[12px]">
+          {role.role} · {!role.login_enabled ? "Login disabled" : !role.authorized ? "Authorization disabled" : "Authorized"} · {role.connections} connections
+        </p>)}
+      <p className="text-[12px] text-[var(--wk-text-muted)]">Rotate access on the worker server using the documented staging and activation commands. Active work can finish on the previous login.</p>
+      <button type="button" className="wk-button wk-button-sm" onClick={()=>void refresh().catch(()=>setMessage("Database access status unavailable."))}>Refresh access status</button>
+    </section>
     {groups.map(group=><section key={group.title} className="space-y-3 rounded-lg border border-[var(--wk-border)] p-4">
       <h3 className="font-semibold text-[var(--wk-text)]">{group.title}</h3>
       <p className="text-[12px] text-[var(--wk-text-muted)]">{group.description}</p>
@@ -79,7 +91,8 @@ export function MiziziProviderCredentials() {
         </div>}
       </div>)}
     </section>)}
-    <p className="text-[12px] text-[var(--wk-text-muted)]">Supabase service-role and management credentials remain server bootstrap settings. They cannot be edited here.</p>
+    <p className="text-[12px] text-[var(--wk-text-muted)]">Worker database credentials remain on the server. Provider keys can be updated here.</p>
     {message && <p role="status" className="text-[12px] text-[var(--wk-text-muted)]">{message}</p>}
   </WkSurface>;
 }
+
