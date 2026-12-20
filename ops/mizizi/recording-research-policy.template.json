@@ -1,0 +1,815 @@
+{
+  "webMode": "brave_v1",
+  "webUserAgent": "WAKILISHAResearch/1.0 (https://wakilisha.africa)",
+  "musicbrainzUserAgent": "",
+  "sources": {
+    "web": {
+      "permissionRef": null,
+      "validUntil": null,
+      "allowedDomains": [
+        "mpasho.co.ke",
+        "kenyanvibe.com",
+        "pulse.co.ke",
+        "nrg.radio",
+        "blog.kbc.co.ke",
+        "doba.co.ke",
+        "ntvkenya.co.ke",
+        "standardmedia.co.ke",
+        "nation.africa",
+        "citizen.digital",
+        "ghafla.co.ke",
+        "the-star.co.ke",
+        "theeastafrican.co.ke",
+        "capitalfm.africa",
+        "tuko.co.ke",
+        "k24.digital",
+        "tangazamagazine.com",
+        "254.radio",
+        "businessdailyafrica.com",
+        "sqoop.co.ug",
+        "nilepost.co.ug",
+        "famewatch.ug",
+        "bigeye.ug",
+        "vibes.co.ug",
+        "observer.ug",
+        "newvision.co.ug",
+        "musiccenterug.com",
+        "flashugnews.com",
+        "thecitizen.co.tz",
+        "dailynews.co.tz",
+        "bongofive.com",
+        "kilangamedia.com",
+        "newtimes.co.rw",
+        "inyarwanda.com",
+        "thedawnrwanda.com",
+        "umuseke.rw",
+        "thereporterethiopia.com",
+        "notjustok.com",
+        "pulse.ng",
+        "thenet.ng",
+        "thenativemag.com",
+        "premiumtimesng.com",
+        "guardian.ng",
+        "tooxclusive.com",
+        "pmnewsnigeria.com",
+        "aceworldteam.com",
+        "trackloaded.com",
+        "citinewsroom.com",
+        "graphic.com.gh",
+        "myjoyonline.com",
+        "3news.com",
+        "peacefmonline.com",
+        "ghmusicplus.com",
+        "timeslive.co.za",
+        "iol.co.za",
+        "sowetan.co.za",
+        "okmzansi.co.za",
+        "sahiphopmag.co.za",
+        "fakazanews.co.za",
+        "samusicmag.co.za",
+        "mg.co.za",
+        "hypemagazine.co.za",
+        "undergroundpress.co.za",
+        "zkhiphani.co.za",
+        "musicinafrica.net",
+        "okayafrica.com",
+        "pan-african-music.com",
+        "africanews.com",
+        "afromusic.news",
+        "afromixx.com",
+        "africanmuzikmag.com",
+        "afrisson.com",
+        "seneweb.com",
+        "senego.com",
+        "moroccoworldnews.com",
+        "tnz.ma",
+        "camer360.com",
+        "237showbiz.com",
+        "mimimefoinfos.com",
+        "tapeop.com",
+        "pitchfork.com",
+        "musicbusinessworldwide.com",
+        "musicweek.com",
+        "musicconnection.com",
+        "musicrow.com",
+        "theguardian.com",
+        "reuters.com",
+        "apnews.com",
+        "newyorker.com",
+        "stereogum.com",
+        "thefader.com",
+        "complex.com",
+        "thelineofbestfit.com",
+        "ra.co",
+        "crackmagazine.net",
+        "thequietus.com",
+        "allmusic.com",
+        "hiphop-n-more.com",
+        "mixonline.com",
+        "recordingmag.com"
+      ]
+    }
+  },
+  "publisherDirectory": [
+    {
+      "name": "Mpasho",
+      "domain": "mpasho.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.mpasho.co.ke/entertainment/2023-09-21-the-faces-that-will-spin-disks-at-radio-africas-all-white-party",
+      "accessReview": "pending"
+    },
+    {
+      "name": "KenyanVibe",
+      "domain": "kenyanvibe.com",
+      "region": "Kenya",
+      "exampleUrl": "https://www.kenyanvibe.com/artist-spotlight-rising-music-producer-soundkraft/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Pulse Kenya",
+      "domain": "pulse.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.pulse.co.ke/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "NRG Radio",
+      "domain": "nrg.radio",
+      "region": "Kenya",
+      "exampleUrl": "https://www.nrg.radio/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "KBC Digital",
+      "domain": "blog.kbc.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://blog.kbc.co.ke/category/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Doba KE",
+      "domain": "doba.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://doba.co.ke/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "NTV Kenya",
+      "domain": "ntvkenya.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://ntvkenya.co.ke/nfm/anyikos-podcast-vip-access-set-to-air-on-nation-fm/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Standard",
+      "domain": "standardmedia.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.standardmedia.co.ke/business/entertainment/article/2001563691/african-music-enters-a-new-era-of-sound-creativity-and-reinvention",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Nation Africa",
+      "domain": "nation.africa",
+      "region": "Kenya",
+      "exampleUrl": "https://nation.africa/kenya/life-and-style/showbiz/how-kenyan-artistes-are-raking-in-millions-from-hosting-anniversary-concerts-5559668",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Citizen Digital",
+      "domain": "citizen.digital",
+      "region": "Kenya",
+      "exampleUrl": "https://citizen.digital/article/joeboys-pretty-girls-tops-shazam-kenya-chart-ahead-of-new-ep-release-n368200",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Ghafla Kenya",
+      "domain": "ghafla.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.ghafla.co.ke/tag/bien-news/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Star Kenya",
+      "domain": "the-star.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.the-star.co.ke/sasa/entertainment/2026-05-22-growth-of-hip-hop-in-kenya",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The EastAfrican",
+      "domain": "theeastafrican.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.theeastafrican.co.ke/tea/magazine/fakii-on-creative-entrepreneurship-11205596",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Capital FM Kenya",
+      "domain": "capitalfm.africa",
+      "region": "Kenya",
+      "exampleUrl": "https://capitalfm.africa/coster-ojwang-launches-podcast-series-celebrating-kenyan-music-and-art-culture-mbaka-the-boiling-pot/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Tuko Kenya",
+      "domain": "tuko.co.ke",
+      "region": "Kenya",
+      "exampleUrl": "https://www.tuko.co.ke/entertainment/music/435887-sda-dj-says-god-used-family-push-her-secular-space-gospel-ministry-fulfilling/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "K24 Digital",
+      "domain": "k24.digital",
+      "region": "Kenya",
+      "exampleUrl": "https://k24.digital/entertainment/ngethe-steve-the-worship-artiste-redefining-kikuyu-gospel-storytelling/amp",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Tangaza Magazine",
+      "domain": "tangazamagazine.com",
+      "region": "Kenya",
+      "exampleUrl": "https://tangazamagazine.com/features/2023/9/4/50-years-of-hip-hop-kalamashaka-returns-as-nairobi-holds-festival-to-mark-anniversary",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Radio 254",
+      "domain": "254.radio",
+      "region": "Kenya",
+      "exampleUrl": "https://www.254.radio/news/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Business Daily Africa",
+      "domain": "businessdailyafrica.com",
+      "region": "Kenya",
+      "exampleUrl": "https://www.businessdailyafrica.com/bd/lifestyle/music/film-offers-glimpse-into-the-music-scene-of-kinshasa--4353896",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Sqoop Uganda",
+      "domain": "sqoop.co.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://www.sqoop.co.ug/category/audio-visual/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Nile Post",
+      "domain": "nilepost.co.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://nilepost.co.ug/entertainment",
+      "accessReview": "pending"
+    },
+    {
+      "name": "FameWatch",
+      "domain": "famewatch.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://famewatch.ug/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "BigEye Uganda",
+      "domain": "bigeye.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://bigeye.ug/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Vibes Uganda",
+      "domain": "vibes.co.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://vibes.co.ug/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Uganda Observer",
+      "domain": "observer.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://observer.ug/news/jose-chameleone-dies-at-47/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "New Vision",
+      "domain": "newvision.co.ug",
+      "region": "East Africa",
+      "exampleUrl": "https://www.newvision.co.ug/category/entertainment/congolese-rumba-music-caught-between-neglect-NV_229407_062026",
+      "accessReview": "pending"
+    },
+    {
+      "name": "MusicCenter Uganda",
+      "domain": "musiccenterug.com",
+      "region": "East Africa",
+      "exampleUrl": "https://www.musiccenterug.com/contact/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Flash Uganda",
+      "domain": "flashugnews.com",
+      "region": "East Africa",
+      "exampleUrl": "https://flashugnews.com/category/entertainment/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Citizen Tanzania",
+      "domain": "thecitizen.co.tz",
+      "region": "East Africa",
+      "exampleUrl": "https://www.thecitizen.co.tz/tanzania/magazines/bongo-flava-at-30-the-stories-battles-and-voices-behind-tanzania-s-musical-identity-11073046",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Daily News Tanzania",
+      "domain": "dailynews.co.tz",
+      "region": "East Africa",
+      "exampleUrl": "https://dailynews.co.tz/u-take-or-take-u-both-glorify-chameleone-as-a-pioneer-of-east-african-sound/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "BongoFive",
+      "domain": "bongofive.com",
+      "region": "East Africa",
+      "exampleUrl": "https://bongofive.com/en/recap-diamond-bien-wameweka-historia-ulaya-8211-el-mando",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Kilanga Media",
+      "domain": "kilangamedia.com",
+      "region": "East Africa",
+      "exampleUrl": "https://kilangamedia.com/home/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The New Times Rwanda",
+      "domain": "newtimes.co.rw",
+      "region": "East Africa",
+      "exampleUrl": "https://www.newtimes.co.rw/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "InyaRwanda",
+      "domain": "inyarwanda.com",
+      "region": "East Africa",
+      "exampleUrl": "https://inyarwanda.com/rw/amakuru/zuba-ray-mu-rugendo-rushya-rugiye-kumwereka-abakunzi-bumuziki-hanze-ya-kigali-1796884978658",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Dawn Rwanda",
+      "domain": "thedawnrwanda.com",
+      "region": "East Africa",
+      "exampleUrl": "https://thedawnrwanda.com/index.php/2026/12/17/orchestre-impala-marks-50-years-with-leadership-handover-to-younger-generation/entertainment/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Umuseke",
+      "domain": "umuseke.rw",
+      "region": "East Africa",
+      "exampleUrl": "https://umuseke.rw/category/imyidagaduro/page/6/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Reporter Ethiopia",
+      "domain": "thereporterethiopia.com",
+      "region": "East Africa",
+      "exampleUrl": "https://www.thereporterethiopia.com/50198/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "NotJustOk",
+      "domain": "notjustok.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://notjustok.com/article/fredrick-bundala-bongo-flavas-biggest-storyteller-2/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Pulse Nigeria",
+      "domain": "pulse.ng",
+      "region": "Nigeria",
+      "exampleUrl": "https://www.pulse.ng/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Net Nigeria",
+      "domain": "thenet.ng",
+      "region": "Nigeria",
+      "exampleUrl": "https://thenet.ng/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The NATIVE",
+      "domain": "thenativemag.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://thenativemag.com/nairobi-rap-scene-inside-look/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Premium Times",
+      "domain": "premiumtimesng.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://www.premiumtimesng.com/category/arts-entertainment/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Guardian Nigeria",
+      "domain": "guardian.ng",
+      "region": "Nigeria",
+      "exampleUrl": "https://guardian.ng/category/guardian-life/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "TooXclusive",
+      "domain": "tooxclusive.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://tooxclusive.com/tanzania/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "PM News Nigeria",
+      "domain": "pmnewsnigeria.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://pmnewsnigeria.com/2026/12/12/lambo-magazine-reflects-on-a-transformative-year-in-music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "AceWorldTEAM",
+      "domain": "aceworldteam.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://aceworldteam.com/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Trackloaded",
+      "domain": "trackloaded.com",
+      "region": "Nigeria",
+      "exampleUrl": "https://trackloaded.com/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Citi Newsroom",
+      "domain": "citinewsroom.com",
+      "region": "Ghana",
+      "exampleUrl": "https://www.citinewsroom.com/2022/08/ghanaian-producer-nabeyin-receives-his-grammy-award-nomination-certificate/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Graphic Online",
+      "domain": "graphic.com.gh",
+      "region": "Ghana",
+      "exampleUrl": "https://www.graphic.com.gh/entertainment/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "MyJoyOnline",
+      "domain": "myjoyonline.com",
+      "region": "Ghana",
+      "exampleUrl": "https://www.myjoyonline.com/arts-culture/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "3News Ghana",
+      "domain": "3news.com",
+      "region": "Ghana",
+      "exampleUrl": "https://3news.com/showbiz/music/davido-named-2027-black-music-walk-fame-inductee",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Peace FM Online",
+      "domain": "peacefmonline.com",
+      "region": "Ghana",
+      "exampleUrl": "https://www.peacefmonline.com/entertainment",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Ghana Music Plus",
+      "domain": "ghmusicplus.com",
+      "region": "Ghana",
+      "exampleUrl": "https://ghmusicplus.com/mr-p-no-case-ft-stonebwoy-x-juma-jux-download/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "TimesLIVE",
+      "domain": "timeslive.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://www.timeslive.co.za/tshisa-live/2026-12-04-gallo-marks-100-years-of-shaping-sa-music-with-cape-town-festivities/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "IOL",
+      "domain": "iol.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://iol.co.za/entertainment/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Sowetan",
+      "domain": "sowetan.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://www.sowetan.co.za/s-mag/culture/2026-05-07-listen-amapiano-hunk-sushi-b-leans-into-sound-not-spotlight/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "OkayMzansi",
+      "domain": "okmzansi.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://okmzansi.co.za/nadia-nakai-gifts-kehlani-a-nakd-authority-bag/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "SA Hip Hop Mag",
+      "domain": "sahiphopmag.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://sahiphopmag.co.za/about-us/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Fakaza News",
+      "domain": "fakazanews.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://fakazanews.co.za/about-us/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "SA Music Magazine",
+      "domain": "samusicmag.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://samusicmag.co.za/category/music-news/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Mail & Guardian",
+      "domain": "mg.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://mg.co.za/tags/amapiano/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "HYPE Magazine",
+      "domain": "hypemagazine.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://hypemagazine.co.za/about/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Underground Press",
+      "domain": "undergroundpress.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://undergroundpress.co.za/about-us",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Zkhiphani",
+      "domain": "zkhiphani.co.za",
+      "region": "Southern Africa",
+      "exampleUrl": "https://www.zkhiphani.co.za/category/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Music In Africa",
+      "domain": "musicinafrica.net",
+      "region": "Pan-African",
+      "exampleUrl": "https://musicinafrica.net/magazine/media-tanzania/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "OkayAfrica",
+      "domain": "okayafrica.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.okayafrica.com/music/east-africa/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Pan African Music",
+      "domain": "pan-african-music.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://pan-african-music.com/en/location/ethiopia/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Africanews",
+      "domain": "africanews.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.africanews.com/2026/02/18/drc-musicians-work-to-preserve-congolese-rumba/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "AfroMusic News",
+      "domain": "afromusic.news",
+      "region": "Pan-African",
+      "exampleUrl": "https://afromusic.news/about-us/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Afromixx",
+      "domain": "afromixx.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://afromixx.com/culture/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "African Muzik Magazine",
+      "domain": "africanmuzikmag.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://africanmuzikmag.com/index.php/artists/asake/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Afrisson",
+      "domain": "afrisson.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.afrisson.com/being/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Seneweb",
+      "domain": "seneweb.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://seneweb.com/fr/news/musique",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Senego",
+      "domain": "senego.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://senego.com/aissatou-diop-fall-felicite-coumba-gawlo-pour-avoir-entendu-son-public_2036694.html",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Morocco World News",
+      "domain": "moroccoworldnews.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.moroccoworldnews.com/culture/music/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "TNZ",
+      "domain": "tnz.ma",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.tnz.ma/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Camer360",
+      "domain": "camer360.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://www.camer360.com/about",
+      "accessReview": "pending"
+    },
+    {
+      "name": "237 Showbiz",
+      "domain": "237showbiz.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://237showbiz.com/about-us/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Mimi Mefo Info",
+      "domain": "mimimefoinfos.com",
+      "region": "Pan-African",
+      "exampleUrl": "https://mimimefoinfos.com/entertainment/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Tape Op",
+      "domain": "tapeop.com",
+      "region": "International",
+      "exampleUrl": "https://tapeop.com/interviews?page=33",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Pitchfork",
+      "domain": "pitchfork.com",
+      "region": "International",
+      "exampleUrl": "https://pitchfork.com/thepitch/dont-give-spotify-too-much-credit-for-adding-credits",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Music Business Worldwide",
+      "domain": "musicbusinessworldwide.com",
+      "region": "International",
+      "exampleUrl": "https://www.musicbusinessworldwide.com/tag/songwriters/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Music Week",
+      "domain": "musicweek.com",
+      "region": "International",
+      "exampleUrl": "https://www.musicweek.com/about-us",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Music Connection",
+      "domain": "musicconnection.com",
+      "region": "International",
+      "exampleUrl": "https://www.musicconnection.com/song-biz-with-ella-langley-sia-and-more/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "MusicRow",
+      "domain": "musicrow.com",
+      "region": "International",
+      "exampleUrl": "https://musicrow.com/news/page/3/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Guardian",
+      "domain": "theguardian.com",
+      "region": "International",
+      "exampleUrl": "https://www.theguardian.com/business/article/2024/jun/25/songwriters-deserve-a-bigger-piece-of-the-pie-the-music-publishing-boss-on-the-threat-of-ai",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Reuters",
+      "domain": "reuters.com",
+      "region": "International",
+      "exampleUrl": "https://www.reuters.com/business/media-telecom/jamie-miller-says-one-last-try-music-led-viral-hit-babydoll-2026-12-09/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Associated Press",
+      "domain": "apnews.com",
+      "region": "International",
+      "exampleUrl": "https://apnews.com/article/6b9c09ea99600f26195dab309b782e01",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The New Yorker",
+      "domain": "newyorker.com",
+      "region": "International",
+      "exampleUrl": "https://www.newyorker.com/magazine/2026/12/21/the-music-industry-is-getting-an-ai-remix",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Stereogum",
+      "domain": "stereogum.com",
+      "region": "International",
+      "exampleUrl": "https://stereogum.com/category/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The FADER",
+      "domain": "thefader.com",
+      "region": "International",
+      "exampleUrl": "https://www.thefader.com/home",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Complex",
+      "domain": "complex.com",
+      "region": "International",
+      "exampleUrl": "https://www.complex.com/music",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Line of Best Fit",
+      "domain": "thelineofbestfit.com",
+      "region": "International",
+      "exampleUrl": "https://www.thelineofbestfit.com/news/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Resident Advisor",
+      "domain": "ra.co",
+      "region": "International",
+      "exampleUrl": "https://ra.co/podcast/740",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Crack Magazine",
+      "domain": "crackmagazine.net",
+      "region": "International",
+      "exampleUrl": "https://crackmagazine.net/news/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "The Quietus",
+      "domain": "thequietus.com",
+      "region": "International",
+      "exampleUrl": "https://thequietus.com/news",
+      "accessReview": "pending"
+    },
+    {
+      "name": "AllMusic",
+      "domain": "allmusic.com",
+      "region": "International",
+      "exampleUrl": "https://www.allmusic.com/artist/mn0001573742",
+      "accessReview": "pending"
+    },
+    {
+      "name": "HipHop-N-More",
+      "domain": "hiphop-n-more.com",
+      "region": "International",
+      "exampleUrl": "https://hiphop-n-more.com/about/",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Mix",
+      "domain": "mixonline.com",
+      "region": "International",
+      "exampleUrl": "https://www.mixonline.com/recording/music-production",
+      "accessReview": "pending"
+    },
+    {
+      "name": "Recording Magazine",
+      "domain": "recordingmag.com",
+      "region": "International",
+      "exampleUrl": "https://www.recordingmag.com/",
+      "accessReview": "pending"
+    }
+  ]
+}

@@ -361,8 +361,17 @@ describe("Recording research inside an existing read-only MIZIZI job", () => {
 });
 
 import { createRecordingResearchHandler, runRecordingResearchBatch, runAdmittedRecordingResearchBatch, parseBatchArgs } from "../../scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1";
-import { researchDirectWeb, extractDirectCredits, publicIPv4, robotsAllows, parseRobots } from "../../scripts/registry/agents/mizizi/runtime/recording-direct-web-v1";
+import { directUrl, researchDirectWeb, extractDirectCredits, publicIPv4, robotsAllows, parseRobots } from "../../scripts/registry/agents/mizizi/runtime/recording-direct-web-v1";
 import { parsePolicy, researchWeb, sha, type Candidate } from "../../scripts/registry/agents/mizizi/runtime/recording-research-sources-v1";
+
+describe("Publisher domain matching",()=>{
+ it("accepts the www alias but rejects unrelated subdomains and lookalikes",()=>{
+  expect(directUrl("https://www.example.test/credits",["example.test"])?.hostname).toBe("www.example.test");
+  expect(directUrl("https://example.test/credits",["www.example.test"])?.hostname).toBe("example.test");
+  expect(directUrl("https://other.example.test/credits",["example.test"])).toBeNull();
+  expect(directUrl("https://example.test.evil.test/credits",["example.test"])).toBeNull();
+ });
+});
 
 describe("Integrated Recording research execution",()=>{
  const now=Date.now(),validUntil=new Date(now+86400000).toISOString();
