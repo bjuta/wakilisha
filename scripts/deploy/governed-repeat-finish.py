@@ -82,7 +82,7 @@ def verify_workload(approval,evidence,evidence_pin,parent_pin):
     require(instant(a['observedFrom'])<=instant(e['recordedActivationAt'])<instant(a['observedThrough']) and instant(e['observedAt'])<=instant(a['observedThrough'])<=instant(a['acceptedAt'])<=dt.datetime.now(dt.timezone.utc),'Workload observation does not cover activation and postflight')
     return a
 
-def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=None):
+def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=None,review_repo=None):
     require(HEX.fullmatch(parent_pin) and sha(parent_bytes)==parent_pin and HEX.fullmatch(evidence_pin) and sha(evidence_bytes)==evidence_pin,'Independent parent or postflight pin mismatch')
     parent=json.loads(parent_bytes);e=json.loads(evidence_bytes);pc=parent['checkpoint'];g=parent.get('generation',1)
     require(parent['publicationActivationAuthority'] is False and e['publicationActivationAuthority'] is False and e['parentCheckpointSha256']==parent_pin and e['parentReceiptSha256']==pc['receiptSha256'],'Finish parent binding mismatch')
@@ -107,7 +107,7 @@ def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,eviden
     prior=old/'candidate-receipt.json';require(read_pinned(t,prior,pc['receiptSha256'])==base64.b64decode(parent['records']['candidateReceipt'],validate=True),'Accepted parent receipt differs')
     require(t.tree_seal(t.inventory(old/'dist'))==pc['artifactSha256'],'Accepted local parent artifact drift')
     c.verify_repeat_kind(t,result,receipt,json.loads(read_pinned(t,prior)),e['main'],pc['main'],candidate/'dist',old/'dist')
-    review=historical_review(c,Path.cwd(),e['main'],prior,candidate)
+    review=(historical_review(c,review_repo,e['main'],prior,candidate) if review_repo is not None else c.verify_presentation_review(Path.cwd(),prior,candidate))
     if e.get('directAndPublicPublicationProbes')=='passed' and review['planSha256']:
         require(e.get('presentationReviewSha256')==review['planSha256'] and e.get('changedRoutesObserved')==review['count'],'Presentation postflight pin/count differs')
         require(presentation_batches(c,t,candidate,receipt,json.loads(read_pinned(t,prior)),rows,e,review['planSha256'])==e.get('presentationBatchesSha256'),'Presentation batch evidence differs')
@@ -302,7 +302,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         e={'main':main,'parentCheckpointSha256':parent_pin,'parentReceiptSha256':p['checkpoint']['receiptSha256'],'activationRecordSha256':sha(activation),'retirementEvidenceSha256':event_pin,'candidateArtifactSha256':a['artifactSha256'],'candidateReceiptSha256':a['receiptSha256'],'candidateResultSha256':a['resultSha256'],'manifestSha256':rr['manifestSha256'],'sourceEpoch':rr['sourceEpoch'],'stageCapturedAt':rr['capturedAt'],'sourceEvidenceValidUntil':rr['sourceEvidenceValidUntil'],'independentActivationCapturedAt':latest['second']['capturedAt'],'recordedActivationAt':a['recordedActivationAt'],'routes':len(rr['routes']),'retirements':len(rr['retired']),'publicationActivationAuthority':False,'workloadApprovalRequired':True}
         # Reuse the same byte validator as Finish; only the externally observed
         # origin fields and live probe outcome are not known yet.
-        provisional=t.canonical_bytes(e);candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,provisional,sha(provisional))
+        provisional=t.canonical_bytes(e);candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,provisional,sha(provisional),review_repo=repo)
         prior_receipt=json.loads(read_pinned(t,prior));old=prior.parent/'dist'
         _,origin=transport(c,t,repo,ssh,{**base,'mode':'observe','artifact_pin':a['artifactSha256'],'rows':rows,'old_rows':old_rows})
         ca,spki=c.origin_trust(host,candidate.parent);entry=c.stage_entry(candidate/'dist',rows);old_entry=c.stage_entry(old,old_rows)
@@ -365,7 +365,7 @@ def local_finish(c,main,preview,host,user,key,old_root,backup):
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         parent,_=transport(c,t,repo,ssh,{**base,'mode':'parent'});require(sha(parent)==parent_pin,'Remote parent pin mismatch')
-        candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,e,ep)
+        candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,e,ep,review_repo=repo)
         safe={k:v for k,v in env.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')}
         out=historical_audit(c,repo,main,candidate,prior,epath,safe)
         require(out.decode().splitlines()==['HISTORICAL_JS_SOURCE_AND_ARTIFACT=PASS'],'Historical repeat audit did not pass')
