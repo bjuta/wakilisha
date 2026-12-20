@@ -693,7 +693,15 @@ select mizizi_private.read_recording_research_case_revision_v1(:'case_id'::uuid,
  '8bc60000-0000-4000-8000-000000000001') as revision
 \gset
 reset session authorization;
-select 'charts.recording.research:8bc60000-0000-4000-8000-000000000002:1:'||repeat('f',64) as reason
+-- The v2 policy is bound to the same authorized job hash as production.
+select jsonb_build_object('isrcEvidenceRules',jsonb_build_array(
+ jsonb_build_object('provider','apple_music',
+  'originGroup','fixture-origin-a','sourceClass','independent_reporting'),
+ jsonb_build_object('provider','spotify',
+  'originGroup','fixture-origin-b','sourceClass','independent_reporting')))::text as class_policy
+\gset
+select 'charts.recording.research:8bc60000-0000-4000-8000-000000000002:1:'||
+ encode(extensions.digest(:'class_policy','sha256'),'hex') as reason
 \gset
 select encode(extensions.digest(convert_to(:'case_id'||E'\n'||:'workspace'||E'\n'||:'revision'||E'\nread_only_research\n'||:'reason','UTF8'),'sha256'),'hex') as fp
 \gset
@@ -738,6 +746,27 @@ select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fix
  'https://open.spotify.com/track/0123456789ABCDEFGHIJKL',repeat('c',64),
  '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate',
  'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+-- Exercise the same grant and verifier in a savepoint; retain the original
+-- v1 fixture below for its independent regression checks.
+savepoint class_policy_test;
+select mizizi_private.admit_recording_isrc_knowledge_v2(:'job'::uuid,'fixture-worker',:'class_policy') as class_admitted
+\gset
+reset session authorization;
+select (:'class_admitted'::jsonb->>'status')='admitted' and
+ (select claim_payload#>>'{assessment,disposition}' from platform_private.registry_evidence_assertions
+   where id=(:'class_admitted'::jsonb->>'decisionId')::uuid)='corroborated' and
+ mizizi_private.recording_isrc_decision_current_v1(
+  mizizi_private.recording_research_job_subject_v1(:'job'::uuid,'fixture-worker'),
+  (:'class_admitted'::jsonb->>'decisionId')::uuid) as class_current
+\gset
+\if :class_current
+\else
+ select 1/0;
+\endif
+rollback to savepoint class_policy_test;
+release savepoint class_policy_test;
+set session authorization mizizi_executor;
+\echo RECORDING_SOURCE_CLASSES=PASS
 select mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker') as admitted
 \gset
 select (:'admitted'::jsonb->>'status')='admitted' as success
@@ -876,8 +905,10 @@ select not pg_has_role('mizizi_worker_a','mizizi_executor','MEMBER')
    and not has_table_privilege('mizizi_worker_a','mizizi_private.cases','SELECT,INSERT,UPDATE,DELETE')
    and not has_function_privilege('mizizi_worker_a','mizizi_private.issue_recording_isrc_grant_v1(uuid,text)','EXECUTE')
    and not has_function_privilege('mizizi_worker_b','mizizi_private.close_stewardship_authority_window_v1(text,uuid,text)','EXECUTE')
-   and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
-   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE') as scoped_grants
+   and not has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
+   and not has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE') as scoped_grants
 \gset
 \if :scoped_grants
 \else

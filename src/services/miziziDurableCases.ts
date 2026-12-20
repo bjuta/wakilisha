@@ -222,15 +222,18 @@ export async function releaseWorkspaceHoldV1(
 export type RecordingResearchObservation = Readonly<{
   evidenceId:string;sourceRef:string;provider:string;fields:Record<string,string|number|boolean>;
   standing:string;current:boolean;validUntil:string;observedAt:string;reviews:Record<string,string>;
+  fingerprint:string;lineage:string;payloadFingerprint:string;legitimacyReviews:Record<string,string>;
 }>;
 export async function loadRecordingResearchObservations(caseId:string,rpc:HeadquartersRpc=directRpc):Promise<readonly RecordingResearchObservation[]>{
   return list(await call(rpc,"admin_mizizi_recording_observations_v1",{p_case:uuid(caseId)})).map(v=>{
-    const r=obj(v),fields=obj(r.fields),reviews=obj(r.reviews);
+    const r=obj(v),fields=obj(r.fields),reviews=obj(r.reviews),legitimacyReviews=obj(r.legitimacyReviews);
     if(Object.values(fields).some(x=>!["string","number","boolean"].includes(typeof x))||
-      Object.values(reviews).some(x=>typeof x!=="string")||typeof r.current!=="boolean")throw new TypeError("Invalid research observation");
+      Object.values(reviews).some(x=>typeof x!=="string")||Object.values(legitimacyReviews).some(x=>typeof x!=="string")||typeof r.current!=="boolean")throw new TypeError("Invalid research observation");
     return {evidenceId:uuid(r.evidenceId),sourceRef:str(r.sourceRef),provider:str(r.provider),
       fields:fields as RecordingResearchObservation["fields"],standing:str(r.standing),current:r.current,
-      validUntil:date(r.validUntil),observedAt:date(r.observedAt),reviews:reviews as Record<string,string>};
+      validUntil:date(r.validUntil),observedAt:date(r.observedAt),reviews:reviews as Record<string,string>,
+      fingerprint:str(r.fingerprint),lineage:str(r.lineage),payloadFingerprint:str(r.payloadFingerprint),
+      legitimacyReviews:legitimacyReviews as Record<string,string>};
   });
 }
 export async function reviewRecordingResearchField(input:{caseId:string;evidenceId:string;field:string;
@@ -238,5 +241,15 @@ export async function reviewRecordingResearchField(input:{caseId:string;evidence
   return uuid(await call(rpc,"admin_mizizi_review_recording_field_v1",{
     p_case:uuid(input.caseId),p_evidence:uuid(input.evidenceId),p_field:input.field,
     p_decision:input.decision,p_reason:input.reason.trim(),p_valid_until:input.validUntil
+  }));
+}
+
+/** Evidence UUID identifies an immutable observation. The server binds the
+ * review to its stored fingerprint and current determination. */
+export async function reviewRecordingEvidence(input:{caseId:string;evidenceId:string;field:string;
+  decision:"approve_evidence"|"reject_evidence";reason:string},rpc:HeadquartersRpc=directRpc):Promise<string>{
+  return uuid(await call(rpc,"admin_mizizi_review_recording_field_v1",{
+    p_case:uuid(input.caseId),p_evidence:uuid(input.evidenceId),p_field:input.field,
+    p_decision:input.decision,p_reason:input.reason.trim(),p_valid_until:null
   }));
 }

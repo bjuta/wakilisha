@@ -13,6 +13,7 @@ import {
   loadHeadquartersDashboardV1,
   loadRecordingResearchObservations,
   reviewRecordingResearchField,
+  reviewRecordingEvidence,
   type RecordingResearchObservation,
   loadHeadquartersCaseEventsV1,
   type HeadquartersCaseEvent,
@@ -52,17 +53,30 @@ function RecordingResearchReview({caseId}:{caseId:string}){
     }catch{setNotice("Decision not confirmed. Refresh and inspect the recorded state.");}
     finally{setBusy(false);}
   };
+  const reviewEvidence=async(row:RecordingResearchObservation,field:string,decision:"approve_evidence"|"reject_evidence")=>{
+    setBusy(true);
+    try {
+      await reviewRecordingEvidence({caseId,evidenceId:row.evidenceId,field,decision,reason});
+      setReason("");await load();setNotice("Evidence legitimacy decision recorded.");
+    } catch {setNotice("Evidence decision not confirmed. Refresh and inspect the recorded state.");}
+    finally {setBusy(false);}
+  };
   return <div className="mt-3 space-y-2">
     <WkButton variant="ghost" className="wk-button-sm" disabled={busy} onClick={()=>setOpen(!open)}>{open?"Hide Research":"Review Retained Research"}</WkButton>
     {open?<section className="space-y-3" aria-label="Recording research review">
-      <ReasonField value={reason} onChange={setReason} label="Review reason (verify the exact version, fact and permitted display use)" />
+      <ReasonField value={reason} onChange={setReason} label="Review reason (verify the exact recording, fact and source)" />
       {rows.length===0?<p className="text-[12px] text-wk-text-muted">No retained research observations found.</p>:null}
       {rows.map(row=><article key={row.evidenceId} className="space-y-2 rounded-xl border border-wk-border p-3">
         <p className="text-[12px] font-semibold text-wk-text">{row.provider} · {row.standing}{row.current?"":" · Stale or expired"}</p>
+        <p className="break-all text-[11px] text-wk-text-muted">Origin: {row.lineage} · Observed: {row.observedAt}</p>
+        <p className="break-all text-[11px] text-wk-text-muted">Evidence: {row.fingerprint} · Payload: {row.payloadFingerprint}</p>
         <a href={row.sourceRef.startsWith("https://")?row.sourceRef:undefined} target="_blank" rel="noreferrer" className="break-all text-[12px] text-wk-brand">{row.sourceRef}</a>
         {Object.entries(row.fields).map(([field,value])=><div key={field} className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[12px] text-wk-text">{field}: {String(value)} {row.reviews[field]==="approve_display"?" · Display approved":""}</span>
           {reviewableRecordingFields.has(field)?<div className="flex flex-wrap gap-2">
+            <span className="text-[11px] text-wk-text-muted">Legitimacy: {row.legitimacyReviews[field]??"unreviewed"}</span>
+            <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"} onClick={()=>void reviewEvidence(row,field,"approve_evidence")}>Approve Evidence</WkButton>
+            <WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)} onClick={()=>void reviewEvidence(row,field,"reject_evidence")}>Reject Evidence</WkButton>
             <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"||row.reviews.source==="revoke_source"} onClick={()=>void act(row,field,"approve_display")}>Approve Fact for Display</WkButton>
             {row.reviews[field]==="approve_display"?<WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)} onClick={()=>void act(row,field,"revoke_display")}>Revoke Display</WkButton>:null}
           </div>:null}

@@ -44,6 +44,7 @@ async function main() {
     throw new Error("MIZIZI_SERVER_AUTHORITY_REQUIRED");
   const raw = await readFile(env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE, "utf8");
   const policy = parsePolicy(JSON.parse(raw));
+ if(!policy.isrcEvidenceRules)throw new Error("MIZIZI_ISRC_SOURCE_CLASSES_REQUIRED");
   if (policy.webMode !== "brave_v1" || env.MIZIZI_RESEARCH_RETAINED_ONLY === "1")
     throw new Error("MIZIZI_SERVER_BRAVE_POLICY_REQUIRED");
   const policyHash = sha(policy);
