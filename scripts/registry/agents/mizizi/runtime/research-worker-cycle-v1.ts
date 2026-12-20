@@ -17,6 +17,7 @@ export type ReadOnlyResearchResultV1=Readonly<{
  contract:"mizizi.read_only_research_result.v1";caseId:string;
  status:"insufficient_evidence"|"evidence_recorded";
  sourceReferences:readonly string[];
+ admissionDecisionId?:string;
 }>;
 export type ResearchJobHandlerV1=(job:ResearchJobV1)=>Promise<ReadOnlyResearchResultV1>;
 /** Original source and permission facts returned by an independently trusted,
@@ -135,8 +136,11 @@ async function validatedResult(
  if(new Set(sourceReferences).size!==sourceReferences.length||
     (result.status==="insufficient_evidence"&&sourceReferences.length!==0))
    throw new TypeError("MIZIZI_WORKER_UNVERIFIED_RESEARCH_RESULT");
+ if(result.admissionDecisionId!==undefined &&
+    (result.status!=="evidence_recorded"||typeof result.admissionDecisionId!=="string"||!UUID.test(result.admissionDecisionId)))
+   throw new TypeError("MIZIZI_WORKER_UNVERIFIED_RESEARCH_RESULT");
  const safe={contract:result.contract,caseId:job.caseId,status:result.status,
-   sourceReferences};
+   sourceReferences,...(result.admissionDecisionId?{admissionDecisionId:result.admissionDecisionId}:{})};
  if(new TextEncoder().encode(JSON.stringify(safe)).length>8192)
    throw new TypeError("MIZIZI_WORKER_RESULT_TOO_LARGE");
  if(result.status==="evidence_recorded"){

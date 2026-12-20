@@ -16,6 +16,7 @@ on:
       - "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
       - "supabase/migrations/*_mizizi_recording_policy_job_admission_v1.sql"
       - "supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
+      - "supabase/migrations/*_mizizi_recording_isrc_machine_admission_v1.sql"
       - ".github/workflows/mizizi-recording-admin-research.yml"
       - "supabase/functions/charts2-capture/index.ts"
       - "src/pages/admin/charts/studio/page.tsx"
@@ -86,6 +87,8 @@ jobs:
           M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
           ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
+          ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
+          test -f "$ISRC_M"
           test -f "$ADMIN_M"
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
@@ -93,7 +96,8 @@ jobs:
           mv "$M" "$CAPTURE/candidate.sql"
           mv "$POLICY_M" "$CAPTURE/policy.sql"
           mv "$ADMIN_M" "$CAPTURE/admin.sql"
-          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; rm -rf "$CAPTURE"' EXIT
+          mv "$ISRC_M" "$CAPTURE/isrc.sql"
+          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -155,6 +159,10 @@ jobs:
           fi
           echo "WK_RECORDING_ADMIN_GENERATED_TYPES_SHA256=$ADMIN_TYPES_SHA"
           echo "WK_RECORDING_ADMIN_MIGRATION_SHA256=$ADMIN_MIGRATION_SHA"
+          mv "$CAPTURE/isrc.sql" "$ISRC_M"
+          supabase migration up --local
+          ledger 311
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$ISRC_M" | cut -d_ -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
           set -euo pipefail

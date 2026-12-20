@@ -155,8 +155,20 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
    }
    if(failure)throw new Error("MIZIZI_RESEARCH_SOURCE_FAILED");
+   const admission=one(await query("select mizizi_private.admit_recording_isrc_knowledge_v1($1::uuid,$2::text) as result",[job.jobId,workerId]));
+   if(admission.status!=="admitted"&&admission.status!=="deferred")throw new Error("MIZIZI_ISRC_ADMISSION_UNCONFIRMED");
+   let admissionDecisionId:string|undefined;
+   if(admission.status==="admitted"){
+    if(typeof admission.decisionId!=="string"||!UUID.test(admission.decisionId)||!Array.isArray(admission.evidenceIds)
+      ||admission.evidenceIds.length<2||admission.evidenceIds.some(x=>typeof x!=="string"||!UUID.test(x)))
+      throw new Error("MIZIZI_ISRC_ADMISSION_UNCONFIRMED");
+    admissionDecisionId=admission.decisionId;
+    for(const id of admission.evidenceIds)sourceRefs.add(String(id));
+   }
+
    return {contract:"mizizi.read_only_research_result.v1" as const,caseId:job.caseId,
-    status:sourceRefs.size?"evidence_recorded" as const:"insufficient_evidence" as const,sourceReferences:[...sourceRefs]};
+    status:sourceRefs.size?"evidence_recorded" as const:"insufficient_evidence" as const,sourceReferences:[...sourceRefs],
+    ...(admissionDecisionId?{admissionDecisionId}:{})};
   },
   async verifySources(job:ResearchJobV1,refs:readonly string[]):Promise<readonly VerifiedResearchSourceV1[]>{
    await read(job);
