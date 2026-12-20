@@ -1,3 +1,4 @@
+import { pollRecordingRequests, RETRY_DELAY_MS } from "../../scripts/registry/agents/mizizi/runtime/recording-server-poll-v1";
 import { planRecordingResearchV1, type RecordingAuthorityV1, type RecordingEvidenceV1 } from "../../scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -503,3 +504,43 @@ describe("Admin Recording dispatch uses existing bound job IDs",()=>{
  });
 });
 function objResult(value:unknown){return value as Record<string,unknown>;}
+
+describe("MIZIZI server dispatch polling", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const other = "22222222-2222-4222-8222-222222222222";
+  it("runs only one authorized request at a time and retains failures for bounded retry", async () => {
+    const retryAfter = new Map<string, number>();
+    const list = vi.fn(async (_excluded: string[]) => [id, other]);
+    const run = vi.fn(async (_id: string): Promise<void> => { throw new Error("held"); });
+    const now = () => 1000;
+    expect(await pollRecordingRequests({list, run, retryAfter, now})).toBe("held");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(retryAfter.get(id)).toBe(1000 + RETRY_DELAY_MS);
+    run.mockResolvedValue(undefined);
+    expect(await pollRecordingRequests({list, run, retryAfter, now})).toBe("completed");
+    expect(list).toHaveBeenLastCalledWith([id]);
+    expect(run).toHaveBeenLastCalledWith(other);
+    expect(await pollRecordingRequests({list, run, retryAfter, now: () => 1000 + RETRY_DELAY_MS})).toBe("completed");
+    expect(run).toHaveBeenLastCalledWith(id);
+  });
+  it("fails closed on malformed, duplicate, or oversized request lists", async () => {
+    const run = vi.fn(async () => {});
+    for (const ids of [["not-a-uuid"], [id, id], Array(101).fill(id), null]) {
+      await expect(pollRecordingRequests({list: async () => ids, run, retryAfter: new Map()}))
+        .rejects.toThrow("MIZIZI_SERVER_INVALID_REQUEST_LIST");
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+  it("does not run when there is no authorized work", async () => {
+    const run = vi.fn(async () => {});
+    expect(await pollRecordingRequests({list: async () => [], run, retryAfter: new Map()})).toBe("idle");
+    expect(run).not.toHaveBeenCalled();
+  });
+  it("stops immediately if privilege restoration cannot be confirmed", async () => {
+    const retryAfter = new Map<string, number>();
+    await expect(pollRecordingRequests({list: async () => [id], retryAfter,
+      run: async () => { throw new Error("MIZIZI_JIT_RESTORE_UNCONFIRMED"); }}))
+      .rejects.toThrow("MIZIZI_JIT_RESTORE_UNCONFIRMED");
+    expect(retryAfter.size).toBe(0);
+  });
+});

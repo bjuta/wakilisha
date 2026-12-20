@@ -1,5 +1,4 @@
-/** Protected-main operational worker. Exact human request, existing JIT and
- * shared recording jobs; no browser secret or raw observation in CI output. */
+/** Server-side execution of an exact authorized request using the existing JIT and shared jobs. */
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 // @ts-expect-error Existing governance runtime is a JavaScript module without declarations.
@@ -11,10 +10,8 @@ const REF="pgzizndxdyhqmtyywjmt";
 const URL="https://"+REF+".supabase.co";
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TERMINAL=new Set(["succeeded","dead_letter","cancelled","revalidation_required"]);
-const env=process.env;
-async function main(){
- const request=env.MIZIZI_ADMIN_REQUEST_ID??"";
- if(env.GITHUB_REF!=="refs/heads/main"||env.GITHUB_EVENT_NAME!=="workflow_dispatch"||!UUID.test(request))
+export async function runRecordingAdminDispatch(request:string,env:NodeJS.ProcessEnv,shouldStop:()=>boolean=()=>false){
+ if(!UUID.test(request))
   throw new Error("MIZIZI_ADMIN_EXACT_PROTECTED_REQUEST_REQUIRED");
  console.log("MIZIZI_ADMIN_REQUEST_ID="+request);
  const token=env.SUPABASE_ACCESS_TOKEN,service=env.MIZIZI_WORKER_SERVICE_ROLE_KEY,raw=env.MIZIZI_RECORDING_RESEARCH_POLICY_JSON;
@@ -39,6 +36,7 @@ async function main(){
  // Four bounded JIT windows. Cleanup is mandatory before opening another.
  // Each window leaves at least 15 minutes of the existing one-hour mapping.
  for(let window=0;window<4;window++){
+  if(shouldStop())throw new Error("MIZIZI_ADMIN_STOPPING");
   const started=Date.now();
   const session:{pool:Pool;restore:()=>Promise<void>}=await openMiziziJitSession({projectRef:REF,token});
   let pending=100,cycles=0,success=false;
@@ -70,7 +68,3 @@ async function main(){
  }
  throw new Error("MIZIZI_ADMIN_BOUNDED_WINDOW_EXHAUSTED");
 }
-main().catch(error=>{
- const code=error instanceof Error&&/^MIZIZI_[A-Z0-9_]+$/.test(error.message)?error.message:"MIZIZI_ADMIN_UNCONFIRMED";
- console.error(code);process.exitCode=1;
-});

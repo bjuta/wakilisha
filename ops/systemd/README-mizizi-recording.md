@@ -1,0 +1,65 @@
+# MIZIZI Recording server worker
+
+The website records an authorized request in Supabase. The worker polls the
+existing dispatch receipts, rechecks the operator's authority and executes the
+existing governed jobs. No GitHub token, Actions runner or GitHub API is used
+for research. The worker has no public listener.
+
+## Installation
+
+Install the verified release under `/opt/wakilisha-mizizi/current` with its
+locked runtime dependencies, including `tsx` and `pg`. Install with
+`npm ci --include=dev` because `tsx` is a development dependency. Install
+Node 22 at `/usr/bin/node` and the Supabase CLI version 2.108.0 at an
+absolute path. Create the `wakilisha-mizizi` system user and group. The
+release must be root-owned and read-only to that user.
+
+Place the service unit in `/etc/systemd/system/`. Create
+`/etc/wakilisha-mizizi/worker.env` with root-only access and the following
+settings. Supply credentials through the existing production secret authority.
+Never commit or print them.
+
+| Setting | Purpose |
+| --- | --- |
+| `MIZIZI_RECORDING_RESEARCH_POLICY_FILE` | Absolute path to the approved, readable policy JSON |
+| `MIZIZI_SUPABASE_CLI` | Absolute path to the pinned CLI |
+| `SUPABASE_ACCESS_TOKEN` | Scoped management authority for the existing JIT protocol |
+| `MIZIZI_WORKER_SERVICE_ROLE_KEY` | Server-only Supabase RPC authority |
+| `APPLE_MUSIC_PRIVATE_KEY`, `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` | Required when Apple Music is enabled |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Required when Spotify is enabled |
+
+The policy must use `direct_v1` and contain the approved web domains,
+discovery URLs and current permission references. Its permissions expire.
+The service user must be able to read the policy file. Do not infer approval
+from search results or use a test policy in production.
+
+Initialize the worker's writable state directory with `supabase init` as
+the service user before starting it. The service uses that directory for
+Supabase linking. Verify the policy digest without loading credentials.
+
+```bash
+sudo -u wakilisha-mizizi env \
+  MIZIZI_RECORDING_RESEARCH_POLICY_FILE=/etc/wakilisha-mizizi/policy.json \
+  /usr/bin/node --import /opt/wakilisha-mizizi/current/node_modules/tsx/dist/loader.mjs \
+  /opt/wakilisha-mizizi/current/scripts/registry/agents/mizizi/runtime/run-recording-server-worker-v1.ts --policy-hash
+```
+
+Apply the reviewed migration through the normal production SQL promotion
+process. Install and start the service, then confirm it is active with
+`systemctl status wakilisha-mizizi-recording`. Set the Edge secret
+`MIZIZI_RECORDING_RESEARCH_POLICY_SHA256` to the printed digest and deploy
+the updated `charts2-capture` function. Deploy the frontend through the
+governed frontend process. A configured website alone does not prove the
+worker is running.
+
+## Verification and recovery
+
+Use the website's Recording research control for the authorized edition.
+Check progress against the durable request and inspect
+`journalctl -u wakilisha-mizizi-recording` for the request ID, progress and
+restoration confirmation. Do not issue repeated requests to diagnose a hold.
+The worker stops on unconfirmed JIT restoration with exit status 78 and
+systemd will not restart it. Use the existing JIT recovery procedure to
+verify restoration before restarting. For a normal stop, systemd allows the
+current bounded window to finish and restore access. Investigate any forced
+termination before resuming.

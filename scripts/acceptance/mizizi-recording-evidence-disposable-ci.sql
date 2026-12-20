@@ -846,5 +846,23 @@ where o.operation_key='registry.recording.isrc.admit'
 \else
  select 1/0;
 \endif
+-- Server discovery is read-only and available only to the service role.
+select has_function_privilege('service_role','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE')
+ and not has_function_privilege('authenticated','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE')
+ and not has_function_privilege('anon','public.admin_mizizi_recording_dispatch_v1(uuid,uuid,text,text,text,text,text)','EXECUTE') as private_dispatch
+\gset
+\if :private_dispatch
+\else
+ select 1/0;
+\endif
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select (public.admin_mizizi_recording_dispatch_v1(null,null,'server_list',null,null,repeat('0',64),'[]')->'requestIds')='[]'::jsonb as server_list_empty
+\gset
+\if :server_list_empty
+\else
+ select 1/0;
+\endif
+reset role;
 rollback;
 \echo GOVERNED_ISRC_ACCEPTANCE=PASS

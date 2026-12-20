@@ -206,8 +206,7 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any,ve
        typeof claim?.session_id!=="string"||!TRACK_UUID.test(claim.session_id))
       throw new Reject(401,"charts2_research_session_denied");
     const policy=Deno.env.get("MIZIZI_RECORDING_RESEARCH_POLICY_SHA256")??"";
-    const dispatchToken=Deno.env.get("MIZIZI_GITHUB_DISPATCH_TOKEN")??"";
-    if(!/^[a-f0-9]{64}$/.test(policy)||!dispatchToken){
+    if(!/^[a-f0-9]{64}$/.test(policy)){
       if(body.action==="start")throw new Reject(409,"charts2_research_configuration_required");
       return {state:"recording_research",configured:false,result:null,transport:"not_requested"};
     }
@@ -218,26 +217,15 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any,ve
       const code=outcome.error?.message;
       throw new Reject(outcome.error?.code==="42501"?403:409,typeof code==="string"&&/^charts2_research_[a-z_]+$/.test(code)?code:"charts2_research_failed");
     }
+    // The authorized database receipt is the durable handoff to the server worker.
+    // A queued receipt does not imply that execution has started.
     let transport="not_requested";
-    let runId:number|null=null;
     if(body.action==="start"&&outcome.data.dispatchReserved===true){
       const id=outcome.data.progress?.requestId;
       if(typeof id!=="string"||!TRACK_UUID.test(id))throw new Reject(409,"charts2_research_receipt_invalid");
-      transport="unconfirmed";
-      try{
-        const response=await fetch("https://api.github.com/repos/bjuta/wakilisha/actions/workflows/mizizi-recording-admin-research.yml/dispatches",{
-          method:"POST",redirect:"error",signal:AbortSignal.timeout(12000),
-          headers:{Authorization:"Bearer "+dispatchToken,Accept:"application/vnd.github+json",
-            "Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10"},
-          body:JSON.stringify({ref:"main",inputs:{request_id:id}})});
-        if(response.status===200){
-          const receipt=await response.json().catch(()=>null);
-          if(Number.isSafeInteger(receipt?.workflow_run_id)&&receipt.workflow_run_id>0){
-            runId=receipt.workflow_run_id;transport="accepted";
-          }
-        }
-      }catch{/* Durable intent remains; no transport success is inferred. */}
+      transport="queued";
     }
+    const runId:number|null=null;
     return {state:"recording_research",configured:true,result:outcome.data,transport,runId};
   }
   if(mode==="studio_recording_workflow") {

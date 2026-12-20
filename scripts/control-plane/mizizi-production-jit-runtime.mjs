@@ -85,6 +85,17 @@ function findPayload(value, depth = 0) {
 }
 
 export function linkSupabaseProject(projectRef) {
+  // Hosted workers use an operator-installed, pinned CLI without downloading
+  // packages during research. Existing operator/CI callers keep their path.
+  if (process.env.MIZIZI_SUPABASE_CLI) {
+    const cli = process.env.MIZIZI_SUPABASE_CLI;
+    if (!cli.startsWith("/") || !fs.statSync(cli).isFile() ||
+        runCommand(cli, ["--version"], { capture: true }) !== PINNED_SUPABASE_CLI)
+      throw new Error("MIZIZI_SERVER_PINNED_CLI_REQUIRED");
+    runCommand(cli, ["link", "--project-ref", projectRef]);
+    return;
+  }
+
   if (!projectRef) {
     throw new Error("projectRef is required");
   }
