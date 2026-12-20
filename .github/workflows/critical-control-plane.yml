@@ -204,6 +204,9 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B test/seo/test-governed-forward-transport.py
 
+      - name: Verify historical governed Finish boundaries
+        run: python3 -B test/seo/test-governed-historical-finish.py
+
       - name: Run critical security and lifecycle tests
         run: npm run test:critical
 

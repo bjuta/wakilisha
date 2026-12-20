@@ -5,6 +5,8 @@ actual retained source and origin, and binds explicit workload acceptance.
 It is safe to replay the same accepted checkpoint after a lost response.
 """
 import base64, datetime as dt, fcntl, hashlib, json, os, re, subprocess, sys, zlib
+from contextlib import contextmanager
+import tempfile
 from pathlib import Path
 
 HEX=re.compile(r'[a-f0-9]{64}\Z')
@@ -14,6 +16,57 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def instant(s):
     t=dt.datetime.fromisoformat(s.replace('Z','+00:00'))
     require(t.tzinfo is not None,'Offset-aware timestamp required');return t
+
+def verified_finish_checkout(c, main):
+    """Finish only an already activated ancestor from a clean, current main.
+    The origin observation and retained-stage checks still bind the exact release.
+    This grants no deployment or rollback authority.
+    """
+    require(re.fullmatch('[a-f0-9]{40}',main or ''),'Invalid historical release')
+    url=c.capture(['git','remote','get-url','origin']).decode().strip()
+    require(url in ('https://github.com/bjuta/wakilisha.git','https://github.com/bjuta/wakilisha',
+                    'git@github.com:bjuta/wakilisha.git'),'Unexpected repository origin')
+    c.capture(['git','fetch','origin','refs/heads/main:refs/remotes/origin/main'],timeout=120)
+    head=c.capture(['git','rev-parse','HEAD']).decode().strip()
+    require(head==c.capture(['git','rev-parse','origin/main']).decode().strip()
+            and not c.capture(['git','status','--porcelain']),
+            'Clean current merged main required for Finish')
+    c.capture(['git','merge-base','--is-ancestor',main,head])
+    return head
+
+
+@contextmanager
+def historical_checkout(repo, main):
+    """Run historical validators against the exact released source tree."""
+    repo=Path(repo)
+    head=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
+    if main==head:
+        yield repo
+        return
+    subprocess.run(['git','-C',str(repo),'diff','--quiet',main,head,'--',
+                    'package.json','package-lock.json'],check=True)
+    require((repo/'node_modules').is_dir(),'Current main dependencies required')
+    with tempfile.TemporaryDirectory(prefix='wk-historical-finish-') as tmp:
+        tree=Path(tmp)/'tree'
+        subprocess.run(['git','-C',str(repo),'-c','core.hooksPath=/dev/null',
+                        'worktree','add','--detach',str(tree),main],check=True)
+        try:
+            (tree/'node_modules').symlink_to((repo/'node_modules').resolve(),target_is_directory=True)
+            yield tree
+        finally:
+            subprocess.run(['git','-C',str(repo),'worktree','remove','--force',str(tree)],check=True)
+
+
+def historical_review(c, repo, main, prior, candidate):
+    with historical_checkout(repo, main) as tree:
+        return c.verify_presentation_review(tree,prior,candidate)
+
+
+def historical_audit(c, repo, main, candidate, prior, evidence, env):
+    with historical_checkout(repo, main) as tree:
+        return c.capture(['node',tree/'scripts/seo/historical-repeat-audit.mjs',tree,
+                          candidate,prior,evidence],cwd=tree,env=env,timeout=180)
+
 
 def read_pinned(t,path,pin=None):
     p=t.regular(Path(path));require(p.stat().st_size<=48*1024*1024,'Oversized Finish evidence')
@@ -29,7 +82,7 @@ def verify_workload(approval,evidence,evidence_pin,parent_pin):
     require(instant(a['observedFrom'])<=instant(e['recordedActivationAt'])<instant(a['observedThrough']) and instant(e['observedAt'])<=instant(a['observedThrough'])<=instant(a['acceptedAt'])<=dt.datetime.now(dt.timezone.utc),'Workload observation does not cover activation and postflight')
     return a
 
-def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=None):
+def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,evidence_pin,explicit_state=None,review_repo=None):
     require(HEX.fullmatch(parent_pin) and sha(parent_bytes)==parent_pin and HEX.fullmatch(evidence_pin) and sha(evidence_bytes)==evidence_pin,'Independent parent or postflight pin mismatch')
     parent=json.loads(parent_bytes);e=json.loads(evidence_bytes);pc=parent['checkpoint'];g=parent.get('generation',1)
     require(parent['publicationActivationAuthority'] is False and e['publicationActivationAuthority'] is False and e['parentCheckpointSha256']==parent_pin and e['parentReceiptSha256']==pc['receiptSha256'],'Finish parent binding mismatch')
@@ -54,7 +107,7 @@ def retained_inputs(c,t,stage_root,parent_bytes,parent_pin,evidence_bytes,eviden
     prior=old/'candidate-receipt.json';require(read_pinned(t,prior,pc['receiptSha256'])==base64.b64decode(parent['records']['candidateReceipt'],validate=True),'Accepted parent receipt differs')
     require(t.tree_seal(t.inventory(old/'dist'))==pc['artifactSha256'],'Accepted local parent artifact drift')
     c.verify_repeat_kind(t,result,receipt,json.loads(read_pinned(t,prior)),e['main'],pc['main'],candidate/'dist',old/'dist')
-    review=c.verify_presentation_review(Path.cwd(),prior,candidate)
+    review=(historical_review(c,review_repo,e['main'],prior,candidate) if review_repo is not None else c.verify_presentation_review(Path.cwd(),prior,candidate))
     if e.get('directAndPublicPublicationProbes')=='passed' and review['planSha256']:
         require(e.get('presentationReviewSha256')==review['planSha256'] and e.get('changedRoutesObserved')==review['count'],'Presentation postflight pin/count differs')
         require(presentation_batches(c,t,candidate,receipt,json.loads(read_pinned(t,prior)),rows,e,review['planSha256'])==e.get('presentationBatchesSha256'),'Presentation batch evidence differs')
@@ -217,7 +270,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
     """Observe actual bytes and source evidence; no acceptance decision here."""
     require(not os.getenv('CI') and not os.getenv('GITHUB_ACTIONS'),'Production postflight forbidden in CI')
     repo=Path.cwd();t=c.load('governed-origin-transaction',repo/'scripts/deploy');env=os.environ
-    require(re.fullmatch('[a-f0-9]{40}',main) and c.capture(['git','rev-parse','HEAD']).decode().strip()==main and c.capture(['git','rev-parse','origin/main']).decode().strip()==main and not c.capture(['git','status','--porcelain']),'Exact clean merged main required')
+    verified_finish_checkout(c,main)
     stage=Path(env['WAKILISHA_GOVERNED_STATE_DIR']);c.private_stage_directory(stage);require(repo!=stage and repo not in stage.parents and stage not in repo.parents,'Private stage outside repository required')
     parent_pin=env['WAKILISHA_ACCEPTED_CHECKPOINT_SHA256'];require(Path(key).is_file(),'Established SSH identity required')
     ssh=['ssh','-i',key,'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=3',user+'@'+host]
@@ -249,7 +302,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         e={'main':main,'parentCheckpointSha256':parent_pin,'parentReceiptSha256':p['checkpoint']['receiptSha256'],'activationRecordSha256':sha(activation),'retirementEvidenceSha256':event_pin,'candidateArtifactSha256':a['artifactSha256'],'candidateReceiptSha256':a['receiptSha256'],'candidateResultSha256':a['resultSha256'],'manifestSha256':rr['manifestSha256'],'sourceEpoch':rr['sourceEpoch'],'stageCapturedAt':rr['capturedAt'],'sourceEvidenceValidUntil':rr['sourceEvidenceValidUntil'],'independentActivationCapturedAt':latest['second']['capturedAt'],'recordedActivationAt':a['recordedActivationAt'],'routes':len(rr['routes']),'retirements':len(rr['retired']),'publicationActivationAuthority':False,'workloadApprovalRequired':True}
         # Reuse the same byte validator as Finish; only the externally observed
         # origin fields and live probe outcome are not known yet.
-        provisional=t.canonical_bytes(e);candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,provisional,sha(provisional))
+        provisional=t.canonical_bytes(e);candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,provisional,sha(provisional),review_repo=repo)
         prior_receipt=json.loads(read_pinned(t,prior));old=prior.parent/'dist'
         _,origin=transport(c,t,repo,ssh,{**base,'mode':'observe','artifact_pin':a['artifactSha256'],'rows':rows,'old_rows':old_rows})
         ca,spki=c.origin_trust(host,candidate.parent);entry=c.stage_entry(candidate/'dist',rows);old_entry=c.stage_entry(old,old_rows)
@@ -257,7 +310,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         # All changed canonical routes must be observed, not just the sample.
         # Bound requests explicitly; large transitions need a reviewed plan.
         prior_by_path={x['path']:x for x in prior_receipt['routes']};changed=[x['path'] for x in rr['routes'] if prior_by_path.get(x['path'])!=x]
-        review=c.verify_presentation_review(repo,prior,candidate)
+        review=historical_review(c,repo,main,prior,candidate)
         require(review['count']==len(changed) and len(rr['retired'])<=200,'Publication postflight budget or count differs')
         c.probe_release(rows,probes,host,ca,spki,routing_root=candidate/'dist')
         import concurrent.futures
@@ -285,7 +338,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
         import tempfile
         with tempfile.TemporaryDirectory(prefix='wk-repeat-postflight-',dir=candidate.parent) as tmp:
             audit_input=Path(tmp)/'evidence.json';audit_input.write_bytes(evidence)
-            out=c.capture(['node',repo/'scripts/seo/historical-repeat-audit.mjs',repo,candidate,prior,audit_input],cwd=repo,env=safe,timeout=180)
+            out=historical_audit(c,repo,main,candidate,prior,audit_input,safe)
             require(out.decode().splitlines()==['HISTORICAL_JS_SOURCE_AND_ARTIFACT=PASS'],'Historical repeat audit did not pass')
         require(all(read_pinned(t,f)==data[n] for n,f in names.items()) and t.inventory(candidate/'dist')==rows,'Postflight inputs changed')
         t.accepted_record(outpath,evidence)
@@ -298,7 +351,7 @@ def local_postflight(c,main,preview,host,user,key,old_root,backup):
 def local_finish(c,main,preview,host,user,key,old_root,backup):
     require(not os.getenv('CI') and not os.getenv('GITHUB_ACTIONS'),'Production Finish forbidden in CI')
     repo=Path.cwd();t=c.load('governed-origin-transaction',repo/'scripts/deploy');env=os.environ
-    require(re.fullmatch('[a-f0-9]{40}',main) and c.capture(['git','rev-parse','HEAD']).decode().strip()==main and c.capture(['git','rev-parse','origin/main']).decode().strip()==main and not c.capture(['git','status','--porcelain']),'Exact clean merged main required')
+    verified_finish_checkout(c,main)
     stage=Path(env['WAKILISHA_GOVERNED_STATE_DIR']);c.private_stage_directory(stage);require(repo!=stage and repo not in stage.parents and stage not in repo.parents,'Private stage outside repository required')
     parent_pin=env['WAKILISHA_ACCEPTED_CHECKPOINT_SHA256'];ep=env['WAKILISHA_REPEAT_POSTFLIGHT_SHA256'];ap=env['WAKILISHA_REPEAT_WORKLOAD_SHA256']
     epath=Path(env['WAKILISHA_REPEAT_POSTFLIGHT_FILE']);e=read_pinned(t,epath,ep);approval=read_pinned(t,Path(env['WAKILISHA_REPEAT_WORKLOAD_FILE']),ap);ev=json.loads(e)
@@ -312,9 +365,9 @@ def local_finish(c,main,preview,host,user,key,old_root,backup):
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         parent,_=transport(c,t,repo,ssh,{**base,'mode':'parent'});require(sha(parent)==parent_pin,'Remote parent pin mismatch')
-        candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,e,ep)
+        candidate,prior,names,data,rows,old_rows=retained_inputs(c,t,stage,parent,parent_pin,e,ep,review_repo=repo)
         safe={k:v for k,v in env.items() if k in ('PATH','HOME','LANG','LC_ALL','TZ','TMPDIR','SYSTEMROOT')}
-        out=c.capture(['node',repo/'scripts/seo/historical-repeat-audit.mjs',repo,candidate,prior,epath],cwd=repo,env=safe,timeout=180)
+        out=historical_audit(c,repo,main,candidate,prior,epath,safe)
         require(out.decode().splitlines()==['HISTORICAL_JS_SOURCE_AND_ARTIFACT=PASS'],'Historical repeat audit did not pass')
         require(all(read_pinned(t,f)==data[n] for n,f in names.items()) and t.inventory(candidate/'dist')==rows and read_pinned(t,epath,ep)==e,'Finish inputs changed after audit')
         files={**data,'evidence_bytes':e}
@@ -439,3 +492,4 @@ def remote_forward_commit(t,*,state,site,site_section,child,parent_pin,main,cand
     a=verify_workload(approval_bytes,files['evidence_bytes'],evidence_pin,parent_pin);require(a.get('forwardProductSha256')==forward_product_pin,'Forward workload/product pin mismatch')
     result=t.seal_repeat(state=state,site=site,site_section=site_section,child=child,accepted_parent_pin=parent_pin,main=main,candidate_path=candidate_path,candidate_rows=rows,old_rows=old_rows,dump=dump,validate=validate,evidence_pin=evidence_pin,workload_bytes=approval_bytes,workload_pin=approval_pin,forward_product_bytes=forward_product_bytes,forward_product_pin=forward_product_pin,**files)
     accepted=t.regular(child/'accepted.json').read_bytes();require(sha(accepted)==result['acceptedCheckpointSha256'],'Forward accepted response drift');return accepted,result
+
