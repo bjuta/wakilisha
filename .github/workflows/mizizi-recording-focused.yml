@@ -16,8 +16,9 @@ on:
       - "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
       - "supabase/migrations/*_mizizi_recording_policy_job_admission_v1.sql"
       - "supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
+      - "supabase/migrations/*_mizizi_recording_server_dispatch_v1.sql"
+      - "ops/systemd/wakilisha-mizizi-recording.service"
       - "supabase/migrations/*_mizizi_recording_isrc_machine_admission_v1.sql"
-      - ".github/workflows/mizizi-recording-admin-research.yml"
       - "supabase/functions/charts2-capture/index.ts"
       - "src/pages/admin/charts/studio/page.tsx"
       - "scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql"
@@ -63,6 +64,8 @@ jobs:
           scripts/registry/agents/mizizi/runtime/run-recording-apple-music-pilot-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-admin-dispatch-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-server-worker-v1.ts
+          scripts/registry/agents/mizizi/runtime/recording-server-poll-v1.ts
 
   recording-disposable-postgres:
     name: Disposable local PostgreSQL Recording evidence end-to-end
@@ -88,6 +91,8 @@ jobs:
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
           ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
           ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
+          SERVER_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_server_dispatch_v1.sql')"
+          test -f "$SERVER_M"
           test -f "$ISRC_M"
           test -f "$ADMIN_M"
           test -f "$POLICY_M"
@@ -97,7 +102,8 @@ jobs:
           mv "$POLICY_M" "$CAPTURE/policy.sql"
           mv "$ADMIN_M" "$CAPTURE/admin.sql"
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
-          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; rm -rf "$CAPTURE"' EXIT
+          mv "$SERVER_M" "$CAPTURE/server.sql"
+          trap 'if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -167,8 +173,15 @@ jobs:
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/isrc.types.ts"
           cmp src/types/database.types.ts "$CAPTURE/isrc.types.ts"
           echo "WK_RECORDING_ISRC_TYPES_MATCH=PASS"
-          echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$ISRC_M" | cut -d_ -f1)"
+          mv "$CAPTURE/server.sql" "$SERVER_M"
+          supabase migration up --local
+          ledger 312
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$SERVER_M" | cut -d_ -f1)"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/server.types.ts"
+          cmp "$CAPTURE/isrc.types.ts" "$CAPTURE/server.types.ts"
+          echo "WK_RECORDING_SERVER_TYPES_UNCHANGED=PASS"
+          echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
           set -euo pipefail

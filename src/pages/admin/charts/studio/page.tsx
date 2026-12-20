@@ -92,7 +92,7 @@ function assertExactRelease(value:ExactRelease) {
 }
 const RESEARCH_APPROVAL="Run private research on these exact 100 Recordings; no publication or playback authority.";
 type RecordingResearchRead={
-  configured:boolean;transport:"not_requested"|"accepted"|"unconfirmed";runId?:number|null;
+  configured:boolean;transport:"not_requested"|"accepted"|"unconfirmed"|"queued";runId?:number|null;
   result:null|{latest:boolean;dispatchReserved:boolean;progress:null|{
     requestId:string;total:number;admitted:boolean;counts:Record<string,number>;lastDispatchAttemptAt:string|null;
   }};
@@ -130,7 +130,8 @@ function RecordingAdminResearch({editionId,rankingSha256,disabled}:{editionId:st
       if(action==="start"){
         setConsent(false);
         if(next.runId)setRunId(next.runId);
-        setNotice(next.transport==="accepted"?"Research request accepted by the worker dispatcher. Execution is not yet confirmed.":
+        setNotice(next.transport==="queued"?"Research request queued for the server worker. Refresh progress to check execution.":
+          next.transport==="accepted"?"Research request accepted by the worker dispatcher. Execution is not yet confirmed.":
           next.transport==="unconfirmed"?"The request was recorded, but dispatch is unconfirmed. Check progress before retrying.":
           "The existing request was retained. No additional dispatch was reserved.");
       }
