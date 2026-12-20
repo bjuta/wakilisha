@@ -10,8 +10,9 @@ for research. The worker has no public listener.
 Install the verified release under `/opt/wakilisha-mizizi/current` with its
 locked runtime dependencies, including `tsx` and `pg`. Install with
 `npm ci --include=dev` because `tsx` is a development dependency. Install
-Node 22 at `/usr/bin/node` and the Supabase CLI version 2.108.0 at an
-absolute path. Create the `wakilisha-mizizi` system user and group. The
+Node 22 at `/usr/bin/node`. Install Supabase CLI version 2.108.0 locally
+in the worker state directory as described below. Create the
+`wakilisha-mizizi` system user and group. The
 release must be root-owned and read-only to that user.
 
 Place the service unit in `/etc/systemd/system/`. Create
@@ -22,7 +23,6 @@ Never commit or print them.
 | Setting | Purpose |
 | --- | --- |
 | `MIZIZI_RECORDING_RESEARCH_POLICY_FILE` | Absolute path to the approved, readable policy JSON |
-| `MIZIZI_SUPABASE_CLI` | Absolute path to the pinned CLI |
 | `SUPABASE_ACCESS_TOKEN` | Scoped management authority for the existing JIT protocol |
 | `MIZIZI_WORKER_SERVICE_ROLE_KEY` | Server-only Supabase RPC authority |
 | `APPLE_MUSIC_PRIVATE_KEY`, `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` | Required when Apple Music is enabled |
@@ -33,8 +33,10 @@ discovery URLs and current permission references. Its permissions expire.
 The service user must be able to read the policy file. Do not infer approval
 from search results or use a test policy in production.
 
-Initialize the worker's writable state directory with `supabase init` as
-the service user before starting it. The service uses that directory for
+Initialize the worker's writable state directory with the pinned CLI as
+the service user before starting it. Install the CLI there with
+`npm install --no-save --package-lock=false supabase@2.108.0`.
+The service runs npm in offline mode and uses this local installation for
 Supabase linking. Verify the policy digest without loading credentials.
 
 ```bash

@@ -1,5 +1,7 @@
 /** Lightsail worker. No GitHub credentials or Actions runtime is required. */
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { parsePolicy, sha, obj } from "./recording-research-sources-v1";
 import { runRecordingAdminDispatch } from "./run-recording-admin-dispatch-v1";
 import { pollRecordingRequests } from "./recording-server-poll-v1";
@@ -30,8 +32,12 @@ async function main() {
   }
   if (args.length) throw new Error("MIZIZI_SERVER_ARGUMENTS_INVALID");
   if (env.CI || env.GITHUB_ACTIONS || !env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE ||
-      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN || !env.MIZIZI_SUPABASE_CLI)
+      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN ||
+      env.npm_config_offline !== "true")
     throw new Error("MIZIZI_SERVER_AUTHORITY_REQUIRED");
+  const cli = resolve("node_modules/.bin/supabase");
+  if (execFileSync(cli, ["--version"], {encoding:"utf8"}).trim() !== "2.108.0")
+    throw new Error("MIZIZI_SERVER_PINNED_CLI_REQUIRED");
   const raw = await readFile(env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE, "utf8");
   const policy = parsePolicy(JSON.parse(raw));
   if (policy.webMode !== "direct_v1" || env.MIZIZI_RESEARCH_RETAINED_ONLY === "1")

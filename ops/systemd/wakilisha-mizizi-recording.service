@@ -10,6 +10,8 @@ Group=wakilisha-mizizi
 EnvironmentFile=/etc/wakilisha-mizizi/worker.env
 Environment=HOME=/var/lib/wakilisha-mizizi
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=npm_config_offline=true
+Environment=npm_config_update_notifier=false
 WorkingDirectory=/var/lib/wakilisha-mizizi
 StateDirectory=wakilisha-mizizi
 CacheDirectory=wakilisha-mizizi
