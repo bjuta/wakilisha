@@ -905,8 +905,10 @@ select not pg_has_role('mizizi_worker_a','mizizi_executor','MEMBER')
    and not has_table_privilege('mizizi_worker_a','mizizi_private.cases','SELECT,INSERT,UPDATE,DELETE')
    and not has_function_privilege('mizizi_worker_a','mizizi_private.issue_recording_isrc_grant_v1(uuid,text)','EXECUTE')
    and not has_function_privilege('mizizi_worker_b','mizizi_private.close_stewardship_authority_window_v1(text,uuid,text)','EXECUTE')
-   and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
-   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE') as scoped_grants
+   and not has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
+   and not has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE')
+   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE') as scoped_grants
 \gset
 \if :scoped_grants
 \else
