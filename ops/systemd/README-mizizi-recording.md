@@ -17,13 +17,21 @@ release must be root-owned and read-only to that user.
 
 Place the service unit in `/etc/systemd/system/`. Create
 `/etc/wakilisha-mizizi/worker.env` with root-only access and the following
-settings. Supply credentials through the existing production secret authority.
+settings. Supply the two bootstrap credentials through the existing production secret authority.
+Provider credentials are managed in Admin → Settings → Integrations → MIZIZI
+provider credentials. Brave is stored in Vault. Anthropic, Apple Music
+and Spotify use the existing shared platform provider settings. The worker
+retrieves its allowed provider credentials server-side for each dispatch.
+Anthropic is stored for authorized Anthropic workflows and is not used for
+Brave discovery. The worker still requires its service-role key and
+SUPABASE_ACCESS_TOKEN in the root-owned environment file. The provider
+credential endpoint must be deployed before starting the worker.
 Never commit or print them.
 
 | Setting | Purpose |
 | --- | --- |
 | `MIZIZI_RECORDING_RESEARCH_POLICY_FILE` | Absolute path to the approved, readable policy JSON |
-| `MIZIZI_BRAVE_SEARCH_API_KEY` | Brave Search discovery subscription token |
+| `MIZIZI_BRAVE_SEARCH_API_KEY` | Managed in Admin Settings |
 | `SUPABASE_ACCESS_TOKEN` | Scoped management authority for the existing JIT protocol |
 | `MIZIZI_WORKER_SERVICE_ROLE_KEY` | Server-only Supabase RPC authority |
 | `APPLE_MUSIC_PRIVATE_KEY`, `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID` | Required when Apple Music is enabled |
