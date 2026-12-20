@@ -79,11 +79,18 @@ const input = fs.readFileSync(
 let result;
 
 if (normalize) {
-  result = replacePostgrestVersion(
-    input,
-    "__WAKILISHA_RUNTIME_POSTGREST__",
-    inputPath,
-  );
+  const matches = [...input.matchAll(/PostgrestVersion:\s*"([^"]+)"/g)];
+  if (matches.length > 1) {
+    fail(`${inputPath} contains multiple PostgREST version fields.`);
+  }
+  if (matches.length === 0) {
+    result = input;
+  } else {
+    // Older pinned generators omit this runtime-only block entirely.
+    const block = /(?:^[ \t]*\/\/ Allows to automatically instantiate createClient with right options\r?\n[ \t]*\/\/ instead of createClient[^\r\n]*\r?\n)?^[ \t]*__InternalSupabase:\s*\{\s*PostgrestVersion:\s*"[^"]+"\s*\}[ \t]*\r?\n/gm;
+    result = input.replace(block, "");
+    if (result === input) fail(`${inputPath} has an unrecognized PostgREST metadata block.`);
+  }
 } else {
   if (
     !runtimeSourcePath ||
