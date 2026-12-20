@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { MiziziProviderCredentials } from "./MiziziProviderCredentials";
 import { WkIcon } from "@/components/design-system/Icon";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { getIntegrationSettings, saveDomainSettings } from "@/services/adminSettings/settingsStore";
@@ -224,6 +225,8 @@ export default function AdminSettingsIntegrations() {
           Platform-level provider credentials. Each provider exposes the exact fields required by its WAKILISHA runtime function.
         </p>
       </div>
+
+      <MiziziProviderCredentials />
 
       <WkSurface className="p-5">
         <h2 className="mb-3 text-[14px] font-bold text-[var(--wk-text)]">Runtime API Mode</h2>

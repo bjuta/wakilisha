@@ -11,6 +11,11 @@ on:
       - "scripts/registry/agents/mizizi/runtime/run-recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
       - "test/registry/mizizi-recording-*.test.ts"
+      - "test/registry/mizizi-provider-credentials.test.ts"
+      - "supabase/functions/mizizi-provider-credentials/**"
+      - "supabase/functions/_shared/mizizi-provider-credentials.ts"
+      - "src/pages/admin/settings/integrations/MiziziProviderCredentials.tsx"
+      - "src/pages/admin/settings/integrations/page.tsx"
       - "test/registry/mizizi-research-worker-cycle.test.ts"
       - "supabase/migrations/20261217214923_mizizi_recording_research_evidence_v1.sql"
       - "supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
@@ -51,6 +56,7 @@ jobs:
         run: |
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
+            test/registry/mizizi-provider-credentials.test.ts \
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
             test/registry/mizizi-recording-apple-music-pilot.test.ts

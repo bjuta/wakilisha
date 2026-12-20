@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { parsePolicy, sha, obj } from "./recording-research-sources-v1";
 import { runRecordingAdminDispatch } from "./run-recording-admin-dispatch-v1";
 import { pollRecordingRequests } from "./recording-server-poll-v1";
+import { loadRecordingProviderCredentials, applyRecordingProviderCredentials } from "./recording-provider-credentials-v1";
 
 const origin = "https://pgzizndxdyhqmtyywjmt.supabase.co";
 const env = process.env;
@@ -32,7 +33,7 @@ async function main() {
   }
   if (args.length) throw new Error("MIZIZI_SERVER_ARGUMENTS_INVALID");
   if (env.CI || env.GITHUB_ACTIONS || !env.MIZIZI_RECORDING_RESEARCH_POLICY_FILE ||
-      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN || !env.MIZIZI_BRAVE_SEARCH_API_KEY ||
+      !env.MIZIZI_WORKER_SERVICE_ROLE_KEY || !env.SUPABASE_ACCESS_TOKEN ||
       env.npm_config_offline !== "true")
     throw new Error("MIZIZI_SERVER_AUTHORITY_REQUIRED");
   const cli = resolve("node_modules/.bin/supabase");
@@ -43,7 +44,6 @@ async function main() {
   if (policy.webMode !== "brave_v1" || env.MIZIZI_RESEARCH_RETAINED_ONLY === "1")
     throw new Error("MIZIZI_SERVER_BRAVE_POLICY_REQUIRED");
   const service = env.MIZIZI_WORKER_SERVICE_ROLE_KEY;
-  const workerEnv = {...env, MIZIZI_RECORDING_RESEARCH_POLICY_JSON:raw};
   const policyHash = sha(policy);
   const retryAfter = new Map<string, number>();
   const list = async (excluded: string[]) => {
@@ -62,6 +62,8 @@ async function main() {
         onHeld:(id,code) => console.error("MIZIZI_SERVER_REQUEST_HELD=" + id + " " + code),
         run:async id => {
           if (stop.signal.aborted) throw new Error("MIZIZI_SERVER_STOPPING");
+          const credentials = await loadRecordingProviderCredentials(origin, service);
+          const workerEnv = {...applyRecordingProviderCredentials(env, credentials), MIZIZI_RECORDING_RESEARCH_POLICY_JSON:raw};
           await runRecordingAdminDispatch(id, workerEnv, () => stop.signal.aborted);
         }});
       if (status !== "idle") console.log("MIZIZI_SERVER_POLL=" + status);
