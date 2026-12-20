@@ -135,6 +135,20 @@ describe("database types runtime metadata contract", () => {
         "utf8",
       ),
     );
+    // Generated formatting and quoted property names do not change the schema.
+    fs.writeFileSync(second, sampleTypes("14.5").replace(
+      "Row: { id: string }", '"Row": { "id": string }',
+    ));
+    expect(runHelper(["--input", second, "--normalize", "--output", secondNormalized]).status).toBe(0);
+    expect(fs.readFileSync(firstNormalized, "utf8")).toBe(fs.readFileSync(secondNormalized, "utf8"));
+
+    // Pinned generators can omit the runtime metadata block.
+    fs.writeFileSync(second, sampleTypes("14.5").replace(
+      /  __InternalSupabase: \{\n    PostgrestVersion: "14\.5"\n  \}\n/,
+      "",
+    ));
+    expect(runHelper(["--input", second, "--normalize", "--output", secondNormalized]).status).toBe(0);
+    expect(fs.readFileSync(firstNormalized, "utf8")).toBe(fs.readFileSync(secondNormalized, "utf8"));
   });
 
   it("still detects a real generated schema difference after normalization", () => {
