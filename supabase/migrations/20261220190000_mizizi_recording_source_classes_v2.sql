@@ -493,5 +493,5 @@ end $$;
 -- The worker cannot bypass the class policy through the legacy entry point.
 revoke execute on function mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)
  from mizizi_worker_a,mizizi_worker_b;
-grant execute on function mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text) to mizizi_worker_a,mizizi_worker_b;
+grant execute on function mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text) to mizizi_executor,mizizi_worker_a,mizizi_worker_b;
 commit;

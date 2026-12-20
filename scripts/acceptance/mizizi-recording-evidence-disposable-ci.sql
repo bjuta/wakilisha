@@ -749,15 +749,12 @@ select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fix
 -- Exercise the same grant and verifier in a savepoint; retain the original
 -- v1 fixture below for its independent regression checks.
 savepoint class_policy_test;
-select (mizizi_private.recording_isrc_assessment_v2(:'job'::uuid,'fixture-worker',:'class_policy')->>'disposition')='corroborated' as class_ok
-\gset
-\if :class_ok
-\else
- select 1/0;
-\endif
 select mizizi_private.admit_recording_isrc_knowledge_v2(:'job'::uuid,'fixture-worker',:'class_policy') as class_admitted
 \gset
+reset session authorization;
 select (:'class_admitted'::jsonb->>'status')='admitted' and
+ (select claim_payload#>>'{assessment,disposition}' from platform_private.registry_evidence_assertions
+   where id=(:'class_admitted'::jsonb->>'decisionId')::uuid)='corroborated' and
  mizizi_private.recording_isrc_decision_current_v1(
   mizizi_private.recording_research_job_subject_v1(:'job'::uuid,'fixture-worker'),
   (:'class_admitted'::jsonb->>'decisionId')::uuid) as class_current
@@ -768,6 +765,7 @@ select (:'class_admitted'::jsonb->>'status')='admitted' and
 \endif
 rollback to savepoint class_policy_test;
 release savepoint class_policy_test;
+set session authorization mizizi_executor;
 \echo RECORDING_SOURCE_CLASSES=PASS
 select mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker') as admitted
 \gset
