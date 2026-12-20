@@ -144,7 +144,7 @@ describe("next_step_recommender suggestion mapping", () => {
 });
 
 describe("provider stays server-side", () => {
-  it("limits provider references to the Admin credential configuration surface", () => {
+  it("no file under src/ references the provider or its key", () => {
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -153,11 +153,7 @@ describe("provider stays server-side", () => {
           walk(full);
         } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) {
           const content = fs.readFileSync(full, "utf8");
-          if (/anthropic/i.test(content)) {
-            const settings = path.resolve(__dirname, "../../src/pages/admin/settings/integrations/MiziziProviderCredentials.tsx");
-            if (full !== settings || /api\.anthropic\.com|localStorage|sessionStorage|import\.meta\.env/i.test(content) ||
-                !content.includes('functions.invoke("mizizi-provider-credentials"')) offenders.push(full);
-          }
+          if (/anthropic/i.test(content)) offenders.push(full);
         }
       }
     };

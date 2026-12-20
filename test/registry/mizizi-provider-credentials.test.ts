@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  MIZIZI_CREDENTIALS, isMiziziCredential, isSharedMiziziCredential, validMiziziCredentialValue,
+  MIZIZI_CREDENTIALS, MIZIZI_PROVIDER_SETTINGS, isMiziziCredential, isSharedMiziziCredential, validMiziziCredentialValue,
 } from "../../supabase/functions/_shared/mizizi-provider-credentials";
 import {
   recordingProviderCredentials, applyRecordingProviderCredentials, loadRecordingProviderCredentials,
@@ -9,6 +9,8 @@ import {
 describe("MIZIZI provider credential boundary", () => {
   it("only permits provider keys and keeps shared provider ownership", () => {
     expect(Object.keys(MIZIZI_CREDENTIALS)).toHaveLength(7);
+    expect(MIZIZI_PROVIDER_SETTINGS.flatMap(group=>group.fields.map(field=>field.key)).sort())
+      .toEqual(Object.keys(MIZIZI_CREDENTIALS).sort());
     expect(isMiziziCredential("MIZIZI_BRAVE_SEARCH_API_KEY")).toBe(true);
     expect(isMiziziCredential("ANTHROPIC_API_KEY")).toBe(true);
     expect(isSharedMiziziCredential("APPLE_MUSIC_PRIVATE_KEY")).toBe(true);

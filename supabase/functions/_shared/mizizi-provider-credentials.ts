@@ -24,3 +24,22 @@ export function validMiziziCredentialValue(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= 16384 &&
     !value.includes(String.fromCharCode(0));
 }
+
+/** Display metadata only. Credential values are never part of this manifest. */
+export const MIZIZI_PROVIDER_SETTINGS = [
+  {title:"Brave Search",description:"Open-web discovery for MIZIZI research.",fields:[
+    {key:"MIZIZI_BRAVE_SEARCH_API_KEY",label:"Brave Search API key",secret:true,file:false},
+  ]},
+  {title:"Anthropic",description:"Shared Claude API credential for authorized workflows. Brave remains the discovery provider.",fields:[
+    {key:"ANTHROPIC_API_KEY",label:"Anthropic API key",secret:true,file:false},
+  ]},
+  {title:"Apple Music",description:"Shared platform credentials for recording research and Apple Music.",fields:[
+    {key:"APPLE_MUSIC_TEAM_ID",label:"Apple Team ID",secret:false,file:false},
+    {key:"APPLE_MUSIC_KEY_ID",label:"Apple Key ID",secret:false,file:false},
+    {key:"APPLE_MUSIC_PRIVATE_KEY",label:"Apple .p8 private key",secret:true,file:true},
+  ]},
+  {title:"Spotify",description:"Shared platform credentials for recording research and Spotify.",fields:[
+    {key:"SPOTIFY_CLIENT_ID",label:"Spotify Client ID",secret:false,file:false},
+    {key:"SPOTIFY_CLIENT_SECRET",label:"Spotify Client Secret",secret:true,file:false},
+  ]},
+] as const;

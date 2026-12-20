@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 import postgres from "npm:postgres@3.4.5";
 import {
-  MIZIZI_VAULT_CREDENTIALS, MIZIZI_SHARED_CREDENTIALS, MIZIZI_CREDENTIALS,
+  MIZIZI_VAULT_CREDENTIALS, MIZIZI_SHARED_CREDENTIALS, MIZIZI_CREDENTIALS, MIZIZI_PROVIDER_SETTINGS,
   isMiziziCredential, isSharedMiziziCredential, validMiziziCredentialValue,
 } from "../_shared/mizizi-provider-credentials.ts";
 
@@ -103,7 +103,7 @@ Deno.serve(async req => {
         const row = shared.find(r=>r.setting_key===name);
         status[key]={configured:!!row,updatedAt:row?.updated_at??null};
       }
-      return reply(200,{status});
+      return reply(200,{status,providers:MIZIZI_PROVIDER_SETTINGS});
     }
     if (!isMiziziCredential(body.key)) return reply(400,{error:"Unknown credential"});
     const key = body.key;
