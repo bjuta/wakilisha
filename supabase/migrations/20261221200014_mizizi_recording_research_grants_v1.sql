@@ -27,7 +27,9 @@ create table mizizi_private.recording_research_grant_requests_v1 (
  grant_id uuid primary key references mizizi_private.recording_research_grants_v1(id),
  requested_by uuid not null,
  requested_at timestamptz not null default clock_timestamp(),
- cohort jsonb
+ cohort jsonb,
+ knowledge_at timestamptz,
+ knowledge_result jsonb
 );
 create table mizizi_private.recording_research_grant_jobs_v1 (
  job_id uuid primary key references platform_private.jobs(id),
@@ -63,7 +65,7 @@ begin
   'approvedBy',g.approved_by,'approvedAt',g.approved_at,'reason',g.reason,
   'state',case when r.grant_id is not null then 'revoked' when g.expires_at<=now() then 'expired' else 'active' end,
   'revokedAt',r.revoked_at,'revokedBy',r.revoked_by,'revokeReason',r.reason,
-  'requestedAt',q.requested_at,'cohort',q.cohort,
+  'requestedAt',q.requested_at,'cohort',q.cohort,'knowledgeResult',q.knowledge_result,
   'progress',coalesce((select jsonb_object_agg(z.status,z.n) from (
     select j.status,count(*) n from mizizi_private.recording_research_grant_jobs_v1 b
     join platform_private.jobs j on j.id=b.job_id where b.grant_id=g.id group by j.status
@@ -275,6 +277,10 @@ begin
   or not exists(select 1 from mizizi_private.recording_research_grant_requests_v1 q where q.grant_id=g.id)
  then raise exception 'Research grant inactive or policy changed' using errcode='55000'; end if;
  perform mizizi_private.assert_recording_admin_actor_v1(g.approved_by,g.approved_session,'steward',false);
+ select q.cohort into result from mizizi_private.recording_research_grant_requests_v1 q where q.grant_id=g.id;
+ if result is not null then
+  return query select value from jsonb_array_elements(result); return;
+ end if;
  select id into strict w from mizizi_private.workspaces where workspace_key='wakilisha-internal'
   and workspace_kind='internal' and status='active';
  for t in select value from jsonb_array_elements(g.targets) loop
@@ -312,7 +318,7 @@ begin
  join mizizi_private.recording_research_grants_v1 g on g.id=q.grant_id
  where mizizi_private.recording_research_grant_active_v1(g.id)
  and not(g.id=any(coalesce(p_excluded,'{}'::uuid[])))
- and (q.cohort is null or exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+ and (q.knowledge_at is null or q.cohort is null or exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
    join platform_private.jobs j on j.id=b.job_id where b.grant_id=g.id and j.status in ('queued','running','retry_wait')))
  order by q.requested_at limit 100;
 end $$;
@@ -512,6 +518,9 @@ begin
    end if;
   end if;
  end loop;
+ update mizizi_private.recording_research_grant_requests_v1
+ set knowledge_at=clock_timestamp(),knowledge_result=jsonb_build_object('isrc',n_isrc,'duration',n_duration)
+ where grant_id=p_grant;
  return jsonb_build_object('isrc',n_isrc,'duration',n_duration);
 end $$;
 revoke all on function mizizi_private.admit_recording_research_grant_knowledge_v1(uuid)

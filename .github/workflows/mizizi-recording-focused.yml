@@ -300,6 +300,7 @@ jobs:
           ledger 320
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$GRANT_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/grant.types.ts"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.capture_types }}" = "true" ]; then
             ARTIFACT="$RUNNER_TEMP/wk-recording-grant-schema"
             mkdir -p "$ARTIFACT"
@@ -307,6 +308,8 @@ jobs:
             printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$(sha256sum "$GRANT_M" | cut -d' ' -f1)" "types_sha256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)" > "$ARTIFACT/replay.txt"
           else
             if ! cmp -s src/types/database.types.ts "$CAPTURE/grant.types.ts"; then
+              diff -u src/types/database.types.ts "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
+              head -120 "$CAPTURE/types.diff"
               python3 - "$CAPTURE/grant.types.ts" <<'PYT'
           import sys
           s=open(sys.argv[1]).read()

@@ -29,9 +29,9 @@ export async function runRecordingGrantDispatchV1(id:string,env:NodeJS.ProcessEn
    const pending=result.results.filter(r=>["queued","running","retry_wait"].includes(String(r.status))).length;
    console.log("MIZIZI_GRANT_PROGRESS="+JSON.stringify({grantId:id,total:cohort.length,pending}));
    if(!pending){
-    if(result.results.some(r=>r.status!=="succeeded"))throw new Error("MIZIZI_GRANT_COMPLETED_WITH_HOLDS");
     const knowledge=await query("select mizizi_private.admit_recording_research_grant_knowledge_v1($1::uuid) as result",[id]);
     console.log("MIZIZI_GRANT_KNOWLEDGE="+JSON.stringify(knowledge.rows[0]?.result));
+    if(result.results.some(r=>r.status!=="succeeded"))throw new Error("MIZIZI_GRANT_COMPLETED_WITH_HOLDS");
     console.log("MIZIZI_GRANT_RESEARCH=PASS");return;
    }
    if(!result.workerCycles)throw new Error("MIZIZI_GRANT_RESEARCH_HELD");
