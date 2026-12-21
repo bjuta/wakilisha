@@ -1,4 +1,4 @@
-import { directUrl, extractDirectCredits, fetchPublicPage, parseRobots, robotsAllows, type WebTransport } from "./recording-direct-web-v1";
+import { directUrl, researchPageUrl, linkedResearchPages, extractDirectCredits, fetchPublicPage, parseRobots, robotsAllows, type WebTransport } from "./recording-direct-web-v1";
 import type { Candidate, ResearchIO, ResearchSubject } from "./recording-research-sources-v1";
 
 const ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
@@ -14,8 +14,8 @@ const search: Search = async (url, key) => {
   return response.json();
 };
 
-// Search results are leads. Only an authorized publisher's original page can
-// supply factual evidence. Search itself is open to the wider web.
+// Search results are leads. The directory prioritizes discovery without
+// restricting research to previously classified publishers.
 export async function researchBraveWeb(
   subject: ResearchSubject, io: ResearchIO,
   options: { domains: readonly string[]; agent: string; maxRequests: number; key?: string },
@@ -38,10 +38,13 @@ export async function researchBraveWeb(
   }) as { web?: { results?: { url?: unknown }[] } };
   if (!body || !Array.isArray(body.web?.results)) throw new Error(UNAVAILABLE);
   const rows = body.web.results.slice(0, 10);
+  const directory = (u:URL) => Boolean(directUrl(u.href,options.domains));
   const targets = [...new Set(rows.flatMap(row => {
-    const parsed = typeof row?.url === "string" ? directUrl(row.url, options.domains) : null;
+    const parsed = typeof row?.url === "string" ? researchPageUrl(row.url) : null;
     return parsed ? [parsed.href] : [];
-  }))];
+  }))].sort((a,b)=>Number(directory(new URL(b)))-Number(directory(new URL(a))));
+  const queue = targets.map(href=>({href,depth:0}));
+  const visited = new Set<string>();
   const rules = new Map<string, ReturnType<typeof parseRobots> | null>();
   const lastRead = new Map<string, number>();
   const found: Candidate[] = [];
@@ -55,9 +58,12 @@ export async function researchBraveWeb(
       try { return await transport(u, options.agent); } catch { return null; }
     }) as Promise<Awaited<ReturnType<WebTransport>> | null>;
   };
-  for (const target of targets) {
+  while (queue.length) {
     if (requests >= options.maxRequests) break;
-    const page = new URL(target);
+    const target=queue.shift()!;
+    if(visited.has(target.href))continue;
+    visited.add(target.href);
+    const page = new URL(target.href);
     if (!rules.has(page.hostname)) {
       const robots = await read(new URL("/robots.txt", page));
       rules.set(page.hostname, robots && [404, 410].includes(robots.status)
@@ -66,15 +72,19 @@ export async function researchBraveWeb(
           ? parseRobots(robots.body, options.agent) : null);
     }
     const rule = rules.get(page.hostname);
-    // This bounded adapter makes at most one page request per host. Avoid
-    // exceeding a publisher's declared crawl delay by skipping delayed hosts.
+    // Respect each host's crawl delay and the shared request budget.
     if (!rule || rule.delay > 15000 || !robotsAllows(rule, page)) continue;
     const original = await read(page, rule.delay);
     if (original?.status === 200 && ["text/html", "application/xhtml+xml"].includes(original.contentType)) {
       readablePages++;
       found.push(...extractDirectCredits(subject, original, page));
+      if(target.depth===0){
+        const linked=linkedResearchPages(subject,original,page).slice(0,10)
+          .filter(u=>!visited.has(u.href));
+        queue.unshift(...linked.map(u=>({href:u.href,depth:1})));
+      }
     }
-    if (found.length >= 3) break;
+    if (new Set(found.map(c=>c.objectId)).size >= 3) break;
   }
   if (targets.length && !readablePages) throw new Error(UNAVAILABLE);
   return [...new Map(found.map(c => [c.objectId, c])).values()].slice(0, 3);

@@ -117,6 +117,24 @@ function links(page:WebPage):{url:string;label:string}[]{
  }
  return out;
 }
+// Discovery can reach sources outside the directory. Transport still validates
+// public DNS, HTTPS, robots and request limits for every page.
+export function researchPageUrl(raw:string,base?:URL):URL|null{
+ try {
+  const u=new URL(raw,base);
+  return directUrl(u.href,[u.hostname]);
+ }catch{return null;}
+}
+
+// Follow only relevant citations from an already read page, one hop from search.
+export function linkedResearchPages(s:ResearchSubject,page:WebPage,base:URL):URL[]{
+ return links(page).flatMap(l=>{
+  const u=researchPageUrl(l.url,base);
+  if(!u||u.href===base.href)return [];
+  let path:string;try{path=decodeURIComponent(u.pathname).replace(/[-_]/g," ");}catch{return [];}
+  return phrase(l.label+" "+path,s.title)?[u]:[];
+ });
+}
 export function extractDirectCredits(s:ResearchSubject,page:WebPage,url:URL):Candidate[]{
  if(!["text/html","application/xhtml+xml"].includes(page.contentType)||page.status!==200)return [];
  const headings:string[]=[],blocks:string[]=[];
