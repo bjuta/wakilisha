@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { createRegistryPool } from "../../../phase1-db";
-import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
+import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
 import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
  type Candidate,type RecordingResearchPolicy,type ResearchSubject,type ResearchIO,type Provider } from "./recording-research-sources-v1";
 
@@ -18,7 +18,7 @@ const list=(v:unknown)=>Array.isArray(v)?v.map(obj):[];
 const one=(x:Awaited<ReturnType<Query>>)=>{if(x.rowCount!==1||x.rows.length!==1)throw new Error("MIZIZI_RESEARCH_EXPECTED_RECEIPT");return obj(x.rows[0].result);};
 const scalar=(x:Awaited<ReturnType<Query>>)=>{if(x.rowCount!==1||x.rows.length!==1)throw new Error("MIZIZI_RESEARCH_EXPECTED_RECEIPT");return x.rows[0].result;};
 const READ="select mizizi_private.read_recording_research_job_v1($1::uuid,$2::text) as result";
-const WRITE="select mizizi_private.record_recording_research_observation_v1($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text,$7::jsonb,$8::text,$9::text,$10::timestamptz) as result";
+const WRITE="select mizizi_private.record_recording_research_observation_v1($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text,$7::jsonb,$8::text) as result";
 const ATTEMPT="select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)";
 const RESERVE="select mizizi_private.reserve_recording_research_requests_v1($1::uuid,$2::text,$3::int) as result";
 const VERIFY="select mizizi_private.verify_recording_research_sources_v1($1::uuid,$2::text,$3::uuid[]) as result";
@@ -71,7 +71,6 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    for(const provider of RESEARCH_PROVIDERS){
     const allowed=policy.sources[provider];
     if(!allowed){await query(ATTEMPT,[job.jobId,workerId,provider,"not_authorized",0,0]);continue;}
-    if(Date.parse(allowed.validUntil)<=Date.now())throw new Error("MIZIZI_RESEARCH_PERMISSION_EXPIRED");
     if(["observed","no_evidence","unavailable"].includes(String(statusOf(existing[provider]))))continue;
     // Retry reuses current persisted source evidence; a completed source with
     // no observations also stays completed, rather than repeating network I/O.
@@ -93,7 +92,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
     let actual=0;
     const io:ResearchIO=async(units,task)=>{
-     if(Date.now()>=Date.parse(allowed.validUntil)||Date.now()+15000>=Date.parse(job.leaseExpiresAt))throw new Error("MIZIZI_RESEARCH_LEASE_OR_PERMISSION_EXPIRED");
+     if(Date.now()+15000>=Date.parse(job.leaseExpiresAt))throw new Error("MIZIZI_RESEARCH_LEASE_EXPIRED");
      if(env.MIZIZI_RESEARCH_RETAINED_ONLY==="1")throw new Error("MIZIZI_RESEARCH_RETAINED_ONLY_NETWORK_DENIED");
      const result=scalar(await query(RESERVE,[job.jobId,workerId,units]));
      if(typeof result!=="number"||result<units||result>20)throw new Error("MIZIZI_RESEARCH_BUDGET_UNCONFIRMED");
@@ -107,7 +106,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      catch(error){
       const code=error instanceof Error?error.message:"";
       // Report confirmed provider unavailability, not fictional absence of facts.
-      // Do not downgrade permission, budget, identity or evidence-write failures.
+      // Do not downgrade budget, identity or evidence-write failures.
       if(provider==="musicbrainz"&&actual>0&&/^MIZIZI_SOURCE_HTTP_(429|503)$/.test(code)){
        musicbrainzUnavailable=true;
        await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",actual,0]);
@@ -133,7 +132,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
        });
        const c=conflict?{...original,standing:"conflict" as const}:original;
        if(c.provider!==provider)throw new Error("MIZIZI_RESEARCH_PROVIDER_DRIFT");
-       const evidenceId=scalar(await query(WRITE,[job.jobId,workerId,c.provider,c.objectId,c.sourceRef,c.payloadSha,JSON.stringify(c.fields),c.standing,allowed.permissionRef,allowed.validUntil]));
+       const evidenceId=scalar(await query(WRITE,[job.jobId,workerId,c.provider,c.objectId,c.sourceRef,c.payloadSha,JSON.stringify(c.fields),c.standing]));
        if(typeof evidenceId!=="string"||!UUID.test(evidenceId))throw new Error("MIZIZI_RESEARCH_WRITE_UNCONFIRMED");
        sourceRefs.add(evidenceId);
        if(c.standing==="candidate"){
@@ -145,7 +144,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
       await query("commit",[]);
      }catch(error){await query("rollback",[]).catch(()=>{});throw error;}
     }catch(error){
-     // Configuration/permission errors are not fabricated source absence.
+     // Configuration errors are not fabricated source absence.
      // Completion is withheld while an authorized source failed. Lease retry
      // resumes from persisted source outcomes and consumed request budget.
      const code=error instanceof Error&&/^MIZIZI_[A-Z0-9_]+$/.test(error.message)?error.message:"UNCONFIRMED";
@@ -173,10 +172,10 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     status:sourceRefs.size?"evidence_recorded" as const:"insufficient_evidence" as const,sourceReferences:[...sourceRefs],
     ...(admissionDecisionId?{admissionDecisionId}:{})};
   },
-  async verifySources(job:ResearchJobV1,refs:readonly string[]):Promise<readonly VerifiedResearchSourceV1[]>{
+  async verifySources(job:ResearchJobV1,refs:readonly string[]):Promise<readonly VerifiedRecordingResearchSourceV1[]>{
    await read(job);
    const result=await query(VERIFY,[job.jobId,workerId,refs]);
-   return result.rows.map(x=>obj(x.result) as VerifiedResearchSourceV1);
+   return result.rows.map(x=>obj(x.result) as VerifiedRecordingResearchSourceV1);
   }
  };
 }

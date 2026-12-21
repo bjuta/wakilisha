@@ -2,6 +2,7 @@ import { buildRedactedHeadquartersAuditV1 } from "@/services/miziziRedactedAudit
 import { useAdminUser } from "@/hooks/useAdminUser";
 import { useCallback, useEffect, useState } from "react";
 import { TextArea, TextField, Label } from "react-aria-components";
+import { WkDateTimePicker } from "@/components/design-system/primitives/DateTimePicker";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { WkZonedTimestamp } from "@/components/data-viz/WkZonedTimestamp";
@@ -39,6 +40,7 @@ function RecordingResearchReview({caseId}:{caseId:string}){
   const [open,setOpen]=useState(false);
   const [rows,setRows]=useState<readonly RecordingResearchObservation[]>([]);
   const [reason,setReason]=useState("");
+  const [displayExpiry,setDisplayExpiry]=useState("");
   const [notice,setNotice]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
   const load=useCallback(async()=>{try{setRows(await loadRecordingResearchObservations(caseId));setNotice(null);}
@@ -48,7 +50,7 @@ function RecordingResearchReview({caseId}:{caseId:string}){
     setBusy(true);
     try{
       await reviewRecordingResearchField({caseId,evidenceId:row.evidenceId,field,decision,reason,
-        validUntil:decision==="approve_display"?row.validUntil:null});
+        displayExpiresAt:decision==="approve_display"?new Date(displayExpiry).toISOString():null});
       setReason("");await load();setNotice("Research decision recorded.");
     }catch{setNotice("Decision not confirmed. Refresh and inspect the recorded state.");}
     finally{setBusy(false);}
@@ -65,9 +67,10 @@ function RecordingResearchReview({caseId}:{caseId:string}){
     <WkButton variant="ghost" className="wk-button-sm" disabled={busy} onClick={()=>setOpen(!open)}>{open?"Hide Research":"Review Retained Research"}</WkButton>
     {open?<section className="space-y-3" aria-label="Recording research review">
       <ReasonField value={reason} onChange={setReason} label="Review reason (verify the exact recording, fact and source)" />
+      <WkDateTimePicker label="Display approval expiry" value={displayExpiry} onChange={setDisplayExpiry} />
       {rows.length===0?<p className="text-[12px] text-wk-text-muted">No retained research observations found.</p>:null}
       {rows.map(row=><article key={row.evidenceId} className="space-y-2 rounded-xl border border-wk-border p-3">
-        <p className="text-[12px] font-semibold text-wk-text">{row.provider} · {row.standing}{row.current?"":" · Stale or expired"}</p>
+        <p className="text-[12px] font-semibold text-wk-text">{row.provider} · {row.standing}{row.current?"":" · Superseded"}</p>
         <p className="break-all text-[11px] text-wk-text-muted">Origin: {row.lineage} · Observed: {row.observedAt}</p>
         <p className="break-all text-[11px] text-wk-text-muted">Evidence: {row.fingerprint} · Payload: {row.payloadFingerprint}</p>
         <a href={row.sourceRef.startsWith("https://")?row.sourceRef:undefined} target="_blank" rel="noreferrer" className="break-all text-[12px] text-wk-brand">{row.sourceRef}</a>
@@ -77,7 +80,7 @@ function RecordingResearchReview({caseId}:{caseId:string}){
             <span className="text-[11px] text-wk-text-muted">Legitimacy: {row.legitimacyReviews[field]??"unreviewed"}</span>
             <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"} onClick={()=>void reviewEvidence(row,field,"approve_evidence")}>Approve Evidence</WkButton>
             <WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)} onClick={()=>void reviewEvidence(row,field,"reject_evidence")}>Reject Evidence</WkButton>
-            <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"||row.reviews.source==="revoke_source"} onClick={()=>void act(row,field,"approve_display")}>Approve Fact for Display</WkButton>
+            <WkButton variant="soft" className="wk-button-sm" disabled={busy||!actionReason(reason)||!row.current||row.standing!=="candidate"||row.reviews.source==="revoke_source"||!(Date.parse(displayExpiry)>Date.now())} onClick={()=>void act(row,field,"approve_display")}>Approve Fact for Display</WkButton>
             {row.reviews[field]==="approve_display"?<WkButton variant="ghost" className="wk-button-sm" disabled={busy||!actionReason(reason)} onClick={()=>void act(row,field,"revoke_display")}>Revoke Display</WkButton>:null}
           </div>:null}
         </div>)}

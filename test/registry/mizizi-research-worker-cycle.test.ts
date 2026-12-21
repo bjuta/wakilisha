@@ -4,6 +4,7 @@ import { planRecordingResearchV1, type RecordingAuthorityV1, type RecordingEvide
 import { describe, expect, it, vi } from "vitest";
 import {
   runResearchWorkerCycleV1,
+  isCurrentResearchSourceV1,
   type WorkerRpc,
   type ResearchJobV1,
   type VerifiedResearchSourceV1,
@@ -374,13 +375,13 @@ describe("Publisher domain matching",()=>{
 });
 
 describe("Integrated Recording research execution",()=>{
- const now=Date.now(),validUntil=new Date(now+86400000).toISOString();
- const policy=parsePolicy({sources:{web:{permissionRef:"reviewed-web-research-fixture",validUntil,allowedDomains:["example.test"]}},
-  webModel:"claude-test",musicbrainzUserAgent:""},now);
+ const now=Date.now();
+ const policy=parsePolicy({sources:{web:{allowedDomains:["example.test"]}},
+  webModel:"claude-test",musicbrainzUserAgent:""});
  const url="https://example.test/credits";
- const direct=parsePolicy({sources:{web:{permissionRef:"reviewed-web-research-fixture",validUntil,
+ const direct=parsePolicy({sources:{web:{
    allowedDomains:["example.test"],discoveryUrls:["https://example.test/index"]}},
-   webMode:"direct_v1",webUserAgent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)"},now);
+   webMode:"direct_v1",webUserAgent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)"});
  const subject={title:"Finale",artist:"Example Artist & Second Artist",leads:[],assertions:[]};
  const html=(body:string)=>({status:200,body,contentType:"text/html"});
  it("discovers original publisher pages from permitted indexes and retains only explicit matching factual credits",async()=>{
@@ -402,7 +403,7 @@ describe("Integrated Recording research execution",()=>{
   await expect(researchDirectWeb(subject,io,{domains:["example.test"],discoveryUrls:["https://example.test/index"],agent:direct.webUserAgent!,maxRequests:7},transport)).rejects.toThrow("MIZIZI_WEB_SOURCE_UNAVAILABLE");
   expect(transport).toHaveBeenCalledTimes(1);
   await expect(researchWeb(subject,io,policy,7)).rejects.toThrow("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
-  expect(()=>parsePolicy({sources:{web:{permissionRef:"test-approved-source",validUntil}},webModel:"claude-test"})).toThrow("DOMAINS_REQUIRED");
+  expect(()=>parsePolicy({sources:{web:{}},webModel:"claude-test"})).toThrow("DOMAINS_REQUIRED");
   expect(()=>parsePolicy({...direct,sources:{web:{...direct.sources.web,discoveryUrls:["https://other.test/index"]}}})).toThrow("DISCOVERY_REQUIRED");
   for(const ip of ["127.0.0.1","10.0.0.1","169.254.169.254","192.168.0.1","100.64.0.1","192.0.2.1","198.51.100.2","203.0.113.2"])expect(publicIPv4(ip)).toBe(false);
   expect(publicIPv4("8.8.8.8")).toBe(true);
@@ -415,8 +416,8 @@ describe("Integrated Recording research execution",()=>{
   await expect(researchDirectWeb(subject,async(_n,task)=>task(),{domains:["example.test"],discoveryUrls:["https://example.test/index"],agent:direct.webUserAgent!,maxRequests:7},transport)).rejects.toThrow("MIZIZI_WEB_SOURCE_UNAVAILABLE");
  },10000);
  it("records bounded provider outages without blocking available research or spending more on MusicBrainz",async()=>{
-  const admitted=parsePolicy({sources:{web:{permissionRef:"reviewed-web-research-fixture",validUntil,allowedDomains:["example.test"]},
-   musicbrainz:{permissionRef:"reviewed-musicbrainz-fixture",validUntil}},webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact"},now);
+  const admitted=parsePolicy({sources:{web:{allowedDomains:["example.test"]},
+   musicbrainz:{}},webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact"});
   const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
    attempt:2,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
   const attempts:unknown[][]=[];
@@ -476,7 +477,7 @@ describe("Integrated Recording research execution",()=>{
    if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
    if(sql.includes("record_recording_research_observation")){expect(args[2]).toBe("web");expect(JSON.parse(String(args[6]))).toEqual(candidate.fields);saved=true;return reply(evidenceId);}
    if(sql.includes("verify_recording_research_sources"))return reply({...verifiedSource,sourceId:evidenceId,sourceUseBasis:"research_observation",
-    subjectType:"recording",observationOnly:true,observedAt:new Date(now-1000).toISOString(),validUntil});
+    subjectType:"recording",observationOnly:true,observedAt:new Date(now-1000).toISOString()});
    if(sql.includes("batch_results"))return reply({jobId:JOB,status:doneBatch?"succeeded":"queued"});
    return {rows:[],rowCount:0};
   });
@@ -504,7 +505,7 @@ describe("Admin Recording dispatch uses existing bound job IDs",()=>{
    return {rows:[{result:{jobId:JOB,status:"queued"}}],rowCount:1};
   });
   const rpc:WorkerRpc=vi.fn(async()=>{throw new Error("No claim permitted");});
-  const policy={sources:{web:{permissionRef:"fixture",validUntil:"2099-01-01T00:00:00Z",allowedDomains:["example.com"],discoveryUrls:[]}},webMode:"direct_v1" as const,webUserAgent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)",musicbrainzUserAgent:""};
+  const policy={sources:{web:{allowedDomains:["example.com"],discoveryUrls:[]}},webMode:"direct_v1" as const,webUserAgent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)",musicbrainzUserAgent:""};
   const input={query,rpc,policy,limit:1,workerId:"recording:fixture",env:{}};
   const row={jobId:JOB,recordingId:CASE,editionId:"edition",rankingSha256:"b".repeat(64)};
   const result=await runAdmittedRecordingResearchBatch(input,[row],Date.now()+1000);
@@ -585,10 +586,25 @@ describe("Brave discovery for Recording research", () => {
       .rejects.toThrow("MIZIZI_WEB_SOURCE_UNAVAILABLE");
   });
   it("accepts a Brave policy without fixed discovery pages", () => {
-    const policy = parsePolicy({sources:{web:{permissionRef:"fixture-approved-publishers",
-      validUntil:new Date(Date.now()+86400000).toISOString(),allowedDomains:["example.test"]}},
+    const policy = parsePolicy({sources:{web:{allowedDomains:["example.test"]}},
       webMode:"brave_v1",webUserAgent:options.agent,musicbrainzUserAgent:""});
     expect(policy.webMode).toBe("brave_v1");
     expect(policy.sources.web?.discoveryUrls).toBeUndefined();
   });
+});
+
+
+describe("Recording research receipt provenance",()=>{
+ it("reuses a bound observation without access-reference or expiry metadata",()=>{
+  const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+    attempt:1,maxAttempts:3,leaseExpiresAt:new Date(NOW+300000).toISOString()};
+  const observation={sourceId:EVENT,caseId:CASE,workspaceId:WORKSPACE,sourceUseBasis:"research_observation",
+    subjectType:"recording",observationOnly:true,sourceOriginRef:"https://example.test/credit",
+    lineageKey:"origin:source-a",sourcePayloadFingerprint:"a".repeat(64),
+    observedAt:new Date(NOW-86400000*100).toISOString(),revokedAt:null};
+  expect(isCurrentResearchSourceV1(job,observation,NOW)).toBe(true);
+  expect(isCurrentResearchSourceV1(job,{...observation,revokedAt:new Date(NOW).toISOString()},NOW)).toBe(false);
+  expect(isCurrentResearchSourceV1(job,{...observation,subjectType:"track"},NOW)).toBe(false);
+  expect(isCurrentResearchSourceV1(job,{...observation,lineageKey:""},NOW)).toBe(false);
+ });
 });

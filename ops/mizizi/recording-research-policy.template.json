@@ -4,8 +4,6 @@
   "musicbrainzUserAgent": "",
   "sources": {
     "web": {
-      "permissionRef": null,
-      "validUntil": null,
       "allowedDomains": [
         "mpasho.co.ke",
         "kenyanvibe.com",

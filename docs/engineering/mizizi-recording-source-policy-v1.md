@@ -1,9 +1,8 @@
 # Recording source assessment
 
 The worker remains disabled until the policy, replay and deployment gates are
-accepted. Discovery, access permission, factual admission and publication are
-separate decisions. Brave can discover the open web. The existing page reader
-only fetches permitted domains after its robots checks. A search result is a
+accepted. Discovery, factual admission and publication are separate decisions. Brave can discover the open web. The page reader
+only fetches configured domains after its robots checks. A search result is a
 lead, never evidence of a claim.
 
 ## Source classes
@@ -59,6 +58,4 @@ and independence before use.
 
 Run the focused contracts and disposable unlinked Supabase replay, including
 the existing grant and verifier tests. Bind the actual successful replay to
-the migration and generated types before merging. Keep production research
-stopped until the policy is approved and the normal deployment process has
-completed. Do not place credentials in the policy or repository.
+the migration and generated types before merging. Keep production research stopped until the normal deployment process has completed. Do not place credentials in the policy or repository.

@@ -8,7 +8,7 @@ import { appleMusicCatalogSong, appleMusicCatalogSearch, parseAppleMusicSongV1 }
 export const RESEARCH_PROVIDERS = ["apple_music","spotify","musicbrainz","web"] as const;
 export type Provider = typeof RESEARCH_PROVIDERS[number];
 export type Fields = Record<string,string|number|boolean>;
-export type SourcePolicy = Readonly<{ permissionRef:string; validUntil:string; allowedDomains?:readonly string[]; discoveryUrls?:readonly string[] }>;
+export type SourcePolicy = Readonly<{ allowedDomains?:readonly string[]; discoveryUrls?:readonly string[] }>;
 export type IsrcEvidenceRule = Readonly<{
  sourceRef?:string; provider?:"apple_music"|"spotify"|"musicbrainz"; originGroup:string;
  sourceClass:"primary_authority"|"independent_reporting"|"lead";
@@ -133,18 +133,18 @@ export async function researchWeb(s:ResearchSubject,io:ResearchIO,policy:Recordi
   discoveryUrls:policy.sources.web?.discoveryUrls??[],agent:policy.webUserAgent,maxRequests});
 }
 
-export function parsePolicy(raw:unknown,now=Date.now()):RecordingResearchPolicy{
+export function parsePolicy(raw:unknown):RecordingResearchPolicy{
  const v=obj(raw),sources=obj(v.sources),result:Partial<Record<Provider,SourcePolicy>>={};
  for(const p of Object.keys(sources)){
   if(!RESEARCH_PROVIDERS.includes(p as Provider))throw new Error("MIZIZI_UNKNOWN_RESEARCH_SOURCE");
-  const entry=obj(sources[p]),validUntil=Date.parse(String(entry.validUntil)),ref=entry.permissionRef;
-  if(typeof ref!=="string"||ref.trim()!==ref||ref.length<12||ref.length>400||!Number.isFinite(validUntil)||validUntil<=now||validUntil>now+90*86400000)throw new Error("MIZIZI_RESEARCH_SOURCE_PERMISSION_REQUIRED");
+  const entry=obj(sources[p]);
+  if(Object.keys(entry).some(k=>k!=="allowedDomains"&&k!=="discoveryUrls"))throw new Error("MIZIZI_INVALID_RESEARCH_SOURCE_CONFIG");
   const domains=Array.isArray(entry.allowedDomains)?entry.allowedDomains:[];
   if(p==="web"&&(!domains.length||domains.length>100||domains.some(d=>typeof d!=="string"||!/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/.test(d))))throw new Error("MIZIZI_WEB_RESEARCH_DOMAINS_REQUIRED");
   const discovery=Array.isArray(entry.discoveryUrls)?entry.discoveryUrls:[];
   if(p==="web"&&v.webMode==="direct_v1"&&(!discovery.length||discovery.length>20||
     discovery.some(u=>typeof u!=="string"||!directUrl(u,domains as string[]))))throw new Error("MIZIZI_WEB_DISCOVERY_REQUIRED");
-  result[p as Provider]={permissionRef:ref,validUntil:new Date(validUntil).toISOString(),...(p==="web"?{allowedDomains:[...new Set(domains as string[])].sort(),
+  result[p as Provider]={...(p==="web"?{allowedDomains:[...new Set(domains as string[])].sort(),
     ...(v.webMode==="direct_v1"?{discoveryUrls:[...new Set(discovery as string[])].sort()}: {})}: {})};
  }
  if(!result.web)throw new Error("MIZIZI_WEB_RESEARCH_DOMAINS_REQUIRED");
