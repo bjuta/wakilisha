@@ -306,7 +306,7 @@ const CI_MARKERS = Object.freeze([
 ]);
 export const RECORDING_CHART_ANCHORED_MODE = "recording_chart_anchored_disposable_ci_v1";
 const RECORDING_CHART_ANCHORED_MIGRATION = "supabase/migrations/20261221154008_mizizi_recording_chart_anchored_isrc_v1.sql";
-const RECORDING_CHART_ANCHORED_SHA = "a4d0fa5937014ea17bff7c0dd1a1680d73038a2c85c774cc8c98dfefd95c9b98";
+const RECORDING_CHART_ANCHORED_SHA = "e90f6d92352671ae45ad16c648bb583052efa40fd298ccfd61dd0ae20cf89ffd";
 export const RECORDING_CHART_ANCHORED_MARKERS = Object.freeze([
   "WK_RECORDING_EXACT_LEDGER=316",
   "WK_RECORDING_EXACT_LEDGER=317",

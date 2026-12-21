@@ -325,7 +325,7 @@ begin
  select * into strict b from mizizi_private.recording_admin_dispatches_v1
   where id='4df6e46e-a513-4df7-814d-f7fae4e4ef23' and policy_sha='9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011'
    and admitted_at is not null for share;
- if jsonb_array_length(b.cohort)<>100 or (select count(distinct x->>'jobId') from jsonb_array_elements(b.cohort) x)<>100 or (select count(distinct x->>'recordingId') from jsonb_array_elements(b.cohort) x)<>100 then raise exception 'Unexpected cohort' using errcode='55000'; end if;
+ if jsonb_array_length(b.cohort)<>100 or (select count(distinct q.value->>'jobId') from jsonb_array_elements(b.cohort) q)<>100 or (select count(distinct q.value->>'recordingId') from jsonb_array_elements(b.cohort) q)<>100 then raise exception 'Unexpected cohort' using errcode='55000'; end if;
  for x in select value from jsonb_array_elements(b.cohort) order by value->>'jobId' loop
   a:=mizizi_private.recording_isrc_chart_anchored_assessment_v1((x->>'jobId')::uuid);
   if a is null then deferred:=deferred+1; continue; end if;
