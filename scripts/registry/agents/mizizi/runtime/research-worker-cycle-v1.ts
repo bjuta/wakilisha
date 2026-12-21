@@ -27,15 +27,19 @@ export type ResearchJobHandlerV1=(job:ResearchJobV1)=>Promise<ReadOnlyResearchRe
 export type VerifiedResearchSourceV1=Readonly<{
  sourceId:string;caseId:string;workspaceId:string;
  sourceUseBasis:"first_party"|"documented_consent"|"documented_contract"|"open_license"|"research_observation";
- /** This flag is returned only by the trusted Recording receipt reader. */
  subjectType?: "recording"; observationOnly?: true;
  permissionAuthorityRef:string;privateResearchAllowed:boolean;
  sourceOriginRef:string;lineageKey:string;sourcePayloadFingerprint:string;
  observedAt:string;validUntil:string|null;revokedAt:string|null;
 }>;
+export type VerifiedRecordingResearchSourceV1=Readonly<{
+ sourceId:string;caseId:string;workspaceId:string;sourceUseBasis:"research_observation";
+ subjectType:"recording";observationOnly:true;
+ sourceOriginRef:string;lineageKey:string;sourcePayloadFingerprint:string;observedAt:string;revokedAt:null;
+}>;
 export type ResearchSourceVerifierV1=(
  job:ResearchJobV1,sourceReferences:readonly string[],
-)=>Promise<readonly VerifiedResearchSourceV1[]>;
+)=>Promise<readonly (VerifiedResearchSourceV1|VerifiedRecordingResearchSourceV1)[]>;
 export type WorkerCycleResultV1=Readonly<{
  contract:typeof RESEARCH_WORKER_CYCLE_CONTRACT;
  recovered:number;claimed:number;succeeded:number;failed:number;
@@ -86,16 +90,17 @@ export function isCurrentResearchSourceV1(
  job:ResearchJobV1,source:Readonly<Record<string,unknown>>,nowMs:number,
 ):boolean{
    const observedMs=Date.parse(String(source.observedAt));
+   const bound=uuid(source.caseId)===job.caseId&&uuid(source.workspaceId)===job.workspaceId&&
+      boundedSourceRef(source.sourceOriginRef)&&boundedSourceRef(source.lineageKey)&&
+      typeof source.sourcePayloadFingerprint==="string"&&SOURCE_SHA256.test(source.sourcePayloadFingerprint)&&
+      Number.isFinite(nowMs)&&Number.isFinite(observedMs)&&observedMs<=nowMs&&source.revokedAt===null;
+   if(!bound)return false;
+   if(source.sourceUseBasis==="research_observation")
+     return source.subjectType==="recording"&&source.observationOnly===true;
    const validUntilMs=source.validUntil===null?null:Date.parse(String(source.validUntil));
-   return uuid(source.caseId)===job.caseId&&uuid(source.workspaceId)===job.workspaceId&&
-      (SOURCE_USE.has(String(source.sourceUseBasis))||(source.sourceUseBasis==="research_observation"&&
-        source.subjectType==="recording"&&source.observationOnly===true))&&source.privateResearchAllowed===true&&
-      boundedSourceRef(source.permissionAuthorityRef)&&boundedSourceRef(source.sourceOriginRef)&&
-      boundedSourceRef(source.lineageKey)&&typeof source.sourcePayloadFingerprint==="string"&&
-      SOURCE_SHA256.test(source.sourcePayloadFingerprint)&&Number.isFinite(nowMs)&&
-      Number.isFinite(observedMs)&&observedMs<=nowMs&&
-      (validUntilMs===null||(Number.isFinite(validUntilMs)&&validUntilMs>nowMs))&&
-      source.revokedAt===null;
+   return SOURCE_USE.has(String(source.sourceUseBasis))&&source.privateResearchAllowed===true&&
+     boundedSourceRef(source.permissionAuthorityRef)&&
+     (validUntilMs===null||(Number.isFinite(validUntilMs)&&validUntilMs>nowMs));
 }
 /** Fail closed on missing source rights, unknown lineage, revocation or drift.
  * This validates a trusted verifier's receipt shape, not source independence
