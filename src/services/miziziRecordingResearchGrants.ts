@@ -7,7 +7,8 @@ export type ResearchEdition = {editionId:string;date:string;rankingSha:string};
 export type ResearchTarget = {recordingId:string;determinationEventId:string;determinationRevision:number;title:string|null;artist:string|null};
 export type ResearchGrant = {id:string;targetMode:"edition"|"selection";editionId:string|null;targets:ResearchTarget[];
  dimensions:RecordingDimension[];expiresAt:string;approvedAt:string;reason:string;state:"active"|"expired"|"revoked";
- requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;jobs:{recordingId:string;jobId:string;status:string}[]};
+ requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;knowledgeResult:Record<string,number>|null;
+ cohort:{recordingId:string;caseId:string;jobId:string}[]|null;jobs:{recordingId:string;jobId:string;status:string}[]};
 
 async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
  const {data,error}=await supabase.rpc(name,args);

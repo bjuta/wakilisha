@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {loadRecordingResearchObservations,type RecordingResearchObservation} from "@/services/miziziDurableCases";
 import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
 import {
@@ -27,6 +28,16 @@ export function RecordingResearchGrantsPanel(){
  const [searching,setSearching]=useState(false);
  const [searchError,setSearchError]=useState(false);
  const [refresh,setRefresh]=useState(0);
+ const [evidenceCase,setEvidenceCase]=useState<string|null>(null);
+ const [evidence,setEvidence]=useState<readonly RecordingResearchObservation[]|null>(null);
+ const [evidenceError,setEvidenceError]=useState(false);
+ useEffect(()=>{
+  if(!evidenceCase)return;
+  let live=true;setEvidence(null);setEvidenceError(false);
+  void loadRecordingResearchObservations(evidenceCase).then(r=>{if(live)setEvidence(r);},
+   ()=>{if(live)setEvidenceError(true);});
+  return ()=>{live=false;};
+ },[evidenceCase,refresh]);
  useEffect(()=>{
   let live=true;
   void Promise.all([loadResearchEditions(),loadResearchGrants()]).then(([e,g])=>{
@@ -126,8 +137,32 @@ export function RecordingResearchGrantsPanel(){
      <p>{g.id} · Expires {new Date(g.expiresAt).toLocaleString()}</p>
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
      <p>{g.requestedAt?Object.entries(g.progress).map(([s,n])=>s+" "+n).join(" · ")||"Awaiting worker admission":"Not started"}</p>
-     <details><summary>Targets and job status</summary>
-      {g.targets.map(t=><p key={t.recordingId}>{t.recordingId} · rev {t.determinationRevision} · {g.jobs.find(j=>j.recordingId===t.recordingId)?.status??"not admitted"}</p>)}
+     {g.knowledgeResult&&<p>Private knowledge decisions · ISRC {g.knowledgeResult.isrc??0} · Duration {g.knowledgeResult.duration??0}</p>}
+     <details><summary>Targets, evidence and job status</summary>
+      {g.targets.map(t=>{
+       const caseId=g.cohort?.find(c=>c.recordingId===t.recordingId)?.caseId;
+       return <div key={t.recordingId} className="my-2 space-y-2 rounded-xl border border-wk-border p-2">
+        <p>{t.recordingId} · rev {t.determinationRevision} · {g.jobs.find(j=>j.recordingId===t.recordingId)?.status??"not admitted"}</p>
+        {caseId&&<WkButton variant="soft" className="wk-button-sm" onClick={()=>setEvidenceCase(evidenceCase===caseId?null:caseId)}>
+         {evidenceCase===caseId?"Hide evidence":"View evidence"}</WkButton>}
+        {caseId&&evidenceCase===caseId&&<div>
+         {evidenceError?<p role="alert">Evidence could not be verified.</p>:evidence===null?<p role="status">Loading evidence…</p>:<>
+          {g.dimensions.map(d=>{
+           const keys:Record<RecordingDimension,string[]>={identity:["title","artist"],isrc:["isrc"],registry:[],
+            release:["releaseTitle","releaseDate","releaseType","label","distributor"],duration:["durationMs"],
+            artwork:["artworkAvailable","artworkRef"],credits:["credit"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]};
+           const rows=evidence.filter(e=>e.current&&keys[d].some(k=>k in e.fields));
+           return <div key={d} className="mt-2">
+            <p className="font-semibold">{d} · {d==="registry"?"See Registry authority":rows.some(e=>e.standing==="conflict")?"Contested":rows.length?"Observed":"Unresolved"}</p>
+            {rows.map(e=><p key={e.evidenceId}>{e.provider} · {keys[d].filter(k=>k in e.fields).map(k=>k+" "+String(e.fields[k])).join(" · ")}
+             {e.sourceRef.startsWith("https://")&&<> · <a className="text-wk-brand hover:underline" href={e.sourceRef} target="_blank" rel="noreferrer">Source</a></>}</p>)}
+           </div>;
+          })}
+          <p className="text-wk-text-muted">Observations do not grant display or playback rights.</p>
+         </>}
+        </div>}
+       </div>;
+      })}
      </details>
      {g.revokeReason&&<p>Revocation: {g.revokeReason}</p>}
      {g.state==="active"&&<>

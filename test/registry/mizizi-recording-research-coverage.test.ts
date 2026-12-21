@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {summarizeRecordingResearchCoverageV1 as summarize} from "../../scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1";
+import {summarizeRecordingResearchCoverageV1 as summarize, hasReusableProviderEvidenceV1 as reusable} from "../../scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1";
 
 describe("Recording research coverage",()=>{
   it("keeps unavailable observations distinct from missing evidence and rights",()=>{
@@ -18,4 +18,26 @@ describe("Recording research coverage",()=>{
     expect(r.find(x=>x.dimension==="isrc")?.state).toBe("contested");
     expect(r.find(x=>x.dimension==="registry")?.state).toBe("registry_present");
   });
+});
+
+it("reuses evidence only when it covers the requested dimensions",()=>{
+ const prior=[{provider:"apple_music",standing:"candidate",fields:{title:"Song",artist:"Artist",isrc:"USAAA1234567"}}];
+ expect(reusable("apple_music",["identity","isrc"],prior)).toBe(true);
+ expect(reusable("apple_music",["identity","artwork"],prior)).toBe(false);
+ expect(reusable("apple_music",["identity","artwork"],[...prior,{provider:"apple_music",standing:"candidate",fields:{artworkAvailable:false}}])).toBe(true);
+ expect(reusable("spotify",["identity"],prior)).toBe(false);
+});
+
+import {extractStructuredRecordingFactsV1} from "../../scripts/registry/agents/mizizi/runtime/recording-web-structured-v1";
+it("extracts only explicitly bound structured recording facts",()=>{
+ const subject={title:"Song",artist:"Artist",leads:[],assertions:[]};
+ const page={status:200,contentType:"text/html",body:'<script type="application/ld+json">'+JSON.stringify({
+  "@graph":[{"@type":"MusicRecording",name:"Song",byArtist:{"@type":"MusicGroup",name:"Artist"},
+    isrcCode:"US-AAA-12-34567",duration:"PT3M12S",inAlbum:{name:"Album",datePublished:"2026-12-14"},producer:{name:"Producer"}},
+   {"@type":"MusicRecording",name:"Song",byArtist:{name:"Other"},isrcCode:"USAAA1234568"}]
+ })+'</script>'};
+ const results=extractStructuredRecordingFactsV1(subject,page,new URL("https://publisher.example/song"));
+ expect(results).toHaveLength(1);
+ expect(results[0].fields).toMatchObject({isrc:"USAAA1234567",durationMs:192000,releaseTitle:"Album",releaseDate:"2026-12-14",credit:"Producer: Producer"});
+ expect(extractStructuredRecordingFactsV1(subject,{...page,status:403},new URL("https://publisher.example/song"))).toEqual([]);
 });

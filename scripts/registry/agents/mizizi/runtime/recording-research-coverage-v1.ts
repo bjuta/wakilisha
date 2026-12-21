@@ -34,3 +34,26 @@ export function summarizeRecordingResearchCoverageV1(input:{
     return {dimension:d,state:contested?"contested":missing.length?"unresolved":"observed",evidenceIds,missing};
   });
 }
+
+/** Reuse a provider receipt only for dimensions it actually covered. A later
+ * grant may request fields that were intentionally omitted from an earlier one. */
+export function hasReusableProviderEvidenceV1(
+ provider:string, dimensions:readonly string[]|null, receipts:readonly Record<string,unknown>[]
+):boolean {
+ const relevant:Record<string,Record<string,readonly string[]>>={
+  apple_music:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate"],
+   duration:["durationMs"],artwork:["artworkAvailable"],credits:["credit"],preview:["previewAvailable"],destination:["destinationAvailable"]},
+  spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType"],
+   duration:["durationMs"],artwork:["artworkAvailable"],credits:["credit"],preview:["previewAvailable"],destination:["destinationAvailable"]},
+  musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate"],duration:["durationMs"],credits:["credit"]},
+  web:{credits:["credit"]}
+ };
+ const prior=receipts.filter(r=>r.provider===provider&&(r.standing==="candidate"||r.standing==="conflict"));
+ if(!prior.length)return false;
+ if(dimensions===null)return true;
+ const fields=relevant[provider];
+ if(!fields)return false;
+ const keys=dimensions.flatMap(d=>fields[d]??[]);
+ return keys.every(k=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
+  Object.prototype.hasOwnProperty.call(r.fields,k)));
+}

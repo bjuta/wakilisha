@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { summarizeRecordingResearchCoverageV1 } from "./recording-research-coverage-v1";
+import { summarizeRecordingResearchCoverageV1, hasReusableProviderEvidenceV1 } from "./recording-research-coverage-v1";
 import { createRegistryPool } from "../../../phase1-db";
 import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
 import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
@@ -53,6 +53,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      throw new Error("MIZIZI_RESEARCH_INVALID_GRANT_DIMENSIONS");
    const permits=(field:string)=>dimensions===null||dimensions.includes(FIELD_DIMENSIONS[field]);
    const subject:ResearchSubject={title:String(r.title),artist:String(r.artist),
+    ...(dimensions===null?{}:{dimensions:dimensions as string[]}),
     leads:list(r.leads).map(x=>({provider:String(x.provider),objectId:String(x.objectId)})),
     assertions:list(r.assertions).map(x=>({field:String(x.field),value:x.value}))};
    const known=new Set<string>(Object.keys(obj(r.registry)).filter(k=>obj(r.registry)[k]!=null));
@@ -85,7 +86,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     if(["observed","no_evidence","unavailable"].includes(String(statusOf(existing[provider]))))continue;
     // Retry reuses current persisted source evidence; a completed source with
     // no observations also stays completed, rather than repeating network I/O.
-    if(retained.some(x=>x.provider===provider)){
+    if(hasReusableProviderEvidenceV1(provider,dimensions as string[]|null,retained)){
      await query(ATTEMPT,[job.jobId,workerId,provider,"observed",0,retained.filter(x=>x.provider===provider).length]);continue;
     }
     // A previous attempted web investigation may have consumed the remainder

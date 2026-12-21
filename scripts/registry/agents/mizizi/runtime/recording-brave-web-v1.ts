@@ -1,3 +1,4 @@
+import {extractStructuredRecordingFactsV1} from "./recording-web-structured-v1";
 import { directUrl, researchPageUrl, linkedResearchPages, extractDirectCredits, fetchPublicPage, parseRobots, robotsAllows, type WebTransport } from "./recording-direct-web-v1";
 import type { Candidate, ResearchIO, ResearchSubject } from "./recording-research-sources-v1";
 
@@ -25,7 +26,8 @@ export async function researchBraveWeb(
   if (options.maxRequests < 1) return [];
   const clean = (s: string) => s.replace(/["\\\r\n]/g, " ").trim().slice(0, 120);
   const url = new URL(ENDPOINT);
-  url.searchParams.set("q", '"' + clean(subject.title) + '" "' + clean(subject.artist) + '" producer');
+  url.searchParams.set("q", '"' + clean(subject.title) + '" "' + clean(subject.artist) + '"' +
+    (subject.dimensions ? "" : " producer"));
   url.searchParams.set("count", "10");
   let requests = 0;
   const counted: ResearchIO = async (units, task) => {
@@ -77,7 +79,7 @@ export async function researchBraveWeb(
     const original = await read(page, rule.delay);
     if (original?.status === 200 && ["text/html", "application/xhtml+xml"].includes(original.contentType)) {
       readablePages++;
-      found.push(...extractDirectCredits(subject, original, page));
+      found.push(...extractStructuredRecordingFactsV1(subject, original, page),...extractDirectCredits(subject, original, page));
       if(target.depth===0){
         const linked=linkedResearchPages(subject,original,page).slice(0,10)
           .filter(u=>!visited.has(u.href));
@@ -89,3 +91,4 @@ export async function researchBraveWeb(
   if (targets.length && !readablePages) throw new Error(UNAVAILABLE);
   return [...new Map(found.map(c => [c.objectId, c])).values()].slice(0, 3);
 }
+

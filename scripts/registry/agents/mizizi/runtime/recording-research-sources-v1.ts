@@ -14,7 +14,7 @@ export type IsrcEvidenceRule = Readonly<{
  sourceClass:"primary_authority"|"independent_reporting"|"lead";
 }>;
 export type RecordingResearchPolicy = Readonly<{ isrcEvidenceRules?:readonly IsrcEvidenceRule[]; sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
-export type ResearchSubject = Readonly<{ title:string; artist:string; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[] }>;
+export type ResearchSubject = Readonly<{ title:string; artist:string; dimensions?:readonly string[]; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[] }>;
 export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict" }>;
 export type ResearchIO = (units:number, task:()=>Promise<unknown>)=>Promise<unknown>;
 export const sha = (x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -89,7 +89,7 @@ export async function researchApple(s:ResearchSubject,io:ResearchIO,env:NodeJS.P
    const preview=mediaRef("apple_music","previewRef",parsed.previewUrl);
    if(artwork)f.artworkRef=artwork;
    if(preview)f.previewRef=preview;
-   if(parsed.artist)f.credit=parsed.artist;
+   if(parsed.artist)f.credit="Artist: "+parsed.artist;
    const matched=exact(s,f);
    if(!matched&&!ids.includes(String(song.id)))continue;
    const c=candidate("apple_music",song.id,parsed.providerUrl||"https://music.apple.com/ke/song/"+song.id,ids.length?body:song,f,matched?"candidate":"conflict");
@@ -124,7 +124,7 @@ export async function researchSpotify(s:ResearchSubject,io:ResearchIO,env:NodeJS
   const preview=mediaRef("spotify","previewRef",song.preview_url);
   if(artwork)f.artworkRef=artwork;
   if(preview)f.previewRef=preview;
-  if(typeof f.artist==="string")f.credit=f.artist;
+  if(typeof f.artist==="string")f.credit="Artist: "+f.artist;
   if(!exact(s,f)&&!ids.includes(String(song.id)))return null;
   return candidate("spotify",song.id,obj(song.external_urls).spotify||"https://open.spotify.com/track/"+song.id,song,f,exact(s,f)?"candidate":"conflict");
  }))).slice(0,3);
@@ -141,7 +141,7 @@ export async function researchMusicBrainz(s:ResearchSubject,io:ResearchIO,policy
   const f=fields({title:song.title,artist:artists.map(a=>String(a.name??obj(a.artist).name??"")+String(a.joinphrase??"")).join(""),
     isrc:Array.isArray(song.isrcs)&&song.isrcs.length===1?song.isrcs[0]:null,durationMs:song.length,
     releaseTitle:rs.length===1?rs[0].title:null,releaseDate:rs.length===1?rs[0].date:null});
-  if(typeof f.artist==="string")f.credit=f.artist;
+  if(typeof f.artist==="string")f.credit="Artist: "+f.artist;
   if(!exact(s,f)||typeof song.id!=="string"||!/^[-a-f0-9]{36}$/.test(song.id))return null;
   return candidate("musicbrainz",song.id,"https://musicbrainz.org/recording/"+song.id,song,f,"candidate");
  })).slice(0,3);
