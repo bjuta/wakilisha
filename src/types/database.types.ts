@@ -2289,25 +2289,7 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "admin_approve_mizizi_recording_research_grant_v1":
-{ Args: { "p_dimensions": (string)[],"p_edition": string,"p_expires": string,"p_mode": string,"p_policy": string,"p_ranking": string,"p_reason": string,"p_recordings": (string)[] }; Returns: string
-                           },
-"admin_mizizi_recording_research_editions_v1":
-{ Args: Record<PropertyKey, never>; Returns: Json
-                           },
-"admin_mizizi_recording_research_grants_v1":
-{ Args: Record<PropertyKey, never>; Returns: Json
-                           },
-"admin_mizizi_recording_research_targets_v1":
-{ Args: { "p_edition": string,"p_query": string }; Returns: Json
-                           },
-"admin_revoke_mizizi_recording_research_grant_v1":
-{ Args: { "p_grant": string,"p_reason": string }; Returns: undefined
-                           },
-"admin_start_mizizi_recording_research_grant_v1":
-{ Args: { "p_grant": string }; Returns: undefined
-                           },
-"allocate_person_path":
+            "allocate_person_path":
 { Args: { "p_person_resource_id": string,"p_seed": string }; Returns: string
                            },
 "append_playlist_lifecycle_event":
@@ -7871,6 +7853,9 @@ isOneToOne: false
 "admin_apply_registry_track_duplicate_repair":
 { Args: { "p_allow_medium_confidence"?: boolean,"p_canonical_track_id": string,"p_duplicate_track_ids": (string)[],"p_note"?: string }; Returns: Json
                            },
+"admin_approve_mizizi_recording_research_grant_v1":
+{ Args: { "p_dimensions": (string)[],"p_edition": string,"p_expires": string,"p_mode": string,"p_policy": string,"p_ranking": string,"p_reason": string,"p_recordings": (string)[] }; Returns: string
+                           },
 "admin_archive_registry_music_entity_v1":
 { Args: { "p_entity_id": string,"p_entity_type": string,"p_expected_updated_at": string }; Returns: Json
                            },
@@ -8015,6 +8000,15 @@ isOneToOne: false
 "admin_mizizi_recording_observations_v1":
 { Args: { "p_case": string }; Returns: Json[]
                            },
+"admin_mizizi_recording_research_editions_v1":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_mizizi_recording_research_grants_v1":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_mizizi_recording_research_targets_v1":
+{ Args: { "p_edition": string,"p_query": string }; Returns: Json
+                           },
 "admin_mizizi_release_workspace_hold_v1":
 { Args: { "p_expected_revision": number,"p_hold_id": string,"p_reason": string }; Returns: Json
                            },
@@ -8108,6 +8102,9 @@ isOneToOne: false
 "admin_revoke_mizizi_artist_origin_capability_grant":
 { Args: { "p_grant_id": string,"p_reason": string }; Returns: boolean
                            },
+"admin_revoke_mizizi_recording_research_grant_v1":
+{ Args: { "p_grant": string,"p_reason": string }; Returns: undefined
+                           },
 "admin_revoke_mizizi_release_single_identity_authority_v1":
 { Args: { "p_grant_id": string,"p_reason": string }; Returns: boolean
                            },
@@ -8148,6 +8145,9 @@ isOneToOne: false
                            },
 "admin_signal_os_refresh_due_v1":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_start_mizizi_recording_research_grant_v1":
+{ Args: { "p_grant": string }; Returns: undefined
                            },
 "admin_update_registry_track_intake_artist_credit":
 { Args: { "p_credit_order": number,"p_credit_role": string,"p_observed_name"?: string,"p_registry_artist_id"?: string,"p_resolution_mode": string,"p_suggestion_id": string }; Returns: Json
