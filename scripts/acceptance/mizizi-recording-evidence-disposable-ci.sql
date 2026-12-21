@@ -986,3 +986,88 @@ end $test$;
 reset session authorization;
 rollback;
 \echo RECORDING_WORKER_LOGINS=PASS
+
+-- Chart-anchored cohort admission, disposable only.
+begin;
+select id as workspace from mizizi_private.workspaces where workspace_key='wakilisha-internal' and status='active'
+\gset
+insert into platform_private.charts2_recording_determination_events_v1(
+ id,recording_id,revision,request_id,request_sha256,actor_id,state,appearances,assertions,review_note,evidence_url)
+values('8bc70000-0000-4000-8000-000000000002','8bc70000-0000-4000-8000-000000000001',1,
+ '8bc70000-0000-4000-8000-000000000003',repeat('a',64),'8bc70000-0000-4000-8000-000000000004',
+ 'confirmed','[{"rank":1,"receipt_id":"8bc70000-0000-4000-8000-000000000005","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]',
+ '[{"field":"title","value":"Fixture Song"},{"field":"artist_display","value":"Fixture Artist"}]',
+ 'Disposable governed ISRC fixture for isolated machine admission acceptance.','https://example.test/fixture');
+set session authorization mizizi_executor;
+select mizizi_private.open_recording_research_case_v1(:'workspace'::uuid,
+ '8bc70000-0000-4000-8000-000000000001','8bc70000-0000-4000-8000-000000000002',1,
+ 'charts.recording_research.v1') as case_id
+\gset
+select mizizi_private.read_recording_research_case_revision_v1(:'case_id'::uuid,:'workspace'::uuid,
+ '8bc70000-0000-4000-8000-000000000001') as revision
+\gset
+reset session authorization;
+
+select 'charts.recording.research:8bc70000-0000-4000-8000-000000000002:1:9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011' as reason
+\gset
+select encode(extensions.digest(convert_to(:'case_id'||E'\n'||:'workspace'||E'\n'||:'revision'||E'\nread_only_research\n'||:'reason','UTF8'),'sha256'),'hex') as fp
+\gset
+set session authorization mizizi_executor;
+select job_id as job from mizizi_private.admit_case_research_job_v1(:'case_id'::uuid,:'workspace'::uuid,
+ :'revision'::integer,'system:mizizi','recording-research:chart-anchored-fixture',:'fp',:'reason')
+\gset
+reset session authorization;
+select set_config('request.jwt.claim.role','service_role',true);
+select job_id from public.mizizi_claim_recording_research_jobs_v1(array[:'job'::uuid],'fixture-worker',1,600);
+set session authorization mizizi_executor;
+select mizizi_private.reserve_recording_research_requests_v1(:'job'::uuid,'fixture-worker',3);
+select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','apple_music','1846452662',
+ 'https://music.apple.com/ke/song/1846452662',repeat('b',64),
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate') as apple
+\gset
+select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKL',
+ 'https://open.spotify.com/track/0123456789ABCDEFGHIJKL',repeat('c',64),
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate') as spotify
+\gset
+reset session authorization;
+select public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
+ jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',:'case_id',
+  'status','evidence_recorded','sourceReferences',jsonb_build_array(:'apple',:'spotify')));
+insert into auth.users(id,email) values('8bc70000-0000-4000-8000-000000000006','mizizi-chart-anchor-fixture@example.test');
+insert into platform_private.system_actor_capability_grants(actor_key,capability_key,scope,status,valid_from,
+ expires_at,granted_by_user_id,grant_reason)
+values('mizizi','admit_recording_isrc_knowledge',
+ '{"operation_key":"registry.recording.isrc.admit","operation_version":1,"subject_type":"recording","max_rows":1}',
+ 'active',now()-interval '1 minute',now()+interval '1 day','8bc70000-0000-4000-8000-000000000006',
+ 'Disposable chart-anchored acceptance');
+insert into mizizi_private.recording_admin_dispatches_v1
+ (id,edition_id,ranking_sha,policy_sha,requested_by,requested_session,admitted_at,cohort)
+select '4df6e46e-a513-4df7-814d-f7fae4e4ef23','charts2-recording-'||repeat('d',64),repeat('d',64),
+ '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ '8bc70000-0000-4000-8000-000000000006','8bc70000-0000-4000-8000-000000000007',now(),
+ jsonb_build_array(jsonb_build_object('jobId',:'job','recordingId','8bc70000-0000-4000-8000-000000000001')) ||
+ (select jsonb_agg(jsonb_build_object('jobId',gen_random_uuid(),'recordingId',gen_random_uuid())) from generate_series(1,99));
+do $test$ begin
+ begin
+  perform mizizi_private.admit_recording_chart_anchored_cohort_v1();
+  raise exception 'Unrestricted session admitted cohort';
+ exception when insufficient_privilege then null; end;
+end $test$;
+set session authorization mizizi_worker_a;
+select mizizi_private.admit_recording_chart_anchored_cohort_v1() as result
+\gset
+select mizizi_private.admit_recording_chart_anchored_cohort_v1() as replay
+\gset
+reset session authorization;
+select set_config('wk.anchor_result',:'result',true),set_config('wk.anchor_replay',:'replay',true);
+do $test$ begin
+ if current_setting('wk.anchor_result')::jsonb <> '{"eligible":1,"admitted":1,"deferred":99,"total":100}'::jsonb
+ or current_setting('wk.anchor_result')::jsonb <> current_setting('wk.anchor_replay')::jsonb
+ then raise exception 'Unexpected chart-anchored result'; end if;
+ if (select count(*) from platform_private.registry_evidence_assertions
+  where subject_id='8bc70000-0000-4000-8000-000000000001' and claim_key='registry.recording.isrc.admission'
+   and claim_payload#>>'{assessment,ruleset}'='recording-isrc-chart-anchored-v1')<>1
+ then raise exception 'Chart-anchored replay duplicated decision'; end if;
+end $test$;
+rollback;
+\echo RECORDING_CHART_ANCHORED_ADMISSION=PASS
