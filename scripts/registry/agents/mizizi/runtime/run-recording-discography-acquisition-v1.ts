@@ -22,7 +22,7 @@ async function main() {
     const query={text:"select mizizi_private.read_recording_discography_cohort_v1() as result",query_timeout:150000};
     const cohort=await db.client.query(query);
     const cred=await db.client.query("select mizizi_private.read_recording_worker_credentials_v1() as result");
-    const env=applyRecordingProviderCredentials(process.env,recordingProviderCredentials(cred.rows[0]?.result));
+    const env=applyRecordingProviderCredentials(process.env,recordingProviderCredentials({credentials:cred.rows[0]?.result}));
     // Exclusive creation prevents accidental repeat acquisition over an existing receipt.
     const out=await open(args[1],constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
     try {
