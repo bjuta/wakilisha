@@ -25,21 +25,15 @@ credentials remain in Admin → Settings → Integrations. Brave is stored in
 Vault; Apple Music and Spotify use the shared provider settings. Anthropic is
 not used by the Recording worker.
 
-The policy must use `brave_v1` and contain the approved publisher domains
-and current permission references. Brave discovers pages across the web.
-Only authorized publisher pages can provide evidence. Its permissions expire.
-The proposed directory in
-`ops/mizizi/recording-research-policy.template.json` contains 100 publisher
-domains and example links. It is a starting point for the updateable policy,
-not an authorization to access those sites. The template intentionally has
-no permission reference or expiry and cannot be loaded by the worker.
-Review the applicable access terms and paths, exclude restricted publishers
-or sections, then create the approved server policy with its actual
-permission reference and expiry. Example links establish subject relevance
-only. Robots rules are checked separately at request time.
+The policy uses `brave_v1` for discovery and an updateable list of allowed
+publisher domains for original-source reading. Robots rules are checked at
+request time. Search snippets remain leads. ISRC admission uses the separate
+source classes and origin groups.
 
-The service user must be able to read the policy file. Do not infer approval
-from search results or use a test policy in production.
+The publisher directory in
+`ops/mizizi/recording-research-policy.template.json` is a starting point for
+the domain list. Its example links and access-review notes are not runtime
+permission fields. Keep the policy file readable by the service user.
 
 ## Provision and rotate
 
