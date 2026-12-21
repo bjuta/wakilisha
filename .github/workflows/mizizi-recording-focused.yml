@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/mizizi-recording-focused.yml"
+      - "supabase/functions/_shared/apple-discography-track-facts-v1.ts"
+      - "supabase/functions/registry-discography-provider-fetch/index.ts"
+      - "scripts/acceptance/check-recording-discography-reuse-v1.mts"
       - "src/types/database.types.ts"
       - "scripts/registry/agents/mizizi/runtime/recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/run-recording-*.ts"
@@ -66,6 +69,7 @@ jobs:
           node --experimental-strip-types --test scripts/acceptance/check-recording-source-assessment-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-source-policy-v2.mts
           node --import tsx --test scripts/acceptance/check-recording-metadata-policy-v1.mts
+          node --import tsx --test scripts/acceptance/check-recording-discography-reuse-v1.mts
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
