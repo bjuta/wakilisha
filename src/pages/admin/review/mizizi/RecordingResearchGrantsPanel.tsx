@@ -4,7 +4,7 @@ import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
 import {
  RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
- startResearchGrant,revokeResearchGrant,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
+ startResearchGrant,revokeResearchGrant,admitResearchProviderLink,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
 } from "@/services/miziziRecordingResearchGrants";
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
@@ -31,6 +31,8 @@ export function RecordingResearchGrantsPanel(){
  const [evidenceCase,setEvidenceCase]=useState<string|null>(null);
  const [evidence,setEvidence]=useState<readonly RecordingResearchObservation[]|null>(null);
  const [evidenceError,setEvidenceError]=useState(false);
+ const [reviewEvidence,setReviewEvidence]=useState<string|null>(null);
+ const [reviewReason,setReviewReason]=useState("");
  useEffect(()=>{
   if(!evidenceCase)return;
   let live=true;setEvidence(null);setEvidenceError(false);
@@ -151,11 +153,26 @@ export function RecordingResearchGrantsPanel(){
            const keys:Record<RecordingDimension,string[]>={identity:["title","artist"],isrc:["isrc"],registry:[],
             release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],duration:["durationMs"],
             artwork:["artworkAvailable","artworkRef"],credits:["credit","composer","lyricist","producer","performer"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]};
-           const rows=evidence.filter(e=>e.current&&keys[d].some(k=>k in e.fields));
+           const rows=evidence.filter(e=>e.current&&(d==="registry"?!!e.registryTrackId:keys[d].some(k=>k in e.fields)));
            return <div key={d} className="mt-2">
             <p className="font-semibold">{d} · {d==="registry"?"See Registry authority":rows.some(e=>e.standing==="conflict")?"Contested":rows.length?"Observed":"Unresolved"}</p>
             {rows.map(e=><p key={e.evidenceId}>{e.provider} · {keys[d].filter(k=>k in e.fields).map(k=>k+" "+String(e.fields[k])).join(" · ")}
-             {e.sourceRef.startsWith("https://")&&<> · <a className="text-wk-brand hover:underline" href={e.sourceRef} target="_blank" rel="noreferrer">Source</a></>}</p>)}
+             {e.sourceRef.startsWith("https://")&&<> · <a className="text-wk-brand hover:underline" href={e.sourceRef} target="_blank" rel="noreferrer">Source</a></>}
+             {d==="registry"&&g.state==="active"&&g.dimensions.includes("registry")&&e.registryTrackId&&e.standing==="candidate"&&
+              ["apple_music","spotify","musicbrainz"].includes(e.provider)&&<>
+               <WkButton variant="soft" className="wk-button-sm" disabled={busy} onClick={()=>{
+                setReviewEvidence(reviewEvidence===e.evidenceId?null:e.evidenceId);setReviewReason("");
+               }}>Review provider link</WkButton>
+               {reviewEvidence===e.evidenceId&&<span className="block">
+                <span>Confirm this provider object is the same version as Registry Track {e.registryTrackId}.</span>
+                <label className="block">Review reason<textarea className={fieldClass} value={reviewReason}
+                 maxLength={1000} onChange={v=>setReviewReason(v.target.value)}/></label>
+                <WkButton disabled={busy||reviewReason.trim().length<12} onClick={()=>void act(async()=>{
+                 await admitResearchProviderLink(g.id,t.recordingId,e.evidenceId,reviewReason);
+                 setReviewEvidence(null);setReviewReason("");
+                },"Registry provider link verified.")}>Confirm and admit link</WkButton>
+               </span>}
+              </>}</p>)}
            </div>;
           })}
           <p className="text-wk-text-muted">Observations do not grant display or playback rights.</p>

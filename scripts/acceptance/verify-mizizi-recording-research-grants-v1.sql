@@ -7,7 +7,9 @@ declare g uuid; rec uuid:='8bc40000-0000-4000-8000-000000000001';
  policy text:='9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011';
  reason text;
 begin
- if has_function_privilege('anon','public.admin_start_mizizi_recording_research_grant_v1(uuid)','execute')
+ if has_function_privilege('anon','public.admin_admit_mizizi_recording_provider_link_v1(uuid,uuid,uuid,text)','execute')
+  or has_function_privilege('mizizi_worker_a','public.admin_admit_mizizi_recording_provider_link_v1(uuid,uuid,uuid,text)','execute')
+  or has_function_privilege('anon','public.admin_start_mizizi_recording_research_grant_v1(uuid)','execute')
   or not has_function_privilege('authenticated','public.admin_start_mizizi_recording_research_grant_v1(uuid)','execute')
   or has_table_privilege('authenticated','mizizi_private.recording_research_grants_v1','insert')
   or has_table_privilege('mizizi_worker_a','mizizi_private.recording_research_grants_v1','insert')
@@ -103,6 +105,16 @@ end $test$;
 reset session authorization;
 set local role authenticated;
 select public.admin_revoke_mizizi_recording_research_grant_v1(:'grant_id'::uuid,'Disposable grant revocation verification');
+do $test$
+begin
+ begin
+  perform public.admin_admit_mizizi_recording_provider_link_v1(current_setting('wk.grant_id')::uuid,
+   '8bc41000-0000-4000-8000-000000000003','8bc41000-0000-4000-8000-000000000007',
+   'Disposable revoked grant verification');
+  raise exception 'Revoked provider review was accepted';
+ exception when sqlstate '42501' then null;
+ end;
+end $test$;
 reset role;
 set session authorization mizizi_worker_a;
 do $test$

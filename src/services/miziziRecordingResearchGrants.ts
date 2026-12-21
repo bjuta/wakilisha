@@ -28,3 +28,8 @@ export function approveResearchGrant(input:{edition:ResearchEdition|null;ids:str
 }
 export const startResearchGrant=(id:string)=>rpc<void>("admin_start_mizizi_recording_research_grant_v1",{p_grant:id});
 export const revokeResearchGrant=(id:string,reason:string)=>rpc<void>("admin_revoke_mizizi_recording_research_grant_v1",{p_grant:id,p_reason:reason});
+
+export const admitResearchProviderLink=(grant:string,recording:string,evidence:string,reason:string)=>
+ rpc<unknown>("admin_admit_mizizi_recording_provider_link_v1",{
+  p_grant:grant,p_recording:recording,p_evidence:evidence,p_reason:reason.trim()
+ });

@@ -7799,6 +7799,9 @@ isOneToOne: false
 "admin_activate_registry_track_intake_v1":
 { Args: { "p_suggestion_id": string }; Returns: Json
                            },
+"admin_admit_mizizi_recording_provider_link_v1":
+{ Args: { "p_evidence": string,"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
+                           },
 "admin_admit_registry_artist_media_asset_candidate_v1":
 { Args: { "p_artist_id": string,"p_media_asset_id": string }; Returns: Json
                            },

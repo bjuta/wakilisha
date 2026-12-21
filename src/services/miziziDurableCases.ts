@@ -220,7 +220,7 @@ export async function releaseWorkspaceHoldV1(
 }
 
 export type RecordingResearchObservation = Readonly<{
-  evidenceId:string;sourceRef:string;provider:string;fields:Record<string,string|number|boolean>;
+  evidenceId:string;registryTrackId?:string|null;sourceRef:string;provider:string;fields:Record<string,string|number|boolean>;
   standing:string;current:boolean;observedAt:string;reviews:Record<string,string>;
   fingerprint:string;lineage:string;payloadFingerprint:string;legitimacyReviews:Record<string,string>;
 }>;
@@ -229,7 +229,7 @@ export async function loadRecordingResearchObservations(caseId:string,rpc:Headqu
     const r=obj(v),fields=obj(r.fields),reviews=obj(r.reviews),legitimacyReviews=obj(r.legitimacyReviews);
     if(Object.values(fields).some(x=>!["string","number","boolean"].includes(typeof x))||
       Object.values(reviews).some(x=>typeof x!=="string")||Object.values(legitimacyReviews).some(x=>typeof x!=="string")||typeof r.current!=="boolean")throw new TypeError("Invalid research observation");
-    return {evidenceId:uuid(r.evidenceId),sourceRef:str(r.sourceRef),provider:str(r.provider),
+    return {evidenceId:uuid(r.evidenceId),registryTrackId:r.registryTrackId==null?null:uuid(r.registryTrackId),sourceRef:str(r.sourceRef),provider:str(r.provider),
       fields:fields as RecordingResearchObservation["fields"],standing:str(r.standing),current:r.current,
       observedAt:date(r.observedAt),reviews:reviews as Record<string,string>,
       fingerprint:str(r.fingerprint),lineage:str(r.lineage),payloadFingerprint:str(r.payloadFingerprint),

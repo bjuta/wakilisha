@@ -681,4 +681,124 @@ begin
    c.subject_id,split_part(j.input_payload->>'reason',':',2)::uuid),
    'initialKnowledge',coalesce($a$);
 end $patch$;
+-- A steward can explicitly review an observed provider identity for the
+-- already-linked Registry Track. The existing typed Registry operation owns
+-- the write and verification. Media references are deliberately excluded.
+create table mizizi_private.recording_research_provider_reviews_v1 (
+ grant_id uuid not null references mizizi_private.recording_research_grants_v1(id),
+ evidence_id uuid not null references platform_private.registry_evidence_assertions(id),
+ track_id uuid not null references public.registry_tracks(id),
+ reviewed_by uuid not null references auth.users(id),
+ reason text not null check(length(btrim(reason)) between 12 and 1000),
+ authority jsonb not null, reviewed_at timestamptz not null default clock_timestamp(),
+ primary key(grant_id,evidence_id,track_id)
+);
+alter table mizizi_private.recording_research_provider_reviews_v1 enable row level security;
+revoke all on mizizi_private.recording_research_provider_reviews_v1
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+create function public.admin_admit_mizizi_recording_provider_link_v1(
+ p_grant uuid,p_recording uuid,p_evidence uuid,p_reason text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare actor uuid; g mizizi_private.recording_research_grants_v1%rowtype;
+ d platform_private.charts2_recording_determination_events_v1%rowtype;
+ t public.registry_tracks%rowtype; e platform_private.registry_evidence_assertions%rowtype;
+ j record; s jsonb; result jsonb; prior jsonb; provider text; object_id text;
+begin
+ actor:=mizizi_private.assert_headquarters_operator_v1('steward');
+ if not coalesce(public.current_user_has_capability('manage_registry'),false) then
+  raise exception 'Registry management permission required' using errcode='42501'; end if;
+ if p_reason is null or length(btrim(p_reason)) not between 12 and 1000 then
+  raise exception 'Review reason required' using errcode='22023'; end if;
+ select * into strict g from mizizi_private.recording_research_grants_v1 where id=p_grant for share;
+ if not mizizi_private.recording_research_grant_active_v1(g.id) or not ('registry'=any(g.dimensions))
+  or not exists(select 1 from jsonb_array_elements(g.targets) x where x->>'recordingId'=p_recording::text)
+ then raise exception 'Active Registry research grant required' using errcode='42501'; end if;
+ select * into d from platform_private.charts2_current_determinations_v1() x
+  where x.recording_id=p_recording and x.state='confirmed';
+ if not found or not mizizi_private.recording_research_grant_reason_v1(
+   'charts.recording.research:'||d.id||':'||d.revision||':'||g.policy_sha||':'||g.id,p_recording,d.id,d.revision)
+ then raise exception 'Recording determination changed' using errcode='55000'; end if;
+ select * into t from public.registry_tracks where id=d.canonical_track_id and status='active' for share;
+ if not found then raise exception 'An active canonical Track is required' using errcode='55000'; end if;
+ select c.id as case_id,c.workspace_id,c.revision into j
+ from mizizi_private.recording_research_grant_jobs_v1 b
+ join platform_private.jobs q on q.id=b.job_id and q.status='succeeded'
+ join mizizi_private.cases c on c.id=q.resource_id and c.subject_id=b.recording_id
+ where b.grant_id=g.id and b.recording_id=p_recording;
+ if not found then raise exception 'Completed scoped research required' using errcode='55000'; end if;
+ s:=jsonb_build_object('recordingId',p_recording,'caseId',j.case_id,'workspaceId',j.workspace_id,
+  'caseRevision',j.revision,'determinationEventId',d.id,'determinationRevision',d.revision,'policySha',g.policy_sha);
+ select * into e from mizizi_private.recording_research_receipts_v1(s) x where x.id=p_evidence
+  and x.claim_key='registry.recording.research' and x.recorded_by_principal_key='system:mizizi'
+  and x.source_kind='provider_api' and x.claim_payload->>'standing'='candidate'
+  and x.claim_payload->>'case_revision'=j.revision::text;
+ if not found then raise exception 'Current provider evidence required' using errcode='42501'; end if;
+ provider:=e.claim_payload->>'provider'; object_id:=e.claim_payload->>'provider_object_id';
+ if provider not in ('apple_music','spotify','musicbrainz') or object_id is null
+  or not coalesce(case provider
+   when 'apple_music' then object_id ~ '^[0-9]{4,24}$' and e.source_ref ~ '^https://music[.]apple[.]com/'
+    and (split_part(e.source_ref,'?',1) like '%/'||object_id or substring(e.source_ref from '[?&]i=([0-9]+)')=object_id)
+   when 'spotify' then object_id ~ '^[A-Za-z0-9]{22}$' and e.source_ref='https://open.spotify.com/track/'||object_id
+   when 'musicbrainz' then object_id ~ '^[a-f0-9-]{36}$' and e.source_ref='https://musicbrainz.org/recording/'||object_id
+   else false end,false)
+  or (e.claim_payload#>>'{observation,isrc}' is not null and
+    e.claim_payload#>>'{observation,isrc}' !~ '^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$')
+  or lower(btrim(e.claim_payload#>>'{observation,title}')) is distinct from
+     lower(btrim((select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='title' limit 1)))
+  or lower(btrim(e.claim_payload#>>'{observation,artist}')) is distinct from
+     lower(btrim((select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='artist_display' limit 1)))
+  or (t.isrc is not null and e.claim_payload#>>'{observation,isrc}' is not null
+    and upper(t.isrc)<>upper(e.claim_payload#>>'{observation,isrc}'))
+  or (t.duration_ms is not null and e.claim_payload#>>'{observation,durationMs}' ~ '^[1-9][0-9]{0,8}$'
+    and abs(t.duration_ms::bigint-(e.claim_payload#>>'{observation,durationMs}')::bigint)>2000)
+ then raise exception 'Provider identity conflicts with the canonical Track' using errcode='23514'; end if;
+ if exists(select 1 from public.registry_track_provider_links l where l.track_id=t.id and l.provider_key=provider
+  and l.match_status='matched' and l.provider_track_id<>object_id
+  and (l.storefront is null or lower(l.storefront)='ke'))
+ then raise exception 'Existing provider link requires separate reconciliation' using errcode='23514'; end if;
+ select authority into prior from mizizi_private.recording_research_provider_reviews_v1
+  where grant_id=g.id and evidence_id=e.id and track_id=t.id;
+ if found then
+  if not exists(select 1 from public.registry_track_provider_links l where l.track_id=t.id
+   and l.provider_key=provider and l.provider_track_id=object_id and l.match_status='matched'
+   and (l.storefront is null or lower(l.storefront)='ke')) then
+   raise exception 'Previously reviewed provider link changed' using errcode='55000'; end if;
+  return prior;
+ end if;
+ if exists(select 1 from public.registry_track_provider_links l where l.track_id=t.id
+  and l.provider_key=provider and l.provider_track_id=object_id and l.match_status='matched'
+  and (l.storefront is null or lower(l.storefront)='ke')) then
+  result:=jsonb_build_object('_authority',jsonb_build_object('mode','already_current','verified',true));
+ elsif exists(select 1 from public.registry_track_provider_links l where l.track_id=t.id
+  and l.provider_key=provider and l.provider_track_id=object_id) then
+  raise exception 'Existing provider link requires separate reconciliation' using errcode='23514';
+ else
+ result:=public.admin_admit_registry_track_provider_link_v1(t.id,provider,object_id,null,null,
+  e.claim_payload#>>'{observation,isrc}',e.claim_payload#>>'{observation,releaseUpc}',null,null,
+  case when e.claim_payload#>>'{observation,durationMs}' ~ '^[1-9][0-9]{0,8}$'
+   then (e.claim_payload#>>'{observation,durationMs}')::integer else null end,
+  case when provider='musicbrainz' then null else 'ke' end,'manual',1,'matched',
+  jsonb_build_object('mizizi_grant_id',g.id,'mizizi_evidence_id',e.id,
+   'evidence_fingerprint',e.assertion_fingerprint,'review_reason',btrim(p_reason)));
+ end if;
+ if result#>>'{_authority,verified}' is distinct from 'true' then
+  raise exception 'Registry provider link verification failed' using errcode='23514'; end if;
+ insert into mizizi_private.recording_research_provider_reviews_v1(grant_id,evidence_id,track_id,reviewed_by,reason,authority)
+ values(g.id,e.id,t.id,actor,btrim(p_reason),result);
+ return result;
+end $$;
+revoke all on function public.admin_admit_mizizi_recording_provider_link_v1(uuid,uuid,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.admin_admit_mizizi_recording_provider_link_v1(uuid,uuid,uuid,text) to authenticated;
+-- Expose the current linked Track identity to authorized Admin reviewers.
+do $patch$
+declare d text; a text;
+begin
+ select pg_get_functiondef('public.admin_mizizi_recording_observations_v1(uuid)'::regprocedure) into d;
+ a:=$a$'evidenceId',e.id,$a$;
+ if strpos(d,a)=0 then raise exception 'Observation review anchor missing'; end if;
+ execute replace(d,a,a||$a$
+   'registryTrackId',case when d.state='confirmed' and exists(select 1 from public.registry_tracks t
+     where t.id=d.canonical_track_id and t.status='active') then d.canonical_track_id else null end,$a$);
+end $patch$;
 commit;
