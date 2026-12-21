@@ -11,6 +11,7 @@ on:
       - "scripts/registry/agents/mizizi/runtime/run-recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/research-worker-cycle-v1.ts"
       - "test/registry/mizizi-recording-*.test.ts"
+      - "scripts/acceptance/check-recording-metadata-policy-v1.mts"
       - "test/registry/mizizi-provider-credentials.test.ts"
       - "supabase/functions/mizizi-provider-credentials/**"
       - "supabase/functions/_shared/mizizi-provider-credentials.ts"
@@ -63,6 +64,7 @@ jobs:
         run: |
           node --experimental-strip-types --test scripts/acceptance/check-recording-source-assessment-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-source-policy-v2.mts
+          node --import tsx --test scripts/acceptance/check-recording-metadata-policy-v1.mts
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
@@ -73,6 +75,7 @@ jobs:
         run: >-
           npx tsc --noEmit --strict --skipLibCheck --target es2022
           --module esnext --moduleResolution bundler --types node
+          scripts/registry/agents/mizizi/runtime/recording-metadata-policy-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
