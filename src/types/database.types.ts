@@ -2290,7 +2290,7 @@ isOneToOne: false
           }
           Functions: {
             "admin_approve_mizizi_recording_research_grant_v1":
-{ Args: { "p_dimensions": string[],"p_edition": string,"p_expires": string,"p_mode": string,"p_policy": string,"p_ranking": string,"p_reason": string,"p_recordings": string[] }; Returns: string
+{ Args: { "p_dimensions": (string)[],"p_edition": string,"p_expires": string,"p_mode": string,"p_policy": string,"p_ranking": string,"p_reason": string,"p_recordings": (string)[] }; Returns: string
                            },
 "admin_mizizi_recording_research_editions_v1":
 { Args: Record<PropertyKey, never>; Returns: Json
