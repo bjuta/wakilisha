@@ -57,11 +57,11 @@ async function getJson(url:string|URL,init:RequestInit={},ms=12000):Promise<unkn
  if(!r.ok)throw new Error("MIZIZI_SOURCE_HTTP_"+r.status);
  return r.json();
 }
-export async function researchApple(s:ResearchSubject,io:ResearchIO):Promise<Candidate[]>{
+export async function researchApple(s:ResearchSubject,io:ResearchIO,env:NodeJS.ProcessEnv=process.env):Promise<Candidate[]>{
  const ids=leadIds(s,"apple_music").filter(x=>/^\d{4,24}$/.test(x));
  const raw:unknown[]=[];
- if(ids.length){for(const id of ids)raw.push(await io(1,()=>appleMusicCatalogSong(id)));}
- else raw.push(await io(1,()=>appleMusicCatalogSearch(s.title,s.artist)));
+ if(ids.length){for(const id of ids)raw.push(await io(1,()=>appleMusicCatalogSong(id,env)));}
+ else raw.push(await io(1,()=>appleMusicCatalogSearch(s.title,s.artist,env)));
  const found:Candidate[]=[];
  for(const body of raw){
   const root=obj(body);
