@@ -58,11 +58,13 @@ insert into mizizi_private.workspace_memberships
   '8bc41000-0000-4000-8000-000000000001','8bc41000-0000-4000-8000-000000000001',
   'Disposable grant lifecycle verification'
  from mizizi_private.workspaces where workspace_key='wakilisha-internal' and status='active';
+insert into public.registry_tracks(id,slug,title,normalized_title,status)
+ values('8bc41000-0000-4000-8000-000000000008','mizizi-grant-fixture-track','Grant fixture','grant fixture','active');
 insert into platform_private.charts2_recording_determination_events_v1
  (id,recording_id,revision,previous_event_id,request_id,request_sha256,actor_id,canonical_track_id,
   state,appearances,assertions,review_note,evidence_url)
  values('8bc41000-0000-4000-8000-000000000004','8bc41000-0000-4000-8000-000000000003',1,null,
-  '8bc41000-0000-4000-8000-000000000005',repeat('a',64),'8bc41000-0000-4000-8000-000000000001',null,
+  '8bc41000-0000-4000-8000-000000000005',repeat('a',64),'8bc41000-0000-4000-8000-000000000001','8bc41000-0000-4000-8000-000000000008',
   'confirmed','[{"rank":1,"receipt_id":"8bc41000-0000-4000-8000-000000000006","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]',
   '[{"field":"title","value":"Grant fixture"},{"field":"artist_display","value":"Fixture Artist"}]',
   'Disposable grant lifecycle verification with exact target and actor','https://example.test/grant-fixture');
@@ -72,7 +74,7 @@ select set_config('request.jwt.claim.role','authenticated',true);
 set local role authenticated;
 select public.admin_approve_mizizi_recording_research_grant_v1(
  'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
- array['identity','isrc'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ array['identity','isrc','registry'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
  now()+interval '1 hour','Disposable grant lifecycle verification') as grant_id
 \gset
 select public.admin_start_mizizi_recording_research_grant_v1(:'grant_id'::uuid);
@@ -130,6 +132,49 @@ begin
   raise exception 'Revoked grant was accepted';
  exception when sqlstate '55000' then null;
  end;
+end $test$;
+reset session authorization;
+-- A second scoped grant exercises an actual provider observation through the
+-- existing Registry provider-link authority. The entire fixture rolls back.
+set local role authenticated;
+select public.admin_approve_mizizi_recording_research_grant_v1(
+ 'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
+ array['identity','registry'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ now()+interval '1 hour','Disposable provider review verification') as grant_two
+\gset
+select public.admin_start_mizizi_recording_research_grant_v1(:'grant_two'::uuid);
+reset role;
+set session authorization mizizi_worker_a;
+select set_config('wk.grant_two',:'grant_two',true);
+do $test$
+declare cohort jsonb; job uuid; eid uuid; completed jsonb; sid uuid;
+begin
+ select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
+  current_setting('wk.grant_two')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+ job:=(cohort->0->>'jobId')::uuid;
+ perform * from public.mizizi_claim_recording_research_jobs_v1(array[job],'fixture-worker-two',1,600);
+ perform mizizi_private.reserve_recording_research_requests_v1(job,'fixture-worker-two',1);
+ eid:=mizizi_private.record_recording_research_observation_v1(job,'fixture-worker-two','apple_music',
+  '99999999999999','https://music.apple.com/ke/song/99999999999999',repeat('b',64),
+  '{"title":"Grant fixture","artist":"Fixture Artist"}'::jsonb,'candidate');
+ sid:=(cohort->0->>'caseId')::uuid;
+ completed:=public.mizizi_complete_recording_research_job_v1(job,'fixture-worker-two',
+  jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',sid,
+   'status','evidence_recorded','sourceReferences',jsonb_build_array(eid)));
+ perform set_config('wk.evidence_two',eid::text,true);
+end $test$;
+reset session authorization;
+set session authorization authenticator;
+set local role authenticated;
+select public.admin_admit_mizizi_recording_provider_link_v1(:'grant_two'::uuid,
+ '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+ 'Disposable independently reviewed provider match');
+do $test$
+begin
+ if not exists(select 1 from public.registry_track_provider_links where
+  track_id='8bc41000-0000-4000-8000-000000000008' and provider_key='apple_music'
+  and provider_track_id='99999999999999' and match_status='matched') then
+  raise exception 'Reviewed provider link missing'; end if;
 end $test$;
 reset session authorization;
 rollback;
