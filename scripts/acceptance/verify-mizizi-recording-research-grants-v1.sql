@@ -40,3 +40,66 @@ begin
 end $test$;
 rollback;
 \echo MIZIZI_RECORDING_GRANT_BOUNDARIES=PASS
+
+-- Exercise the authenticated approval and restricted-worker admission path.
+-- All identities, determinations, jobs and grants exist only in this transaction.
+begin;
+insert into auth.users(id,email,aud,role) values
+ ('8bc41000-0000-4000-8000-000000000001','mizizi-grant-fixture@example.invalid','authenticated','authenticated');
+insert into auth.sessions(id,user_id) values
+ ('8bc41000-0000-4000-8000-000000000002','8bc41000-0000-4000-8000-000000000001');
+insert into public.user_role_assignments(user_id,role_key,status)
+ values('8bc41000-0000-4000-8000-000000000001','administrator','active');
+insert into mizizi_private.workspace_memberships
+ (workspace_id,user_id,member_role,grant_source,granted_by,last_changed_by,change_reason)
+ select id,'8bc41000-0000-4000-8000-000000000001','steward','internal_bootstrap',
+  '8bc41000-0000-4000-8000-000000000001','8bc41000-0000-4000-8000-000000000001',
+  'Disposable grant lifecycle verification'
+ from mizizi_private.workspaces where workspace_key='wakilisha-internal' and status='active';
+insert into platform_private.charts2_recording_determination_events_v1
+ (id,recording_id,revision,previous_event_id,request_id,request_sha256,actor_id,canonical_track_id,
+  state,appearances,assertions,review_note,evidence_url)
+ values('8bc41000-0000-4000-8000-000000000004','8bc41000-0000-4000-8000-000000000003',1,null,
+  '8bc41000-0000-4000-8000-000000000005',repeat('a',64),'8bc41000-0000-4000-8000-000000000001',null,
+  'confirmed','[{"rank":1,"receipt_id":"8bc41000-0000-4000-8000-000000000006","source_key":"apple_ke","provider_key":"apple_music","provider_track_id":"1846452662","reuse":false}]',
+  '[{"field":"title","value":"Grant fixture"},{"field":"artist_display","value":"Fixture Artist"}]',
+  'Disposable grant lifecycle verification with exact target and actor','https://example.test/grant-fixture');
+select set_config('request.jwt.claims','{"sub":"8bc41000-0000-4000-8000-000000000001","role":"authenticated","session_id":"8bc41000-0000-4000-8000-000000000002"}',true);
+select set_config('request.jwt.claim.sub','8bc41000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claim.role','authenticated',true);
+set local role authenticated;
+select public.admin_approve_mizizi_recording_research_grant_v1(
+ 'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
+ array['identity','isrc'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ now()+interval '1 hour','Disposable grant lifecycle verification') as grant_id
+\gset
+select public.admin_start_mizizi_recording_research_grant_v1(:'grant_id'::uuid);
+reset role;
+set session authorization mizizi_worker_a;
+select set_config('wk.grant_id',:'grant_id',true);
+select set_config('wk.cohort',coalesce(jsonb_agg(x.result),'[]'::jsonb)::text,true)
+ from mizizi_private.admit_recording_research_grant_v1(:'grant_id'::uuid,
+  '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+do $test$
+begin
+ if jsonb_array_length(current_setting('wk.cohort')::jsonb)<>1
+  or current_setting('wk.cohort')::jsonb->0->>'recordingId'<>'8bc41000-0000-4000-8000-000000000003'
+ then raise exception 'Grant admitted an unexpected target'; end if;
+end $test$;
+reset session authorization;
+set local role authenticated;
+select public.admin_revoke_mizizi_recording_research_grant_v1(:'grant_id'::uuid,'Disposable grant revocation verification');
+reset role;
+set session authorization mizizi_worker_a;
+do $test$
+begin
+ begin
+  perform * from mizizi_private.admit_recording_research_grant_v1(current_setting('wk.grant_id')::uuid,
+    '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011');
+  raise exception 'Revoked grant was accepted';
+ exception when sqlstate '55000' then null;
+ end;
+end $test$;
+reset session authorization;
+rollback;
+\echo MIZIZI_RECORDING_GRANT_LIFECYCLE=PASS

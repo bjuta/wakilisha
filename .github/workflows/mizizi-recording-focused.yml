@@ -64,7 +64,7 @@ jobs:
   recording-contracts:
     name: Recording mandate, evidence binding and authority reader
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +88,11 @@ jobs:
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
             test/registry/mizizi-recording-apple-music-pilot.test.ts
+      - name: Build Admin frontend
+        env:
+          VITE_PUBLIC_SUPABASE_URL: https://example.invalid
+          VITE_PUBLIC_SUPABASE_ANON_KEY: disposable-build-placeholder
+        run: npm run build:app
       - name: Check TypeScript
         run: >-
           npx tsc --noEmit --strict --skipLibCheck --target es2022
