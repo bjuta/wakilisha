@@ -304,6 +304,14 @@ const CI_MARKERS = Object.freeze([
   "WK100_LOCAL_PRIVATE_SERVICE_BYTE_READBACK_SHA256=PASS",
   "WK100_CI_LOCAL_AUTH_STORAGE_CONTRACT_AND_LEASE_VOLUME_DESTROYED=PASS",
 ]);
+export const RECORDING_DISCOGRAPHY_MODE = "recording_discography_read_disposable_ci_v1";
+const RECORDING_DISCOGRAPHY_MIGRATION = "supabase/migrations/20261221182411_mizizi_recording_discography_read_v1.sql";
+const RECORDING_DISCOGRAPHY_SHA = "3408ce25082af34a72e59616e1f3a341ca9e560165a82ea07a3ff9fd689ca09f";
+export const RECORDING_DISCOGRAPHY_MARKERS = Object.freeze([
+  "WK_RECORDING_EXACT_LEDGER=318","WK_RECORDING_EXACT_LEDGER=319",
+  "WK_RECORDING_DISCOGRAPHY_SCHEMA=PASS","RECORDING_DISCOGRAPHY_READ=PASS",
+  "RECORDING_DISCOGRAPHY_READ_ACL=PASS","WK_RECORDING_LOCAL_CLEANUP=PASS",
+]);
 export const RECORDING_DURATION_MODE = "recording_duration_disposable_ci_v1";
 const RECORDING_DURATION_MIGRATION = "supabase/migrations/20261221170640_mizizi_recording_duration_admission_v1.sql";
 const RECORDING_DURATION_SHA = "876dea62f1012e9da0a2f6986d0e643d6da922360ef6c59aebddb86bd37d4902";
@@ -355,7 +363,8 @@ function git(args,{allowFailure=false}={}) {
   return {status:r.status,stdout:r.stdout??""};
 }
 export function isDisposableCiReplayProof(proof){
-  return proof?.proof_mode===RECORDING_DURATION_MODE ||
+  return proof?.proof_mode===RECORDING_DISCOGRAPHY_MODE ||
+    proof?.proof_mode===RECORDING_DURATION_MODE ||
     proof?.proof_mode===RECORDING_CHART_ANCHORED_MODE ||
     proof?.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE ||
     proof?.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE ||
@@ -521,6 +530,18 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording worker exact ledger, public type parity or verifier binding missing");
+  const isRecordingDiscography=proof?.proof_mode===RECORDING_DISCOGRAPHY_MODE;
+  if(isRecordingDiscography!==(migrationFile===RECORDING_DISCOGRAPHY_MIGRATION))
+    e.push("Recording discography requires its exact migration replay proof");
+  if(isRecordingDiscography && (proof?.migration_sha256!==RECORDING_DISCOGRAPHY_SHA ||
+      proof?.migration_version!=="20261221182411" || proof?.baseline_migration_count!==318 ||
+      proof?.schema_migration_count!==319 || proof?.schema_migration_head!=="20261221182411" ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") || !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
+    e.push("Recording discography ledger, type parity or verifier binding missing");
   const isRecordingDuration=proof?.proof_mode===RECORDING_DURATION_MODE;
   if(isRecordingDuration!==(migrationFile===RECORDING_DURATION_MIGRATION))
     e.push("Recording duration requires its exact migration replay proof");
@@ -650,17 +671,18 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingServer=proof.proof_mode===RECORDING_SERVER_CI_REPLAY_PROOF_MODE;
     const recordingWorker=proof.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
     const recordingClasses=proof.proof_mode===RECORDING_CLASSES_CI_REPLAY_PROOF_MODE;
+    const recordingDiscography=proof.proof_mode===RECORDING_DISCOGRAPHY_MODE;
     const recordingDuration=proof.proof_mode===RECORDING_DURATION_MODE;
     const recordingAnchor=proof.proof_mode===RECORDING_CHART_ANCHORED_MODE;
     const recordingLifecycle=proof.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE;
     const recordingPermissionRemoval=proof.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE;
-    if(recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    if(recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
-      if(baselineTypes.status!==0 || ((recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingDuration || recordingAnchor || recordingLifecycle) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
+      if(baselineTypes.status!==0 || ((recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
         errors.push("Recording research committed public types do not match the required schema transition");
       for(const [file,blob] of [[RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
         [RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
