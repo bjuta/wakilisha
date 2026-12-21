@@ -266,6 +266,46 @@ begin
  end loop;
 end $patch$;
 
+-- Retire only jobs bound to an inactive grant. Live leases remain owned by
+-- their worker until it fails or the lease expires.
+do $patch$
+declare d text; a text;
+begin
+ select pg_get_functiondef('public.mizizi_fail_case_research_job_v1(uuid,text,text,boolean,integer)'::regprocedure) into d;
+ a:=$a$p_job_id,p_worker_id,p_error,p_retryable,p_retry_delay_seconds$a$;
+ if strpos(d,a)=0 then raise exception 'Failure retry anchor missing'; end if;
+ execute replace(d,a,$a$p_job_id,p_worker_id,p_error,
+   p_retryable and not (mizizi_private.recording_research_grant_job_v1(p_job_id,false)
+     and not mizizi_private.recording_research_grant_job_v1(p_job_id,true)),p_retry_delay_seconds$a$);
+end $patch$;
+
+create function mizizi_private.retire_inactive_recording_grant_jobs_v1()
+returns integer language plpgsql security definer set search_path=pg_catalog as $$
+declare j record; n integer:=0; worker text:='recording-grant-cleanup';
+begin
+ perform mizizi_private.assert_recording_research_executor_v1();
+ for j in
+  select q.id from platform_private.jobs q
+  join mizizi_private.recording_research_grant_jobs_v1 b on b.job_id=q.id
+  where not mizizi_private.recording_research_grant_active_v1(b.grant_id)
+   and q.command_type='mizizi.case_research_v1' and q.job_type='mizizi.case_research_v1'
+   and (q.status in ('queued','retry_wait') or
+    (q.status='running' and q.lease_expires_at<=now()))
+  order by q.created_at limit 100 for update of q skip locked
+ loop
+  update platform_private.jobs set status='running',locked_by=worker,locked_at=now(),
+   lease_expires_at=now()+interval '60 seconds',started_at=coalesce(started_at,now())
+   where id=j.id;
+  perform public.mizizi_fail_case_research_job_v1(j.id,worker,'Research grant revoked or expired',false,60);
+  n:=n+1;
+ end loop;
+ return n;
+end $$;
+revoke all on function mizizi_private.retire_inactive_recording_grant_jobs_v1()
+ from public,anon,authenticated,service_role;
+grant execute on function mizizi_private.retire_inactive_recording_grant_jobs_v1()
+ to mizizi_worker_a,mizizi_worker_b;
+
 create function mizizi_private.admit_recording_research_grant_v1(p_grant uuid,p_policy text)
 returns setof jsonb language plpgsql security definer set search_path=pg_catalog as $$
 declare g mizizi_private.recording_research_grants_v1%rowtype; t jsonb; w uuid; c uuid; rev integer;

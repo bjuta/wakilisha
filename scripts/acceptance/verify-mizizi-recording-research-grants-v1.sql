@@ -134,6 +134,16 @@ begin
  end;
 end $test$;
 reset session authorization;
+-- A running revoked job must terminate even when the worker requests a retry.
+set session authorization mizizi_worker_a;
+select public.mizizi_fail_case_research_job_v1(current_setting('wk.job_id')::uuid,
+ 'fixture-worker','Grant revoked',true,60);
+reset session authorization;
+do $test$
+begin
+ if (select status from platform_private.jobs where id=current_setting('wk.job_id')::uuid)<>'dead_letter'
+ then raise exception 'Revoked job did not terminate'; end if;
+end $test$;
 -- A second scoped grant exercises an actual provider observation through the
 -- existing Registry provider-link authority. The entire fixture rolls back.
 set local role authenticated;
@@ -177,5 +187,39 @@ begin
   raise exception 'Reviewed provider link missing'; end if;
 end $test$;
 reset session authorization;
+-- A queued revoked grant is retired by the worker polling cleanup.
+set session authorization authenticator;
+set local role authenticated;
+select public.admin_approve_mizizi_recording_research_grant_v1(
+ 'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
+ array['identity'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ now()+interval '1 hour','Disposable queued revocation verification') as grant_three
+\gset
+select public.admin_start_mizizi_recording_research_grant_v1(:'grant_three'::uuid);
+reset role;
+reset session authorization;
+set session authorization mizizi_worker_a;
+select set_config('wk.grant_three',:'grant_three',true);
+do $test$
+declare cohort jsonb;
+begin
+ select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
+  current_setting('wk.grant_three')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+ perform set_config('wk.job_three',cohort->0->>'jobId',true);
+end $test$;
+reset session authorization;
+set session authorization authenticator;
+set local role authenticated;
+select public.admin_revoke_mizizi_recording_research_grant_v1(:'grant_three'::uuid,'Disposable queued revocation verification');
+reset role;
+reset session authorization;
+set session authorization mizizi_worker_a;
+select mizizi_private.retire_inactive_recording_grant_jobs_v1();
+reset session authorization;
+do $test$
+begin
+ if (select status from platform_private.jobs where id=current_setting('wk.job_three')::uuid)<>'dead_letter'
+ then raise exception 'Queued revoked job did not terminate'; end if;
+end $test$;
 rollback;
 \echo MIZIZI_RECORDING_GRANT_LIFECYCLE=PASS

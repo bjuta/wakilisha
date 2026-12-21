@@ -54,6 +54,7 @@ async function main() {
   const listGrants=async(excluded:string[])=>{
     const session=await openRecordingWorkerDatabase(env);
     try {
+      await session.client.query("select mizizi_private.retire_inactive_recording_grant_jobs_v1()");
       const r=await session.client.query("select mizizi_private.list_recording_research_grant_requests_v1($1::uuid[]) as id",[excluded]);
       return r.rows.map(x=>x.id);
     } finally {await session.close();}
