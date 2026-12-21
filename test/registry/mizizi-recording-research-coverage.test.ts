@@ -29,6 +29,8 @@ it("reuses evidence only when it covers the requested dimensions",()=>{
  const web=[{provider:"web",standing:"candidate",fields:{credit:"Producer: A"}}];
  expect(reusable("web",["credits"],web)).toBe(true);
  expect(reusable("web",["duration"],web)).toBe(false);
+ expect(reusable("apple_music",["release"],[{provider:"apple_music",standing:"candidate",fields:{releaseTitle:"Album",releaseDate:"2026"}}])).toBe(false);
+ expect(reusable("apple_music",["release","credits"],[{provider:"apple_music",standing:"candidate",fields:{releaseDetailsChecked:true,creditsChecked:true}}])).toBe(true);
 });
 
 import {extractStructuredRecordingFactsV1} from "../../scripts/registry/agents/mizizi/runtime/recording-web-structured-v1";
@@ -36,11 +38,11 @@ it("extracts only explicitly bound structured recording facts",()=>{
  const subject={title:"Song",artist:"Artist",leads:[],assertions:[]};
  const page={status:200,contentType:"text/html",body:'<script type="application/ld+json">'+JSON.stringify({
   "@graph":[{"@type":"MusicRecording",name:"Song",byArtist:{"@type":"MusicGroup",name:"Artist"},
-    isrcCode:"US-AAA-12-34567",duration:"PT3M12S",inAlbum:{name:"Album",datePublished:"2026-12-14"},producer:{name:"Producer"}},
+    isrcCode:"US-AAA-12-34567",duration:"PT3M12S",inAlbum:{name:"Album",datePublished:"2026-12-14",gtin13:"1234567890123"},producer:{name:"Producer"},composer:[{name:"Composer A"},{name:"Composer B"}],position:2,discNumber:1},
    {"@type":"MusicRecording",name:"Song",byArtist:{name:"Other"},isrcCode:"USAAA1234568"}]
  })+'</script>'};
  const results=extractStructuredRecordingFactsV1(subject,page,new URL("https://publisher.example/song"));
  expect(results).toHaveLength(1);
- expect(results[0].fields).toMatchObject({isrc:"USAAA1234567",durationMs:192000,releaseTitle:"Album",releaseDate:"2026-12-14",credit:"Producer: Producer"});
+ expect(results[0].fields).toMatchObject({isrc:"USAAA1234567",durationMs:192000,releaseTitle:"Album",releaseDate:"2026-12-14",credit:"Producer: Producer",composer:"Composer A · Composer B",releaseUpc:"1234567890123",trackNumber:2,discNumber:1});
  expect(extractStructuredRecordingFactsV1(subject,{...page,status:403},new URL("https://publisher.example/song"))).toEqual([]);
 });

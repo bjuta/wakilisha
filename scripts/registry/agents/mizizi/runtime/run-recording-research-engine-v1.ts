@@ -29,7 +29,8 @@ const QUESTIONS=["isrc","releaseTitle","releaseDate","releaseType","durationMs",
 
 const FIELD_DIMENSIONS:Record<string,string>={title:"identity",artist:"identity",context:"identity",
  isrc:"isrc",releaseTitle:"release",releaseDate:"release",releaseType:"release",label:"release",distributor:"release",
- durationMs:"duration",artworkAvailable:"artwork",artworkRef:"artwork",credit:"credits",
+ releaseUpc:"release",trackNumber:"release",discNumber:"release",releaseDetailsChecked:"release",
+ durationMs:"duration",artworkAvailable:"artwork",artworkRef:"artwork",credit:"credits",composer:"credits",lyricist:"credits",producer:"credits",performer:"credits",creditsChecked:"credits",
  previewAvailable:"preview",previewRef:"preview",destinationAvailable:"destination"};
 
 export function createRecordingResearchHandler(input:{query:Query;workerId:string;policy:RecordingResearchPolicy;env:NodeJS.ProcessEnv;

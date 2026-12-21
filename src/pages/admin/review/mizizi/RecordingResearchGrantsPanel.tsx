@@ -149,8 +149,8 @@ export function RecordingResearchGrantsPanel(){
          {evidenceError?<p role="alert">Evidence could not be verified.</p>:evidence===null?<p role="status">Loading evidence…</p>:<>
           {g.dimensions.map(d=>{
            const keys:Record<RecordingDimension,string[]>={identity:["title","artist"],isrc:["isrc"],registry:[],
-            release:["releaseTitle","releaseDate","releaseType","label","distributor"],duration:["durationMs"],
-            artwork:["artworkAvailable","artworkRef"],credits:["credit"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]};
+            release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],duration:["durationMs"],
+            artwork:["artworkAvailable","artworkRef"],credits:["credit","composer","lyricist","producer","performer"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]};
            const rows=evidence.filter(e=>e.current&&keys[d].some(k=>k in e.fields));
            return <div key={d} className="mt-2">
             <p className="font-semibold">{d} · {d==="registry"?"See Registry authority":rows.some(e=>e.standing==="conflict")?"Contested":rows.length?"Observed":"Unresolved"}</p>

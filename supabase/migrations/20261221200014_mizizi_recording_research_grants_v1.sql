@@ -339,10 +339,10 @@ returns boolean language sql stable security definer set search_path=pg_catalog 
   where b.job_id=p_job and not (
    case when k in ('title','artist') then 'identity'
     when k='isrc' then 'isrc'
-    when k in ('releaseTitle','releaseDate','releaseType','label','distributor') then 'release'
+    when k in ('releaseTitle','releaseDate','releaseType','releaseUpc','trackNumber','discNumber','releaseDetailsChecked','label','distributor') then 'release'
     when k='durationMs' then 'duration'
     when k in ('artworkAvailable','artworkRef') then 'artwork'
-    when k='credit' then 'credits'
+    when k in ('credit','composer','lyricist','producer','performer','creditsChecked') then 'credits'
     when k in ('previewAvailable','previewRef') then 'preview'
     when k='destinationAvailable' then 'destination'
     when k='context' then 'identity'
@@ -443,6 +443,33 @@ begin
  if strpos(d,a)=0 then raise exception 'Media text validation anchor missing'; end if;
  execute replace(d,a,b);
 end $patch$;
+-- Additional factual fields remain bounded private observations. Positions are
+-- positive integers and UPCs retain leading zeroes.
+do $patch$
+declare d text; a text; b text;
+begin
+ select pg_get_functiondef('mizizi_private.record_recording_research_observation_v1(uuid,text,text,text,text,text,jsonb,text)'::regprocedure) into d;
+ a:=$a$'credit','distributor','context'$a$;
+ b:=$a$'credit','composer','lyricist','producer','performer','releaseUpc','trackNumber','discNumber','releaseDetailsChecked','creditsChecked','distributor','context'$a$;
+ if strpos(d,a)=0 then raise exception 'Extended observation allowlist anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$or (kv.key='durationMs' and$a$;
+ b:=$a$or (kv.key in ('trackNumber','discNumber') and
+    (jsonb_typeof(kv.value)<>'number' or kv.value::text !~ '^[1-9][0-9]{0,3}$'))
+    or (kv.key='releaseUpc' and (kv.value#>>'{}') !~ '^[0-9]{8,14}$')
+    or (kv.key='durationMs' and$a$;
+ if strpos(d,a)=0 then raise exception 'Extended observation validation anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$kv.key in ('artworkAvailable','previewAvailable','destinationAvailable')$a$;
+ b:=$a$kv.key in ('artworkAvailable','previewAvailable','destinationAvailable','releaseDetailsChecked','creditsChecked')$a$;
+ if strpos(d,a)=0 then raise exception 'Extended observation boolean anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$kv.key not in ('durationMs','artworkAvailable'$a$;
+ b:=$a$kv.key not in ('durationMs','trackNumber','discNumber','releaseDetailsChecked','creditsChecked','artworkAvailable'$a$;
+ if strpos(d,a)=0 then raise exception 'Extended observation type anchor missing'; end if;
+ execute replace(d,a,b);
+end $patch$;
+
 -- Reuse the existing typed ISRC and duration admissions only for explicitly
 -- scoped grants. Standing operation authority and independent verification
 -- remain mandatory. No new Registry operation authority is issued here.

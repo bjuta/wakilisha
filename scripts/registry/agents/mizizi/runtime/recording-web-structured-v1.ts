@@ -29,16 +29,24 @@ export function extractStructuredRecordingFactsV1(s:ResearchSubject,page:WebPage
    const names=artists.map(a=>text(object(a).name??a)).filter((a):a is string=>!!a);
    const artist=names.join(" & ");
    if(title&&artist&&norm(title)===norm(s.title)&&norm(artist)===norm(s.artist)){
-    const f:Fields={title,artist};
+    const f:Fields={title,artist,releaseDetailsChecked:true,creditsChecked:true};
     const code=text(o.isrcCode)?.replace(/[-\s]/g,"").toUpperCase();
     if(code&&/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(code))f.isrc=code;
     const ms=duration(o.duration);if(ms)f.durationMs=ms;
     const album=object(o.inAlbum),albumTitle=text(album.name),date=text(album.datePublished??o.datePublished);
     if(albumTitle)f.releaseTitle=albumTitle;
     if(date&&/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(date))f.releaseDate=date;
-    const producer=Array.isArray(o.producer)?o.producer[0]:o.producer;
-    const producerName=text(object(producer).name??producer);
-    if(producerName)f.credit="Producer: "+producerName;
+    const namesFor=(v:unknown)=>[...new Set((Array.isArray(v)?v:[v]).slice(0,12)
+     .map(x=>text(object(x).name??x)).filter((x):x is string=>!!x))].join(" · ").slice(0,500);
+    const roles=["composer","lyricist","producer","performer"] as const;
+    for(const role of roles){const value=namesFor(o[role]);if(value)f[role]=value;}
+    const upc=text(album.gtin13??album.gtin12??album.gtin8);
+    if(upc&&/^\d{8,14}$/.test(upc))f.releaseUpc=upc;
+    const position=(v:unknown)=>{const n=typeof v==="number"?v:typeof v==="string"&&/^\d{1,4}$/.test(v)?Number(v):0;
+     return Number.isSafeInteger(n)&&n>0&&n<=9999?n:undefined;};
+    const track=position(o.position??o.trackNumber),disc=position(o.discNumber);
+    if(track)f.trackNumber=track;if(disc)f.discNumber=disc;
+    if(f.producer)f.credit="Producer: "+f.producer;
     else f.credit="Artist: "+artist;
     found.push({provider:"web",objectId:hash(url.href+"\n"+title+"\n"+artist).slice(0,48),
      sourceRef:url.href,payloadSha:hash(page.body),fields:f,standing:"candidate"});

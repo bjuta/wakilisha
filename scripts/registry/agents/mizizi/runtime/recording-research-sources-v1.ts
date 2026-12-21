@@ -82,9 +82,12 @@ export async function researchApple(s:ResearchSubject,io:ResearchIO,env:NodeJS.P
   for(const song of songs){
    if(!safeId(song.id)||!/^\d{4,24}$/.test(String(song.id)))continue;
    const parsed=parseAppleMusicSongV1({data:[song]},String(song.id));
+   const attr=obj(song.attributes);
    const f=fields({title:parsed.title,artist:parsed.artist,isrc:parsed.isrc,releaseTitle:parsed.releaseTitle,
     releaseDate:parsed.releaseDate,durationMs:parsed.durationMs,artworkAvailable:!!parsed.artworkUrl,
-    previewAvailable:!!parsed.previewUrl,destinationAvailable:!!parsed.providerUrl});
+    previewAvailable:!!parsed.previewUrl,destinationAvailable:!!parsed.providerUrl,
+    trackNumber:attr.trackNumber,discNumber:attr.discNumber,releaseType:attr.albumType,composer:attr.composerName,
+    releaseDetailsChecked:true,creditsChecked:true});
    const artwork=mediaRef("apple_music","artworkRef",parsed.artworkUrl);
    const preview=mediaRef("apple_music","previewRef",parsed.previewUrl);
    if(artwork)f.artworkRef=artwork;
@@ -118,7 +121,8 @@ export async function researchSpotify(s:ResearchSubject,io:ResearchIO,env:NodeJS
  return list(raw.flatMap(body=>(ids.length?[obj(body)]:rows(obj(obj(body).tracks).items)).map(song=>{
   const album=obj(song.album),f=fields({title:song.name,artist:rows(song.artists).map(a=>a.name).join(" & "),
    isrc:obj(song.external_ids).isrc,releaseTitle:album.name,releaseDate:album.release_date,releaseType:album.album_type,
-   durationMs:song.duration_ms,artworkAvailable:rows(album.images).length>0,previewAvailable:typeof song.preview_url==="string",
+   durationMs:song.duration_ms,trackNumber:song.track_number,discNumber:song.disc_number,
+   releaseUpc:obj(album.external_ids).upc,releaseDetailsChecked:true,creditsChecked:true,artworkAvailable:rows(album.images).length>0,previewAvailable:typeof song.preview_url==="string",
    destinationAvailable:typeof obj(song.external_urls).spotify==="string"});
   const artwork=mediaRef("spotify","artworkRef",obj(rows(album.images)[0]).url);
   const preview=mediaRef("spotify","previewRef",song.preview_url);
@@ -140,7 +144,8 @@ export async function researchMusicBrainz(s:ResearchSubject,io:ResearchIO,policy
   const rs=rows(song.releases), artists=rows(song["artist-credit"]);
   const f=fields({title:song.title,artist:artists.map(a=>String(a.name??obj(a.artist).name??"")+String(a.joinphrase??"")).join(""),
     isrc:Array.isArray(song.isrcs)&&song.isrcs.length===1?song.isrcs[0]:null,durationMs:song.length,
-    releaseTitle:rs.length===1?rs[0].title:null,releaseDate:rs.length===1?rs[0].date:null});
+    releaseTitle:rs.length===1?rs[0].title:null,releaseDate:rs.length===1?rs[0].date:null,
+    releaseUpc:rs.length===1?rs[0].barcode:null,releaseDetailsChecked:true,creditsChecked:true});
   if(typeof f.artist==="string")f.credit="Artist: "+f.artist;
   if(!exact(s,f)||typeof song.id!=="string"||!/^[-a-f0-9]{36}$/.test(song.id))return null;
   return candidate("musicbrainz",song.id,"https://musicbrainz.org/recording/"+song.id,song,f,"candidate");

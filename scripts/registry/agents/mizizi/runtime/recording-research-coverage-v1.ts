@@ -54,6 +54,12 @@ export function hasReusableProviderEvidenceV1(
  const fields=relevant[provider];
  if(!fields)return false;
  const keys=dimensions.flatMap(d=>fields[d]??[]);
- return keys.every(k=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
-  Object.prototype.hasOwnProperty.call(r.fields,k)));
+ const has=(k:string)=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
+  Object.prototype.hasOwnProperty.call(r.fields,k));
+ const checked=(k:string)=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
+  (r.fields as Record<string,unknown>)[k]===true);
+ if(dimensions.includes("release")&&!checked("releaseDetailsChecked"))return false;
+ if(dimensions.includes("credits")&&!checked("creditsChecked"))return false;
+ return keys.filter(k=>(k!=="credit"||!checked("creditsChecked")) &&
+  (!["releaseTitle","releaseDate","releaseType"].includes(k)||!checked("releaseDetailsChecked"))).every(k=>has(k));
 }
