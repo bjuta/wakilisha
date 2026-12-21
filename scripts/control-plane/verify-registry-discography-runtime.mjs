@@ -360,8 +360,13 @@ for (const [key, expected] of Object.entries({
   }
 }
 
-requireText(provider, "fetchCompleteRelationship", providerPath);
+const catalogPath = "supabase/functions/_shared/apple-discography-catalog-v1.ts";
+const catalog = read(catalogPath);
+requireText(provider, "fetchAppleDiscographyAlbumV1 as fetchAlbum", providerPath);
 requireText(provider, "appleContinuation", providerPath);
+requireText(catalog, "fetchCompleteRelationship", catalogPath);
+requireText(catalog, 'url.origin !== "https://api.music.apple.com"', catalogPath);
+requireText(catalog, 'redirect: "error"', catalogPath);
 requireText(governedHandler, 'mode === "discover"', governedHandlerPath);
 requireText(governedHandler, 'mode === "acquire"', governedHandlerPath);
 requireText(governedBroker, "admin_validate_registry_discography_acquisition_v1", governedBrokerPath);
