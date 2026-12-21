@@ -281,6 +281,7 @@ begin
  if result is not null then
   return query select value from jsonb_array_elements(result); return;
  end if;
+ result:='[]'::jsonb;
  select id into strict w from mizizi_private.workspaces where workspace_key='wakilisha-internal'
   and workspace_kind='internal' and status='active';
  for t in select value from jsonb_array_elements(g.targets) loop

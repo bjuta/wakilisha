@@ -46,7 +46,7 @@ export function hasReusableProviderEvidenceV1(
   spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType"],
    duration:["durationMs"],artwork:["artworkAvailable"],credits:["credit"],preview:["previewAvailable"],destination:["destinationAvailable"]},
   musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate"],duration:["durationMs"],credits:["credit"]},
-  web:{credits:["credit"]}
+  web:{isrc:["isrc"],release:["releaseTitle","releaseDate"],duration:["durationMs"],credits:["credit"]}
  };
  const prior=receipts.filter(r=>r.provider===provider&&(r.standing==="candidate"||r.standing==="conflict"));
  if(!prior.length)return false;

@@ -26,6 +26,9 @@ it("reuses evidence only when it covers the requested dimensions",()=>{
  expect(reusable("apple_music",["identity","artwork"],prior)).toBe(false);
  expect(reusable("apple_music",["identity","artwork"],[...prior,{provider:"apple_music",standing:"candidate",fields:{artworkAvailable:false}}])).toBe(true);
  expect(reusable("spotify",["identity"],prior)).toBe(false);
+ const web=[{provider:"web",standing:"candidate",fields:{credit:"Producer: A"}}];
+ expect(reusable("web",["credits"],web)).toBe(true);
+ expect(reusable("web",["duration"],web)).toBe(false);
 });
 
 import {extractStructuredRecordingFactsV1} from "../../scripts/registry/agents/mizizi/runtime/recording-web-structured-v1";
