@@ -27,7 +27,8 @@ it("reuses evidence only when it covers the requested dimensions",()=>{
  expect(reusable("apple_music",["identity","artwork"],[...prior,{provider:"apple_music",standing:"candidate",fields:{artworkAvailable:false}}])).toBe(true);
  expect(reusable("spotify",["identity"],prior)).toBe(false);
  const web=[{provider:"web",standing:"candidate",fields:{credit:"Producer: A"}}];
- expect(reusable("web",["credits"],web)).toBe(true);
+ expect(reusable("web",["credits"],web)).toBe(false);
+ expect(reusable("web",["credits"],[{...web[0],fields:{credit:"Producer: A",creditsChecked:true}}])).toBe(true);
  expect(reusable("web",["duration"],web)).toBe(false);
  expect(reusable("apple_music",["release"],[{provider:"apple_music",standing:"candidate",fields:{releaseTitle:"Album",releaseDate:"2026"}}])).toBe(false);
  expect(reusable("apple_music",["release","credits"],[{provider:"apple_music",standing:"candidate",fields:{releaseDetailsChecked:true,creditsChecked:true}}])).toBe(true);

@@ -703,6 +703,7 @@ declare actor uuid; g mizizi_private.recording_research_grants_v1%rowtype;
  d platform_private.charts2_recording_determination_events_v1%rowtype;
  t public.registry_tracks%rowtype; e platform_private.registry_evidence_assertions%rowtype;
  j record; s jsonb; result jsonb; prior jsonb; provider text; object_id text;
+ link_id uuid; decision_id uuid; projection jsonb;
 begin
  actor:=mizizi_private.assert_headquarters_operator_v1('steward');
  if not coalesce(public.current_user_has_capability('manage_registry'),false) then
@@ -783,6 +784,27 @@ begin
  end if;
  if result#>>'{_authority,verified}' is distinct from 'true' then
   raise exception 'Registry provider link verification failed' using errcode='23514'; end if;
+ -- Project only a current corroborated ISRC through the existing typed
+ -- Registry operation. An uncorroborated link remains a provider observation.
+ select l.id into link_id from public.registry_track_provider_links l
+  where l.track_id=t.id and l.provider_key=provider and l.provider_track_id=object_id
+   and l.match_status='matched' and (l.storefront is null or lower(l.storefront)='ke')
+  order by l.id limit 1;
+ select e2.id into decision_id from platform_private.registry_evidence_assertions e2
+  where e2.subject_type='recording' and e2.subject_id=p_recording
+   and e2.claim_key='registry.recording.isrc.admission'
+   and e2.claim_payload#>>'{assessment,case_id}'=j.case_id::text
+   and e2.claim_payload#>>'{assessment,research_policy_sha}'=g.policy_sha
+   and e2.claim_payload#>>'{assessment,isrc}'=e.claim_payload#>>'{observation,isrc}'
+   and mizizi_private.recording_isrc_decision_current_v1(s,e2.id)
+  order by e2.created_at desc,e2.id limit 1;
+ if link_id is not null and decision_id is not null then
+  projection:=platform_private.registry_track_isrc_projection_candidate_state_v1(t.id,link_id);
+  if projection->>'candidate_state' in ('already_current','deterministic_projection_candidate') then
+   result:=result||jsonb_build_object('_isrc_projection',
+     public.admin_admit_registry_track_isrc_projection_v1(t.id,link_id));
+  end if;
+ end if;
  insert into mizizi_private.recording_research_provider_reviews_v1(grant_id,evidence_id,track_id,reviewed_by,reason,authority)
  values(g.id,e.id,t.id,actor,btrim(p_reason),result);
  return result;
