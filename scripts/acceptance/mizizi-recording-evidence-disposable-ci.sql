@@ -405,17 +405,15 @@ select mizizi_private.read_recording_research_job_v1(:'engine_job'::uuid,'dispos
   select 1/0;
 \endif
 select mizizi_private.reserve_recording_research_requests_v1(:'engine_job'::uuid,'disposable-recording-worker',7);
-select (clock_timestamp()+interval '30 days')::text as engine_valid_until
+select mizizi_private.record_recording_research_observation_v1(
+  :'engine_job'::uuid,'disposable-recording-worker','web','fixture-source-1','https://example.test/recording',
+  repeat('f',64),'{"credit":"Fixture producer credit","artworkAvailable":true}'::jsonb,
+  'candidate') as engine_evidence
 \gset
 select mizizi_private.record_recording_research_observation_v1(
   :'engine_job'::uuid,'disposable-recording-worker','web','fixture-source-1','https://example.test/recording',
   repeat('f',64),'{"credit":"Fixture producer credit","artworkAvailable":true}'::jsonb,
-  'candidate','Disposable factual research permission; not a media licence.',:'engine_valid_until'::timestamptz) as engine_evidence
-\gset
-select mizizi_private.record_recording_research_observation_v1(
-  :'engine_job'::uuid,'disposable-recording-worker','web','fixture-source-1','https://example.test/recording',
-  repeat('f',64),'{"credit":"Fixture producer credit","artworkAvailable":true}'::jsonb,
-  'candidate','Disposable factual research permission; not a media licence.',:'engine_valid_until'::timestamptz)=:'engine_evidence'::uuid as engine_replay
+  'candidate')=:'engine_evidence'::uuid as engine_replay
 \gset
 \if :engine_replay
   \echo WK_ENGINE_RESEARCH_DEDUPLICATED=PASS
@@ -440,8 +438,7 @@ begin
   begin
    perform mizizi_private.record_recording_research_observation_v1(
      current_setting('wk.acceptance.engine_job')::uuid,current_setting('wk.acceptance.engine_worker'),'web',
-     'fixture-source-2','https://example.test/recording',repeat('a',64),f,'candidate',
-     'Disposable negative test permission.',clock_timestamp()+interval '1 day');
+     'fixture-source-2','https://example.test/recording',repeat('a',64),f,'candidate');
    raise exception 'Media or authority claim accepted';
   exception when sqlstate '22023' then rejected:=rejected+1;
   end;
@@ -717,8 +714,7 @@ set session authorization mizizi_executor;
 select mizizi_private.reserve_recording_research_requests_v1(:'job'::uuid,'fixture-worker',3);
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','apple_music','1846452662',
  'https://music.apple.com/ke/song/1846452662',repeat('b',64),
- '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate',
- 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate');
 select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as no_grant
 \gset
 \if :no_grant
@@ -744,8 +740,7 @@ select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-w
 \endif
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKL',
  'https://open.spotify.com/track/0123456789ABCDEFGHIJKL',repeat('c',64),
- '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate',
- 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate');
 -- Exercise the same grant and verifier in a savepoint; retain the original
 -- v1 fixture below for its independent regression checks.
 savepoint class_policy_test;
@@ -857,8 +852,7 @@ values('mizizi','admit_recording_isrc_knowledge',
 set session authorization mizizi_executor;
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKM',
  'https://open.spotify.com/track/0123456789ABCDEFGHIJKM',repeat('d',64),
- '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600002"}','conflict',
- 'Disposable provider evidence permission',clock_timestamp()+interval '1 day');
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600002"}','conflict');
 select (mizizi_private.admit_recording_isrc_knowledge_v1(:'job'::uuid,'fixture-worker')->>'status')='deferred' as conflict
 \gset
 \if :conflict
