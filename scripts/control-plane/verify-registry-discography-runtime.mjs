@@ -88,11 +88,13 @@ if (
   );
 }
 
-requireText(
-  provider,
-  'duration_ms: Number.isFinite(Number(trackAttributes.durationInMillis)) ? Number(trackAttributes.durationInMillis) : null',
-  providerPath,
-);
+// The Admin provider and MIZIZI share the same Apple track projection.
+const trackFactsPath = "supabase/functions/_shared/apple-discography-track-facts-v1.ts";
+const trackFacts = read(trackFactsPath);
+requireText(provider, 'tracks.map(projectAppleDiscographyTrackV1)', providerPath);
+requireText(provider, 'from "../_shared/apple-discography-track-facts-v1.ts"', providerPath);
+requireText(trackFacts, 'duration_ms: number(a.durationInMillis)', trackFactsPath);
+requireText(trackFacts, 'isrc: String(a.isrc ?? "").trim().toUpperCase() || null', trackFactsPath);
 requireText(provider, 'const SEARCH_PAGE_SIZE = 25;', providerPath);
 requireText(provider, 'const DISCOVERY_SAFETY_LIMIT = 1000;', providerPath);
 requireText(provider, 'ids.length === DISCOVERY_SAFETY_LIMIT', providerPath);
