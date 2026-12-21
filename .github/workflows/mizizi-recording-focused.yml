@@ -7,6 +7,9 @@ on:
     paths:
       - ".github/workflows/mizizi-recording-focused.yml"
       - "supabase/functions/_shared/apple-discography-track-facts-v1.ts"
+      - "supabase/functions/_shared/apple-discography-catalog-v1.ts"
+      - "scripts/acceptance/check-recording-discography-acquisition-v1.mts"
+      - "scripts/control-plane/verify-registry-discography-runtime.mjs"
       - "supabase/functions/registry-discography-provider-fetch/index.ts"
       - "scripts/acceptance/check-recording-discography-reuse-v1.mts"
       - "scripts/acceptance/verify-mizizi-recording-discography-read-v1.sql"
@@ -73,6 +76,7 @@ jobs:
           node --import tsx --test scripts/acceptance/check-recording-source-policy-v2.mts
           node --import tsx --test scripts/acceptance/check-recording-metadata-policy-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-discography-reuse-v1.mts
+          node --import tsx --test scripts/acceptance/check-recording-discography-acquisition-v1.mts
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
@@ -85,6 +89,7 @@ jobs:
           --module esnext --moduleResolution bundler --types node
           scripts/registry/agents/mizizi/runtime/recording-metadata-policy-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-discography-inspection-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-discography-acquisition-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts

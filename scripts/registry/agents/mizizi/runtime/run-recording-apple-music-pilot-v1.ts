@@ -245,7 +245,7 @@ export function parseRecordingPilotArgumentsV1(argv: readonly string[]): Recordi
   return Object.freeze(v);
 }
 
-function appleMusicDeveloperToken(env:NodeJS.ProcessEnv):string {
+export function appleMusicDeveloperToken(env:NodeJS.ProcessEnv):string {
   const privateKey=env.APPLE_MUSIC_PRIVATE_KEY?.replace(/\\n/g,"\n");
   const teamId=env.APPLE_MUSIC_TEAM_ID;
   const keyId=env.APPLE_MUSIC_KEY_ID;
