@@ -168,7 +168,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
    }
    if(failure)throw new Error("MIZIZI_RESEARCH_SOURCE_FAILED");
-   const admission=dimensions!==null?{status:"deferred" as const}:policy.isrcEvidenceRules
+   const admission=dimensions!==null&&!(dimensions as string[]).includes("isrc")?{status:"deferred" as const}:policy.isrcEvidenceRules
     ? one(await query("select mizizi_private.admit_recording_isrc_knowledge_v2($1::uuid,$2::text,$3::text) as result",
       [job.jobId,workerId,JSON.stringify(policy)]))
     : one(await query("select mizizi_private.admit_recording_isrc_knowledge_v1($1::uuid,$2::text) as result",[job.jobId,workerId]));

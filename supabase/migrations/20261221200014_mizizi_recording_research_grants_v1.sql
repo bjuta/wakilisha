@@ -456,39 +456,97 @@ $$;
 revoke all on function mizizi_private.recording_research_grant_dimension_v1(uuid,text)
  from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
 
-do $patch$
-declare d text; a text; b text; i integer; k integer;
+-- Derive duration only from the current, policy-classified ISRC decision.
+-- The legacy fixed-provider assessment remains unchanged for legacy jobs.
+create function mizizi_private.recording_grant_duration_assessment_v1(p_job uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare s jsonb; a jsonb; did uuid; n integer; origins integer; lo bigint; hi bigint;
+ canonical bigint; b record; d platform_private.charts2_recording_determination_events_v1%rowtype;
 begin
- select pg_get_functiondef('mizizi_private.recording_isrc_chart_anchored_assessment_v1(uuid)'::regprocedure) into d;
- a:=$a$select j0.* into j from platform_private.jobs j0$a$;
- b:=$a$where j0.id=p_job for update of j0;$a$;
- i:=strpos(d,a); k:=strpos(d,b);
- if i=0 or k<i then raise exception 'ISRC job anchor missing'; end if;
- d:=substr(d,1,i-1)||$a$select j0.* into j from platform_private.jobs j0
- where j0.id=p_job and (mizizi_private.recording_research_grant_dimension_v1(j0.id,'isrc')
- or exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b
-  where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23'::uuid
-   and b.policy_sha='9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011'
-   and b.admitted_at is not null and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j0.id::text))))
- for update of j0;$a$||substr(d,k+length(b));
- a:=$a$if not found or d.state<>'confirmed' or j.input_payload->>'reason' is distinct from
-    ('charts.recording.research:'||d.id||':'||d.revision||':9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011')
- then return null; end if;$a$;
- b:=$a$if not found or d.state<>'confirmed' or
-  (j.input_payload->>'reason' is distinct from
-    ('charts.recording.research:'||d.id||':'||d.revision||':9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011')
-   and not (mizizi_private.recording_research_grant_dimension_v1(j.id,'isrc')
-     and mizizi_private.recording_research_grant_reason_v1(j.input_payload->>'reason',c.subject_id,d.id,d.revision)))
- then return null; end if;$a$;
- if strpos(d,a)=0 then raise exception 'ISRC reason anchor missing'; end if;
- d:=replace(d,a,b);
- a:=$a$if not exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23' and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text,'recordingId',d.recording_id::text))) then return null; end if;$a$;
- b:=$a$if not mizizi_private.recording_research_grant_dimension_v1(j.id,'isrc') and
-  not exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23' and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text,'recordingId',d.recording_id::text))) then return null; end if;$a$;
- if strpos(d,a)=0 then raise exception 'ISRC cohort anchor missing'; end if;
- execute replace(d,a,b);
+ if mizizi_private.is_recording_worker_login_v1() is not true then
+  raise exception 'Restricted worker session required' using errcode='42501'; end if;
+ if not mizizi_private.recording_research_grant_dimension_v1(p_job,'duration')
+  or not mizizi_private.recording_research_grant_dimension_v1(p_job,'isrc') then return null; end if;
+ select j.resource_id,c.workspace_id,c.revision,c.subject_id,j.input_payload,g.policy_sha into b
+ from mizizi_private.recording_research_grant_jobs_v1 x
+ join mizizi_private.recording_research_grants_v1 g on g.id=x.grant_id
+ join platform_private.jobs j on j.id=x.job_id and j.status='succeeded' and j.locked_by is null
+ join mizizi_private.cases c on c.id=j.resource_id and c.subject_id=x.recording_id
+ where x.job_id=p_job and c.subject_type='recording' and c.claim_family_key='recording_research'
+  and c.case_state in ('open','in_progress') and c.current_stage='research'
+  and c.revision::text=j.input_payload->>'expected_case_revision'
+  and j.command_type='mizizi.case_research_v1' and j.job_type='mizizi.case_research_v1'
+  and exists(select 1 from mizizi_private.workspaces w where w.id=c.workspace_id and w.status='active'
+   and w.workspace_key='wakilisha-internal')
+  and exists(select 1 from platform_private.command_receipts r where r.id=j.command_receipt_id
+   and r.resource_id=c.id and r.status='succeeded' and r.command_type=j.command_type)
+ for update of j;
+ if not found then return null; end if;
+ select * into d from platform_private.charts2_current_determinations_v1() x
+  where x.recording_id=b.subject_id and x.state='confirmed';
+ if not found or not mizizi_private.recording_research_grant_reason_v1(
+  b.input_payload->>'reason',d.recording_id,d.id,d.revision) then return null; end if;
+ s:=jsonb_build_object('recordingId',d.recording_id,'caseId',b.resource_id,'workspaceId',b.workspace_id,
+  'caseRevision',b.revision,'determinationEventId',d.id,'determinationRevision',d.revision,'policySha',b.policy_sha,
+  'title',(select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='title' limit 1),
+  'artist',(select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='artist_display' limit 1),
+  'registry',(select jsonb_build_object('isrc',t.isrc) from public.registry_tracks t
+    where t.id=d.canonical_track_id and t.status='active'));
+ select count(*),(array_agg(e.id order by e.id))[1],(array_agg(e.claim_payload->'assessment' order by e.id))[1]
+ into n,did,a
+ from platform_private.registry_evidence_assertions e
+ join platform_private.registry_mutation_operations o on o.id::text=e.claim_payload->>'operation_id'
+  and o.status='succeeded' and o.verifier_status='passed' and o.result_payload->>'decision_id'=e.id::text
+ where e.subject_type='recording' and e.subject_id=d.recording_id
+  and e.claim_key='registry.recording.isrc.admission'
+  and e.claim_payload#>>'{assessment,case_id}'=b.resource_id::text
+  and e.claim_payload#>>'{assessment,research_policy_sha}'=b.policy_sha
+  and e.claim_payload#>>'{assessment,ruleset}'='recording-isrc-classes-v2';
+ if n<>1 or mizizi_private.recording_isrc_decision_current_v1(s,did) is not true then return null; end if;
+ if exists(select 1 from mizizi_private.recording_research_receipts_v1(s) e
+  where e.claim_payload->>'standing'='conflict') then return null; end if;
+ -- Require two independent origins with durations on the exact admitted ISRC.
+ select count(distinct x->>'origin'),min((e.claim_payload#>>'{observation,durationMs}')::bigint),
+  max((e.claim_payload#>>'{observation,durationMs}')::bigint)
+ into origins,lo,hi
+ from jsonb_array_elements(a->'evidence') x
+ join mizizi_private.recording_research_receipts_v1(s) e
+  on e.id::text=x->>'id' and e.assertion_fingerprint=x->>'fingerprint'
+ where e.claim_payload->>'standing'='candidate'
+  and upper(btrim(e.claim_payload#>>'{observation,isrc}'))=a->>'isrc'
+  and e.claim_payload#>>'{observation,durationMs}' ~ '^[1-9][0-9]{0,8}$';
+ if origins<2 or lo is null or hi-lo>2000 then return null; end if;
+ -- Other current observations and canonical values can veto the decision.
+ if exists(select 1 from mizizi_private.recording_research_receipts_v1(s) e
+  where e.claim_payload->>'standing'='candidate'
+   and upper(btrim(e.claim_payload#>>'{observation,isrc}'))=a->>'isrc'
+   and e.claim_payload#>>'{observation,durationMs}' ~ '^[1-9][0-9]{0,8}$'
+   and ((e.claim_payload#>>'{observation,durationMs}')::bigint<hi-2000
+    or (e.claim_payload#>>'{observation,durationMs}')::bigint>lo+2000)) then return null; end if;
+ select t.duration_ms into canonical from public.registry_tracks t where t.id=d.canonical_track_id and t.status='active';
+ if canonical is not null and (canonical<=0 or canonical<hi-2000 or canonical>lo+2000) then return null; end if;
+ if exists(select 1 from jsonb_array_elements(d.assertions) x where x->>'field'='duration_ms'
+  and case when x->>'value' ~ '^[1-9][0-9]{0,8}$' then
+   (x->>'value')::bigint<hi-2000 or (x->>'value')::bigint>lo+2000 else true end) then return null; end if;
+ return jsonb_build_object('contract','mizizi.recording_duration_assessment.v1',
+  'ruleset','recording-duration-chart-anchored-v1','recording_id',d.recording_id,
+  'determination_id',d.id,'determination_revision',d.revision,'case_id',b.resource_id,
+  'workspace_id',b.workspace_id,'case_revision',b.revision,'research_policy_sha',b.policy_sha,
+  'isrc_decision_id',did,'isrc',a->>'isrc','duration_ms',coalesce(canonical,lo),
+  'range_ms',jsonb_build_array(lo,hi),'evidence',a->'evidence');
+end $$;
+revoke all on function mizizi_private.recording_grant_duration_assessment_v1(uuid)
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+do $patch$
+declare d text; anchor text;
+begin
+ select pg_get_functiondef('mizizi_private.recording_duration_assessment_v1(uuid)'::regprocedure) into d;
+ anchor:='prior:=mizizi_private.recording_isrc_chart_anchored_assessment_v1(p_job);';
+ if strpos(d,anchor)=0 then raise exception 'Duration assessment anchor missing'; end if;
+ execute replace(d,anchor,$a$if mizizi_private.recording_research_grant_job_v1(p_job,true) then
+  return mizizi_private.recording_grant_duration_assessment_v1(p_job); end if;
+ $a$||anchor);
 end $patch$;
-
 create function mizizi_private.admit_recording_research_grant_knowledge_v1(p_grant uuid)
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
 declare x record; gid uuid; eid uuid; n_isrc integer:=0; n_duration integer:=0;
@@ -498,17 +556,23 @@ begin
  perform 1 from mizizi_private.recording_research_grants_v1 where id=p_grant for share;
  if not mizizi_private.recording_research_grant_active_v1(p_grant) then
   raise exception 'Research grant inactive' using errcode='55000'; end if;
+ -- ISRC decisions are made under the exact source-class policy while the
+ -- worker holds the job lease. Never rerun the legacy fixed-source policy.
+ select count(distinct b.job_id)::integer into n_isrc
+ from mizizi_private.recording_research_grant_jobs_v1 b
+ join platform_private.jobs j on j.id=b.job_id and j.status='succeeded'
+ join platform_private.registry_evidence_assertions e
+  on e.subject_type='recording' and e.subject_id=b.recording_id
+  and e.claim_key='registry.recording.isrc.admission'
+  and e.claim_payload#>>'{assessment,case_id}'=j.resource_id::text
+  and e.claim_payload#>>'{assessment,research_policy_sha}'=split_part(j.input_payload->>'reason',':',4)
+ join platform_private.registry_mutation_operations o
+  on o.id::text=e.claim_payload->>'operation_id' and o.status='succeeded'
+  and o.verifier_status='passed' and o.result_payload->>'decision_id'=e.id::text
+ where b.grant_id=p_grant;
  for x in select b.job_id from mizizi_private.recording_research_grant_jobs_v1 b
   join platform_private.jobs j on j.id=b.job_id where b.grant_id=p_grant and j.status='succeeded'
   order by b.job_id loop
-  if mizizi_private.recording_research_grant_dimension_v1(x.job_id,'isrc') then
-   gid:=mizizi_private.issue_recording_chart_anchored_grant_v1(x.job_id);
-   if gid is not null then
-    eid:=mizizi_private.execute_recording_chart_anchored_grant_v1(x.job_id,gid);
-    if eid is null then raise exception 'ISRC admission unconfirmed'; end if;
-    n_isrc:=n_isrc+1;
-   end if;
-  end if;
   if mizizi_private.recording_research_grant_dimension_v1(x.job_id,'duration')
    and mizizi_private.recording_research_grant_dimension_v1(x.job_id,'isrc') then
    gid:=mizizi_private.issue_recording_duration_grant_v1(x.job_id);
