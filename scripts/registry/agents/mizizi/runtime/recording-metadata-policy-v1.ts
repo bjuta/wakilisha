@@ -1,3 +1,4 @@
+import { assessDiscographyReuseV1, type DiscographyAlbumObservation, type RegistryDiscographyLink } from "./recording-discography-reuse-v1";
 /**
  * Private research assessment only. Inputs must come from current, verified
  * Registry decisions and retained, non-revoked receipts. This module grants
@@ -26,6 +27,9 @@ export type MetadataInput = Readonly<{
   }>;
   receipts: readonly MetadataReceipt[];
   registryDurationMs?: number | null;
+  // Server-retained Admin intake observations, authenticated by the caller.
+  discographyAlbums?: readonly DiscographyAlbumObservation[];
+  registryDiscographyLinks?: readonly RegistryDiscographyLink[];
 }>;
 
 export type MetadataAssessment = Readonly<{
@@ -35,6 +39,7 @@ export type MetadataAssessment = Readonly<{
   determinationId: string;
   caseRevision: number;
   isrcDecisionId: string;
+  discographyReuse?: ReturnType<typeof assessDiscographyReuseV1>;
   duration: { status: "candidate" | "deferred"; reason: string; valueMs?: number; rangeMs?: [number, number]; evidenceIds?: string[] };
   release: { status: "candidate" | "deferred"; reason: string; canonicalReleaseId?: string; title?: string; date?: string; evidenceIds?: string[] };
 }>;
@@ -112,5 +117,9 @@ export function assessRecordingMetadata(input: MetadataInput): MetadataAssessmen
         title: String(apple.fields.releaseTitle), date: d, evidenceIds: [apple.id, spotify.id] };
     } else release = { status: "deferred", reason: "release_identity_unconfirmed" };
   }
-  return { ...base, duration: durationResult, release };
+  const discographyReuse = input.discographyAlbums
+    ? assessDiscographyReuseV1({ isrc, songId: apple.objectId, sourceRef: apple.sourceRef }, input.discographyAlbums, input.registryDiscographyLinks)
+    : undefined;
+  return { ...base, duration: durationResult, release,
+    ...(discographyReuse ? { discographyReuse } : {}) };
 }

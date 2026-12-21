@@ -6,6 +6,12 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/mizizi-recording-focused.yml"
+      - "supabase/functions/_shared/apple-discography-track-facts-v1.ts"
+      - "supabase/functions/registry-discography-provider-fetch/index.ts"
+      - "scripts/acceptance/check-recording-discography-reuse-v1.mts"
+      - "scripts/acceptance/verify-mizizi-recording-discography-read-v1.sql"
+      - "supabase/migrations/*_mizizi_recording_discography_read_v1.sql"
+      - "docs/engineering/replay-proofs/*_mizizi_recording_discography_read_v1.sql.json"
       - "src/types/database.types.ts"
       - "scripts/registry/agents/mizizi/runtime/recording-*.ts"
       - "scripts/registry/agents/mizizi/runtime/run-recording-*.ts"
@@ -66,6 +72,7 @@ jobs:
           node --experimental-strip-types --test scripts/acceptance/check-recording-source-assessment-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-source-policy-v2.mts
           node --import tsx --test scripts/acceptance/check-recording-metadata-policy-v1.mts
+          node --import tsx --test scripts/acceptance/check-recording-discography-reuse-v1.mts
           npx vitest run \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
@@ -77,6 +84,7 @@ jobs:
           npx tsc --noEmit --strict --skipLibCheck --target es2022
           --module esnext --moduleResolution bundler --types node
           scripts/registry/agents/mizizi/runtime/recording-metadata-policy-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-discography-inspection-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-research-mandate-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-case-evidence-binding-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-evidence-authority-reader-v1.ts
@@ -115,6 +123,8 @@ jobs:
           CLASS_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_source_classes_v2.sql')"
           REMOVE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_remove_recording_research_permission_fields.sql')"
           LIFECYCLE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_worker_lifecycle_v1.sql' | sort | tail -1)"
+          DISCO_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_discography_read_v1.sql' | sort | tail -1)"
+          test -f "$DISCO_M"
           DURATION_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_duration_admission_v1.sql' | sort | tail -1)"
           ANCHOR_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_chart_anchored_isrc_v1.sql' | sort | tail -1)"
           if [ -n "$LIFECYCLE_M" ]; then test -f "$LIFECYCLE_M"; fi
@@ -127,6 +137,7 @@ jobs:
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
+          mv "$DISCO_M" "$CAPTURE/disco.sql"
           if [ -n "$DURATION_M" ]; then mv "$DURATION_M" "$CAPTURE/duration.sql"; fi
           if [ -n "$ANCHOR_M" ]; then mv "$ANCHOR_M" "$CAPTURE/anchor.sql"; fi
           if [ -n "$LIFECYCLE_M" ]; then mv "$LIFECYCLE_M" "$CAPTURE/lifecycle.sql"; fi
@@ -138,7 +149,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -264,6 +275,14 @@ jobs:
             cmp "$CAPTURE/anchor.types.ts" "$CAPTURE/duration.types.ts"
             echo "WK_RECORDING_DURATION_SCHEMA=PASS"
           fi
+          mv "$CAPTURE/disco.sql" "$DISCO_M"
+          supabase migration up --local
+          ledger 319
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$DISCO_M" | cut -d_ -f1)"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/disco.types.ts"
+          cmp "$CAPTURE/duration.types.ts" "$CAPTURE/disco.types.ts"
+          echo "WK_RECORDING_DISCOGRAPHY_SCHEMA=PASS"
+          echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |
@@ -273,6 +292,7 @@ jobs:
           test -n "$DB"
           test "$(echo "$DB" | wc -l | tr -d ' ')" = 1
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-discography-read-v1.sql
       - name: Retain generated Admin schema for a manual replay capture
         if: github.event_name == 'workflow_dispatch' && inputs.capture_types == true
         uses: actions/upload-artifact@v4

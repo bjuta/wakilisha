@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { SignJWT } from "npm:jose@5.9.6";
+import { projectAppleDiscographyTrackV1 } from "../_shared/apple-discography-track-facts-v1.ts";
 import { albumArtistCreditIncludesArtist } from "../ingest-artist-discography/releaseArtistCredit.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -592,22 +593,7 @@ Deno.serve(async (req: Request) => {
         left.apple_music_artist_id.localeCompare(right.apple_music_artist_id) ||
         left.name.localeCompare(right.name)
       ),
-      tracks: tracks.map((track) => {
-        const trackAttributes = track.attributes ?? {};
-        return {
-          apple_music_id: track.id,
-          title: String(trackAttributes.name ?? "").trim(),
-          artist_name: String(trackAttributes.artistName ?? "").trim(),
-          duration_ms: Number.isFinite(Number(trackAttributes.durationInMillis)) ? Number(trackAttributes.durationInMillis) : null,
-          track_number: Number.isFinite(Number(trackAttributes.trackNumber)) ? Number(trackAttributes.trackNumber) : null,
-          disc_number: Number.isFinite(Number(trackAttributes.discNumber)) ? Number(trackAttributes.discNumber) : null,
-          isrc: String(trackAttributes.isrc ?? "").trim().toUpperCase() || null,
-          artwork_url: trackAttributes.artwork?.url ? artworkUrl(trackAttributes.artwork.url, 800) : null,
-          explicit: String(trackAttributes.contentRating ?? "") === "explicit",
-          preview_url: String(trackAttributes.previews?.[0]?.url ?? "").trim() || null,
-          genre_names: sortedStrings(trackAttributes.genreNames ?? []),
-        };
-      }).filter((track) => track.title).sort((left, right) =>
+      tracks: tracks.map(projectAppleDiscographyTrackV1).filter((track) => track.title).sort((left, right) =>
         (left.disc_number ?? 1) - (right.disc_number ?? 1) ||
         (left.track_number ?? Number.MAX_SAFE_INTEGER) - (right.track_number ?? Number.MAX_SAFE_INTEGER) ||
         left.apple_music_id.localeCompare(right.apple_music_id)
