@@ -86,6 +86,20 @@ begin
   or current_setting('wk.cohort')::jsonb->0->>'recordingId'<>'8bc41000-0000-4000-8000-000000000003'
  then raise exception 'Grant admitted an unexpected target'; end if;
 end $test$;
+-- The worker must be able to claim and read the exact bound job, including
+-- dimension restrictions. This exercises the leased subject guard, not just
+-- the grant admission function.
+select set_config('wk.job_id',current_setting('wk.cohort')::jsonb->0->>'jobId',true);
+do $test$
+declare claimed uuid; subject jsonb;
+begin
+ select job_id into strict claimed from public.mizizi_claim_recording_research_jobs_v1(
+  array[current_setting('wk.job_id')::uuid],'fixture-worker',1,600);
+ subject:=mizizi_private.read_recording_research_job_v1(claimed,'fixture-worker');
+ if subject->'grantDimensions' is distinct from '["identity","isrc"]'::jsonb
+   or subject->>'recordingId' is distinct from '8bc41000-0000-4000-8000-000000000003'
+ then raise exception 'Worker subject differs from grant'; end if;
+end $test$;
 reset session authorization;
 set local role authenticated;
 select public.admin_revoke_mizizi_recording_research_grant_v1(:'grant_id'::uuid,'Disposable grant revocation verification');
@@ -93,6 +107,11 @@ reset role;
 set session authorization mizizi_worker_a;
 do $test$
 begin
+ begin
+  perform mizizi_private.read_recording_research_job_v1(current_setting('wk.job_id')::uuid,'fixture-worker');
+  raise exception 'Revoked running subject was accepted';
+ exception when sqlstate '55000' then null;
+ end;
  begin
   perform * from mizizi_private.admit_recording_research_grant_v1(current_setting('wk.grant_id')::uuid,
     '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011');
