@@ -2289,7 +2289,25 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "allocate_person_path":
+            "admin_approve_mizizi_recording_research_grant_v1":
+{ Args: { "p_dimensions": string[],"p_edition": string,"p_expires": string,"p_mode": string,"p_policy": string,"p_ranking": string,"p_reason": string,"p_recordings": string[] }; Returns: string
+                           },
+"admin_mizizi_recording_research_editions_v1":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_mizizi_recording_research_grants_v1":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_mizizi_recording_research_targets_v1":
+{ Args: { "p_edition": string,"p_query": string }; Returns: Json
+                           },
+"admin_revoke_mizizi_recording_research_grant_v1":
+{ Args: { "p_grant": string,"p_reason": string }; Returns: undefined
+                           },
+"admin_start_mizizi_recording_research_grant_v1":
+{ Args: { "p_grant": string }; Returns: undefined
+                           },
+"allocate_person_path":
 { Args: { "p_person_resource_id": string,"p_seed": string }; Returns: string
                            },
 "append_playlist_lifecycle_event":

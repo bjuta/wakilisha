@@ -1,0 +1,29 @@
+import { supabase } from "@/lib/supabase";
+
+export const RECORDING_POLICY_SHA = "9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011";
+export const RECORDING_DIMENSIONS = ["identity","isrc","registry","release","duration","artwork","credits","preview","destination"] as const;
+export type RecordingDimension = typeof RECORDING_DIMENSIONS[number];
+export type ResearchEdition = {editionId:string;date:string;rankingSha:string};
+export type ResearchTarget = {recordingId:string;determinationEventId:string;determinationRevision:number;title:string|null;artist:string|null};
+export type ResearchGrant = {id:string;targetMode:"edition"|"selection";editionId:string|null;targets:ResearchTarget[];
+ dimensions:RecordingDimension[];expiresAt:string;approvedAt:string;reason:string;state:"active"|"expired"|"revoked";
+ requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;jobs:{recordingId:string;jobId:string;status:string}[]};
+
+async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
+ const {data,error}=await supabase.rpc(name,args);
+ if(error)throw new Error(error.message);
+ return data as T;
+}
+export const loadResearchEditions=()=>rpc<ResearchEdition[]>("admin_mizizi_recording_research_editions_v1");
+export const searchResearchTargets=(query:string,edition:string|null)=>rpc<ResearchTarget[]>(
+ "admin_mizizi_recording_research_targets_v1",{p_query:query,p_edition:edition});
+export const loadResearchGrants=()=>rpc<ResearchGrant[]>("admin_mizizi_recording_research_grants_v1");
+export function approveResearchGrant(input:{edition:ResearchEdition|null;ids:string[];dimensions:RecordingDimension[];expires:string;reason:string}){
+ return rpc<string>("admin_approve_mizizi_recording_research_grant_v1",{
+  p_mode:input.edition?"edition":"selection",p_edition:input.edition?.editionId??null,
+  p_ranking:input.edition?.rankingSha??null,p_recordings:input.edition?null:input.ids,
+  p_dimensions:input.dimensions,p_policy:RECORDING_POLICY_SHA,p_expires:input.expires,p_reason:input.reason
+ });
+}
+export const startResearchGrant=(id:string)=>rpc<void>("admin_start_mizizi_recording_research_grant_v1",{p_grant:id});
+export const revokeResearchGrant=(id:string,reason:string)=>rpc<void>("admin_revoke_mizizi_recording_research_grant_v1",{p_grant:id,p_reason:reason});

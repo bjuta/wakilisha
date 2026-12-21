@@ -1,3 +1,4 @@
+import { RecordingResearchGrantsPanel } from "./RecordingResearchGrantsPanel";
 import { buildRedactedHeadquartersAuditV1 } from "@/services/miziziRedactedAudit";
 import { useAdminUser } from "@/hooks/useAdminUser";
 import { useCallback, useEffect, useState } from "react";
@@ -185,6 +186,7 @@ export function MiziziDurableCasesPanel() {
       </> : <p className="text-[12px] text-wk-text-muted">Headquarters case access requires an authorized workspace membership. Request reviewed access from its owner.</p>}
     </div> : null}
     {state.kind==="ready" ? <>
+      <RecordingResearchGrantsPanel />
       <p className="text-[12px] text-wk-text-muted">{state.cases.length} recorded cases in this page. Each state comes from DB02.</p>
       {state.cases.length===0 ? <p className="text-[13px] text-wk-text-muted">No durable Headquarters cases have been admitted here yet. Review counts are not case counts.</p> :
        <div className="space-y-3" role="list" aria-label="Durable Headquarters cases">

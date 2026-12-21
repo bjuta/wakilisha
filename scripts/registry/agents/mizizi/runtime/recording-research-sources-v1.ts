@@ -46,6 +46,19 @@ export function sourceUrl(x:unknown):string|null{
   return result.length<=500&&!/[\s@#]/.test(result)?result:null;
  }catch{return null;}
 }
+/** Private provider references only. Never fetch media or infer usage rights. */
+function mediaRef(provider:Provider,kind:"artworkRef"|"previewRef",raw:unknown):string|undefined{
+ if(typeof raw!=="string"||raw.length>500)return undefined;
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=="https:"||u.username||u.password||u.port||u.search||u.hash||/[\s@?#]/.test(raw))return undefined;
+  const host=u.hostname;
+  const apple=host==="mzstatic.com"||host.endsWith(".mzstatic.com");
+  const allowed=provider==="apple_music"?(apple||(kind==="previewRef"&&(host==="apple.com"||host.endsWith(".apple.com")))):
+   provider==="spotify"&&host===(kind==="artworkRef"?"i.scdn.co":"p.scdn.co");
+  return allowed?u.href:undefined;
+ }catch{return undefined;}
+}
 function candidate(provider:Provider,id:unknown,url:unknown,raw:unknown,f:Fields,standing:Candidate["standing"]):Candidate|null{
  const ref=sourceUrl(url);
  return safeId(id)&&ref&&Object.keys(f).length?{provider,objectId:String(id),sourceRef:ref,payloadSha:sha(raw),fields:f,standing}:null;
@@ -72,6 +85,11 @@ export async function researchApple(s:ResearchSubject,io:ResearchIO,env:NodeJS.P
    const f=fields({title:parsed.title,artist:parsed.artist,isrc:parsed.isrc,releaseTitle:parsed.releaseTitle,
     releaseDate:parsed.releaseDate,durationMs:parsed.durationMs,artworkAvailable:!!parsed.artworkUrl,
     previewAvailable:!!parsed.previewUrl,destinationAvailable:!!parsed.providerUrl});
+   const artwork=mediaRef("apple_music","artworkRef",parsed.artworkUrl);
+   const preview=mediaRef("apple_music","previewRef",parsed.previewUrl);
+   if(artwork)f.artworkRef=artwork;
+   if(preview)f.previewRef=preview;
+   if(parsed.artist)f.credit=parsed.artist;
    const matched=exact(s,f);
    if(!matched&&!ids.includes(String(song.id)))continue;
    const c=candidate("apple_music",song.id,parsed.providerUrl||"https://music.apple.com/ke/song/"+song.id,ids.length?body:song,f,matched?"candidate":"conflict");
@@ -102,6 +120,11 @@ export async function researchSpotify(s:ResearchSubject,io:ResearchIO,env:NodeJS
    isrc:obj(song.external_ids).isrc,releaseTitle:album.name,releaseDate:album.release_date,releaseType:album.album_type,
    durationMs:song.duration_ms,artworkAvailable:rows(album.images).length>0,previewAvailable:typeof song.preview_url==="string",
    destinationAvailable:typeof obj(song.external_urls).spotify==="string"});
+  const artwork=mediaRef("spotify","artworkRef",obj(rows(album.images)[0]).url);
+  const preview=mediaRef("spotify","previewRef",song.preview_url);
+  if(artwork)f.artworkRef=artwork;
+  if(preview)f.previewRef=preview;
+  if(typeof f.artist==="string")f.credit=f.artist;
   if(!exact(s,f)&&!ids.includes(String(song.id)))return null;
   return candidate("spotify",song.id,obj(song.external_urls).spotify||"https://open.spotify.com/track/"+song.id,song,f,exact(s,f)?"candidate":"conflict");
  }))).slice(0,3);
@@ -118,6 +141,7 @@ export async function researchMusicBrainz(s:ResearchSubject,io:ResearchIO,policy
   const f=fields({title:song.title,artist:artists.map(a=>String(a.name??obj(a.artist).name??"")+String(a.joinphrase??"")).join(""),
     isrc:Array.isArray(song.isrcs)&&song.isrcs.length===1?song.isrcs[0]:null,durationMs:song.length,
     releaseTitle:rs.length===1?rs[0].title:null,releaseDate:rs.length===1?rs[0].date:null});
+  if(typeof f.artist==="string")f.credit=f.artist;
   if(!exact(s,f)||typeof song.id!=="string"||!/^[-a-f0-9]{36}$/.test(song.id))return null;
   return candidate("musicbrainz",song.id,"https://musicbrainz.org/recording/"+song.id,song,f,"candidate");
  })).slice(0,3);
@@ -172,3 +196,4 @@ export function parsePolicy(raw:unknown):RecordingResearchPolicy{
  }
  return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:v.webMode==="brave_v1"?{webMode:"brave_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??""),...(rules?{isrcEvidenceRules:rules}:{})};
 }
+

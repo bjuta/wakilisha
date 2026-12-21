@@ -27,6 +27,11 @@ const ADMIT="select mizizi_private.admit_chart_recording_research_batch_v1($1::i
 const REPORT="select mizizi_private.read_recording_research_batch_results_v1($1::uuid[]) as result";
 const QUESTIONS=["isrc","releaseTitle","releaseDate","releaseType","durationMs","label","credit","distributor","context","artworkAvailable","previewAvailable","destinationAvailable"];
 
+const FIELD_DIMENSIONS:Record<string,string>={title:"identity",artist:"identity",context:"identity",
+ isrc:"isrc",releaseTitle:"release",releaseDate:"release",releaseType:"release",label:"release",distributor:"release",
+ durationMs:"duration",artworkAvailable:"artwork",artworkRef:"artwork",credit:"credits",
+ previewAvailable:"preview",previewRef:"preview",destinationAvailable:"destination"};
+
 export function createRecordingResearchHandler(input:{query:Query;workerId:string;policy:RecordingResearchPolicy;env:NodeJS.ProcessEnv;
  adapters?:Partial<Record<Provider,(s:ResearchSubject,io:ResearchIO)=>Promise<Candidate[]>>>}){
  const {query,workerId,policy,env}=input,policySha=sha(policy);
@@ -42,6 +47,11 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
  return {
   async research(job:ResearchJobV1){
    const r=await read(job);
+   const dimensions=r.grantDimensions==null?null:r.grantDimensions;
+   if(dimensions!==null&&(!Array.isArray(dimensions)||!dimensions.includes("identity")||
+     dimensions.some(d=>typeof d!=="string"||!["identity","isrc","registry","release","duration","artwork","credits","preview","destination"].includes(d))))
+     throw new Error("MIZIZI_RESEARCH_INVALID_GRANT_DIMENSIONS");
+   const permits=(field:string)=>dimensions===null||dimensions.includes(FIELD_DIMENSIONS[field]);
    const subject:ResearchSubject={title:String(r.title),artist:String(r.artist),
     leads:list(r.leads).map(x=>({provider:String(x.provider),objectId:String(x.objectId)})),
     assertions:list(r.assertions).map(x=>({field:String(x.field),value:x.value}))};
@@ -122,7 +132,9 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      if(candidates.length>12||sourceRefs.size+candidates.length>20)throw new Error("MIZIZI_RESEARCH_FINDINGS_LIMIT");
      await query("begin",[]);
      try{
-      for(const original of candidates){
+      for(const candidate of candidates){
+       const original={...candidate,fields:Object.fromEntries(Object.entries(candidate.fields).filter(([key])=>permits(key)))};
+       if(!Object.keys(original.fields).length)continue;
        // Title/artist equality is only a lead. Preserve competing ISRCs or
        // materially different durations rather than treating them as identity.
        const conflict=Object.entries(original.fields).some(([k,v])=>{
@@ -155,7 +167,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
    }
    if(failure)throw new Error("MIZIZI_RESEARCH_SOURCE_FAILED");
-   const admission=policy.isrcEvidenceRules
+   const admission=dimensions!==null?{status:"deferred" as const}:policy.isrcEvidenceRules
     ? one(await query("select mizizi_private.admit_recording_isrc_knowledge_v2($1::uuid,$2::text,$3::text) as result",
       [job.jobId,workerId,JSON.stringify(policy)]))
     : one(await query("select mizizi_private.admit_recording_isrc_knowledge_v1($1::uuid,$2::text) as result",[job.jobId,workerId]));
@@ -220,7 +232,7 @@ export async function runAdmittedRecordingResearchBatch(input:BatchInput,cohort:
   const known=new Set(Object.keys(obj(r.initialKnowledge)).map(k=>aliases[k]??k));
   for(const f of list(r.findings))if(f.standing==="candidate")for(const k of Object.keys(obj(f.fields)))known.add(k);
   const initial=Object.fromEntries(Object.entries(obj(r.initialKnowledge)).map(([k,v])=>[aliases[k]??k,v]));
-  const dimensionCoverage=summarizeRecordingResearchCoverageV1({known:initial,activeRegistryLink:null,
+  const dimensionCoverage=summarizeRecordingResearchCoverageV1({known:initial,activeRegistryLink:r.registryContext===undefined?null:r.registryContext!==null,
     findings:list(r.findings).map(f=>({fields:obj(f.fields),standing:String(f.standing),
       ...(typeof f.evidenceId==="string"?{evidenceId:f.evidenceId}:{})}))});
   return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)),dimensionCoverage};

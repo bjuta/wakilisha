@@ -1,6 +1,7 @@
 /** Lightsail worker. No GitHub credentials or Actions runtime is required. */
 import { readFile } from "node:fs/promises";
 import { parsePolicy, sha, obj } from "./recording-research-sources-v1";
+import { runRecordingGrantDispatchV1 } from "./run-recording-grant-dispatch-v1";
 import { runRecordingAdminDispatch } from "./run-recording-admin-dispatch-v1";
 import { pollRecordingRequests } from "./recording-server-poll-v1";
 import { recordingProviderCredentials, applyRecordingProviderCredentials } from "./recording-provider-credentials-v1";
@@ -49,6 +50,25 @@ async function main() {
     throw new Error("MIZIZI_SERVER_BRAVE_POLICY_REQUIRED");
   const policyHash = sha(policy);
   const retryAfter = new Map<string,number>();
+  const grantRetryAfter = new Map<string,number>();
+  const listGrants=async(excluded:string[])=>{
+    const session=await openRecordingWorkerDatabase(env);
+    try {
+      const r=await session.client.query("select mizizi_private.list_recording_research_grant_requests_v1($1::uuid[]) as id",[excluded]);
+      return r.rows.map(x=>x.id);
+    } finally {await session.close();}
+  };
+  const grantRun=async(id:string)=>{
+    if(stop.signal.aborted) throw new Error("MIZIZI_SERVER_STOPPING");
+    const session=await openRecordingWorkerDatabase(env);
+    let credentials:Record<string,string>;
+    try{
+      const r=await session.client.query("select mizizi_private.read_recording_worker_credentials_v1() as result");
+      credentials=recordingProviderCredentials({credentials:r.rows[0]?.result});
+    }finally{await session.close();}
+    await runRecordingGrantDispatchV1(id,{...applyRecordingProviderCredentials(env,credentials),
+      MIZIZI_RECORDING_RESEARCH_POLICY_JSON:raw},()=>stop.signal.aborted);
+  };
   const list = async (excluded: string[]) => {
     const session=await openRecordingWorkerDatabase(env);
     try {
@@ -61,6 +81,8 @@ async function main() {
   };
   while (!stop.signal.aborted) {
     try {
+      await pollRecordingRequests({list:listGrants,run:grantRun,retryAfter:grantRetryAfter,
+        onHeld:(id,code)=>console.error("MIZIZI_GRANT_HELD="+id+" "+code)});
       const status = await pollRecordingRequests({list, retryAfter,
         onHeld:(id,code) => console.error("MIZIZI_SERVER_REQUEST_HELD=" + id + " " + code),
         run:async id => {
@@ -86,4 +108,5 @@ main().catch((error:unknown) => {
     ? error.message : "MIZIZI_SERVER_STARTUP_HELD");
   process.exitCode = 78;
 });
+
 

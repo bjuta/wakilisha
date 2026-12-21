@@ -1,0 +1,583 @@
+-- Additive, scoped Recording research grants. Existing edition dispatches remain valid.
+begin;
+set local lock_timeout='5s';
+set local statement_timeout='120s';
+
+create table mizizi_private.recording_research_grants_v1 (
+ id uuid primary key default gen_random_uuid(),
+ target_mode text not null check(target_mode in ('edition','selection')),
+ edition_id text,
+ ranking_sha text,
+ targets jsonb not null check(jsonb_typeof(targets)='array' and jsonb_array_length(targets) between 1 and 100),
+ dimensions text[] not null,
+ policy_sha text not null,
+ expires_at timestamptz not null,
+ reason text not null,
+ approved_by uuid not null,
+ approved_session uuid not null,
+ approved_at timestamptz not null default clock_timestamp()
+);
+create table mizizi_private.recording_research_grant_revocations_v1 (
+ grant_id uuid primary key references mizizi_private.recording_research_grants_v1(id),
+ revoked_by uuid not null,
+ reason text not null,
+ revoked_at timestamptz not null default clock_timestamp()
+);
+create table mizizi_private.recording_research_grant_requests_v1 (
+ grant_id uuid primary key references mizizi_private.recording_research_grants_v1(id),
+ requested_by uuid not null,
+ requested_at timestamptz not null default clock_timestamp(),
+ cohort jsonb
+);
+create table mizizi_private.recording_research_grant_jobs_v1 (
+ job_id uuid primary key references platform_private.jobs(id),
+ grant_id uuid not null references mizizi_private.recording_research_grants_v1(id),
+ recording_id uuid not null,
+ unique(grant_id,recording_id)
+);
+alter table mizizi_private.recording_research_grants_v1 enable row level security;
+alter table mizizi_private.recording_research_grant_revocations_v1 enable row level security;
+alter table mizizi_private.recording_research_grant_requests_v1 enable row level security;
+alter table mizizi_private.recording_research_grant_jobs_v1 enable row level security;
+revoke all on mizizi_private.recording_research_grants_v1,
+ mizizi_private.recording_research_grant_revocations_v1,
+ mizizi_private.recording_research_grant_requests_v1,
+ mizizi_private.recording_research_grant_jobs_v1
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+
+create function mizizi_private.recording_research_grant_active_v1(p_id uuid)
+returns boolean language sql stable security definer set search_path=pg_catalog as $$
+ select exists(select 1 from mizizi_private.recording_research_grants_v1 g
+  where g.id=p_id and g.expires_at>statement_timestamp()
+   and not exists(select 1 from mizizi_private.recording_research_grant_revocations_v1 r where r.grant_id=g.id))
+$$;
+revoke all on function mizizi_private.recording_research_grant_active_v1(uuid) from public,anon,authenticated,service_role;
+
+create function public.admin_mizizi_recording_research_grants_v1()
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+ perform mizizi_private.assert_headquarters_operator_v1('reader');
+ return coalesce((select jsonb_agg(jsonb_build_object(
+  'id',g.id,'targetMode',g.target_mode,'editionId',g.edition_id,'targets',g.targets,
+  'dimensions',g.dimensions,'policySha',g.policy_sha,'expiresAt',g.expires_at,
+  'approvedBy',g.approved_by,'approvedAt',g.approved_at,'reason',g.reason,
+  'state',case when r.grant_id is not null then 'revoked' when g.expires_at<=now() then 'expired' else 'active' end,
+  'revokedAt',r.revoked_at,'revokedBy',r.revoked_by,'revokeReason',r.reason,
+  'requestedAt',q.requested_at,'cohort',q.cohort,
+  'progress',coalesce((select jsonb_object_agg(z.status,z.n) from (
+    select j.status,count(*) n from mizizi_private.recording_research_grant_jobs_v1 b
+    join platform_private.jobs j on j.id=b.job_id where b.grant_id=g.id group by j.status
+  ) z),'{}'::jsonb),
+  'jobs',coalesce((select jsonb_agg(jsonb_build_object('recordingId',b.recording_id,
+    'jobId',j.id,'status',j.status) order by b.recording_id)
+    from mizizi_private.recording_research_grant_jobs_v1 b join platform_private.jobs j on j.id=b.job_id
+    where b.grant_id=g.id),'[]'::jsonb))
+  order by g.approved_at desc)
+ from mizizi_private.recording_research_grants_v1 g
+ left join mizizi_private.recording_research_grant_revocations_v1 r on r.grant_id=g.id
+ left join mizizi_private.recording_research_grant_requests_v1 q on q.grant_id=g.id),'[]'::jsonb);
+end $$;
+
+create function public.admin_approve_mizizi_recording_research_grant_v1(
+ p_mode text,p_edition text,p_ranking text,p_recordings uuid[],p_dimensions text[],
+ p_policy text,p_expires timestamptz,p_reason text)
+returns uuid language plpgsql security definer set search_path=pg_catalog as $$
+declare actor uuid; sess uuid; ids uuid[]; targets jsonb; gid uuid;
+begin
+ actor:=mizizi_private.assert_headquarters_operator_v1('steward');
+ if not coalesce(public.current_user_has_capability('manage_charts'),false) then
+  raise exception 'Charts stewardship required' using errcode='42501'; end if;
+ sess:=nullif(auth.jwt()->>'session_id','')::uuid;
+ perform mizizi_private.assert_recording_admin_actor_v1(actor,sess,'steward',true);
+ if p_policy is distinct from '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011'
+  or p_expires is null or p_expires<=clock_timestamp() or p_expires>clock_timestamp()+interval '30 days'
+  or p_reason is null or length(btrim(p_reason)) not between 12 and 1000
+  or p_dimensions is null or cardinality(p_dimensions) not between 1 and 9
+  or not ('identity'=any(p_dimensions))
+  or (select count(distinct x) from unnest(p_dimensions) x)<>cardinality(p_dimensions)
+  or exists(select 1 from unnest(p_dimensions) x where x is null or x not in
+   ('identity','isrc','registry','release','duration','artwork','credits','preview','destination'))
+ then raise exception 'Invalid research grant' using errcode='22023'; end if;
+ if p_mode='edition' then
+  if p_recordings is not null then raise exception 'Unexpected selection' using errcode='22023'; end if;
+  perform 1 from public.wk_chart_editions_v2 e
+  join platform_private.charts2_private_freezes_v1 f
+   on platform_private.charts2_public_edition_id_v2(f.id)=e.id
+  where e.id=p_edition and e.program_id='top100' and e.status='published'
+   and f.ranking_sha256=p_ranking and jsonb_array_length(f.ranking)=100
+   and encode(extensions.digest(f.ranking::text,'sha256'),'hex')=f.ranking_sha256
+   and encode(extensions.digest(f.closure_manifest::text,'sha256'),'hex')=f.input_sha256
+   and f.closure_manifest->'ranking'=f.ranking
+   and (select count(distinct x->>'recording_id') from jsonb_array_elements(f.ranking) x)=100
+   and (select count(*) from public.admin_audit_events a where a.event_type='charts2_recording_published_v2'
+     and a.target_table='wk_chart_editions_v2' and a.target_record_id=e.id
+     and a.metadata->>'freeze_id'=f.id::text and a.metadata->>'ranking_sha256'=f.ranking_sha256
+     and a.metadata->>'input_sha256'=f.input_sha256)=1
+  for share of e;
+  if not found then raise exception 'Published edition changed' using errcode='55000'; end if;
+  select array_agg((x->>'recording_id')::uuid order by (x->>'position')::int) into ids
+  from platform_private.charts2_private_freezes_v1 f cross join lateral jsonb_array_elements(f.ranking) x
+  where platform_private.charts2_public_edition_id_v2(f.id)=p_edition and f.ranking_sha256=p_ranking;
+ elsif p_mode='selection' then
+  if p_edition is not null or p_ranking is not null or p_recordings is null
+   or cardinality(p_recordings) not between 1 and 100
+   or (select count(distinct x) from unnest(p_recordings) x)<>cardinality(p_recordings)
+  then raise exception 'Invalid Recording selection' using errcode='22023'; end if;
+  ids:=p_recordings;
+ else raise exception 'Invalid target mode' using errcode='22023'; end if;
+ if ids is null or cardinality(ids) not between 1 and 100 then
+  raise exception 'Empty target set' using errcode='22023'; end if;
+ select jsonb_agg(jsonb_build_object('recordingId',d.recording_id,'determinationEventId',d.id,
+  'determinationRevision',d.revision) order by ord.n) into targets
+ from unnest(ids) with ordinality ord(id,n)
+ join platform_private.charts2_current_determinations_v1() d on d.recording_id=ord.id and d.state='confirmed';
+ if targets is null or jsonb_array_length(targets)<>cardinality(ids) then
+  raise exception 'A selected Recording lacks a current confirmed determination' using errcode='55000'; end if;
+ insert into mizizi_private.recording_research_grants_v1
+ (target_mode,edition_id,ranking_sha,targets,dimensions,policy_sha,expires_at,reason,approved_by,approved_session)
+ values(p_mode,p_edition,p_ranking,targets,p_dimensions,p_policy,p_expires,btrim(p_reason),actor,sess)
+ returning id into gid;
+ return gid;
+end $$;
+
+create function public.admin_revoke_mizizi_recording_research_grant_v1(p_grant uuid,p_reason text)
+returns void language plpgsql security definer set search_path=pg_catalog as $$
+declare actor uuid;
+begin
+ actor:=mizizi_private.assert_headquarters_operator_v1('steward');
+ if not coalesce(public.current_user_has_capability('manage_charts'),false) then
+  raise exception 'Charts stewardship required' using errcode='42501'; end if;
+ if p_reason is null or length(btrim(p_reason)) not between 12 and 1000 then
+  raise exception 'A reason is required' using errcode='22023'; end if;
+ perform 1 from mizizi_private.recording_research_grants_v1 where id=p_grant for update;
+ if not found then raise exception 'Grant not found' using errcode='P0002'; end if;
+ insert into mizizi_private.recording_research_grant_revocations_v1(grant_id,revoked_by,reason)
+ values(p_grant,actor,btrim(p_reason)) on conflict(grant_id) do nothing;
+end $$;
+
+create function public.admin_start_mizizi_recording_research_grant_v1(p_grant uuid)
+returns void language plpgsql security definer set search_path=pg_catalog as $$
+declare actor uuid;
+begin
+ actor:=mizizi_private.assert_headquarters_operator_v1('steward');
+ if not coalesce(public.current_user_has_capability('manage_charts'),false) then
+  raise exception 'Charts stewardship required' using errcode='42501'; end if;
+ perform 1 from mizizi_private.recording_research_grants_v1 where id=p_grant for update;
+ if not mizizi_private.recording_research_grant_active_v1(p_grant) then
+  raise exception 'Grant is inactive' using errcode='55000'; end if;
+ insert into mizizi_private.recording_research_grant_requests_v1(grant_id,requested_by)
+ values(p_grant,actor) on conflict(grant_id) do nothing;
+end $$;
+
+revoke all on function public.admin_mizizi_recording_research_grants_v1(),
+ public.admin_approve_mizizi_recording_research_grant_v1(text,text,text,uuid[],text[],text,timestamptz,text),
+ public.admin_revoke_mizizi_recording_research_grant_v1(uuid,text),
+ public.admin_start_mizizi_recording_research_grant_v1(uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.admin_mizizi_recording_research_grants_v1(),
+ public.admin_approve_mizizi_recording_research_grant_v1(text,text,text,uuid[],text[],text,timestamptz,text),
+ public.admin_revoke_mizizi_recording_research_grant_v1(uuid,text),
+ public.admin_start_mizizi_recording_research_grant_v1(uuid) to authenticated;
+
+-- A grant suffix binds a distinct job to one approval. Legacy jobs keep their
+-- original reason and are never silently adopted into a new grant.
+create function mizizi_private.recording_research_grant_reason_v1(p_reason text,p_recording uuid,p_determination uuid,p_revision integer)
+returns boolean language plpgsql stable security definer set search_path=pg_catalog as $$
+declare gid uuid; g mizizi_private.recording_research_grants_v1%rowtype;
+begin
+ if p_reason is null or p_reason !~ '^charts[.]recording[.]research:[0-9a-f-]{36}:[0-9]+:[0-9a-f]{64}:[0-9a-f-]{36}$' then return false; end if;
+ begin gid:=split_part(p_reason,':',5)::uuid; exception when invalid_text_representation then return false; end;
+ select * into g from mizizi_private.recording_research_grants_v1 where id=gid;
+ if not found or not mizizi_private.recording_research_grant_active_v1(gid)
+  or p_reason is distinct from 'charts.recording.research:'||p_determination||':'||p_revision||':'||g.policy_sha||':'||gid
+  or not exists(select 1 from jsonb_array_elements(g.targets) t where t->>'recordingId'=p_recording::text
+    and t->>'determinationEventId'=p_determination::text and t->>'determinationRevision'=p_revision::text)
+  or not exists(select 1 from mizizi_private.recording_research_grant_requests_v1 q where q.grant_id=gid)
+ then return false; end if;
+ return true;
+end $$;
+revoke all on function mizizi_private.recording_research_grant_reason_v1(text,uuid,uuid,integer)
+ from public,anon,authenticated,service_role;
+
+create function mizizi_private.recording_research_grant_job_v1(p_job uuid,p_active boolean)
+returns boolean language sql stable security definer set search_path=pg_catalog as $$
+ select exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+ join mizizi_private.recording_research_grants_v1 g on g.id=b.grant_id
+ join platform_private.jobs j on j.id=b.job_id
+ join mizizi_private.cases c on c.id=j.resource_id and c.subject_id=b.recording_id
+ where b.job_id=p_job and (not p_active or
+   (mizizi_private.recording_research_grant_active_v1(g.id) and
+    split_part(j.input_payload->>'reason',':',5)=g.id::text)))
+$$;
+revoke all on function mizizi_private.recording_research_grant_job_v1(uuid,boolean)
+ from public,anon,authenticated,service_role;
+
+-- Extend only the exact reviewed anchors in the existing shared admission
+-- and leased-subject guards. Abort if the installed definitions have drifted.
+do $patch$
+declare d text; old text; replacement text;
+begin
+ select pg_get_functiondef('mizizi_private.admit_case_research_job_v1(uuid,uuid,integer,text,text,text,text)'::regprocedure) into d;
+ old:=$a$or v_reason is distinct from 'charts.recording.research:'||v_current_determination.id||':'||
+          v_current_determination.revision||':'||split_part(v_reason,':',4)$a$;
+ replacement:=$a$or (v_reason is distinct from 'charts.recording.research:'||v_current_determination.id||':'||
+          v_current_determination.revision||':'||split_part(v_reason,':',4)
+       and not mizizi_private.recording_research_grant_reason_v1(v_reason,v_case.subject_id,
+         v_current_determination.id,v_current_determination.revision))$a$;
+ if strpos(d,old)=0 then raise exception 'Research admission anchor missing'; end if;
+ execute replace(d,old,replacement);
+
+ select pg_get_functiondef('mizizi_private.recording_research_job_subject_v1(uuid,text)'::regprocedure) into d;
+ old:=$a$or j.input_payload->>'reason' is distinct from 'charts.recording.research:'||d.id||':'||d.revision||':'||pol$a$;
+ replacement:=$a$or (j.input_payload->>'reason' is distinct from 'charts.recording.research:'||d.id||':'||d.revision||':'||pol
+    and not (mizizi_private.recording_research_grant_reason_v1(j.input_payload->>'reason',c.subject_id,d.id,d.revision)
+      and mizizi_private.recording_research_grant_job_v1(j.id,true)))$a$;
+ if strpos(d,old)=0 then raise exception 'Research subject anchor missing'; end if;
+ d:=replace(d,old,replacement);
+ old:=$a$'sourceAttempts',coalesce(j.result_payload->'sourceAttempts','{}'::jsonb)$a$;
+ replacement:=$a$'grantDimensions',(select to_jsonb(g.dimensions) from mizizi_private.recording_research_grant_jobs_v1 b
+   join mizizi_private.recording_research_grants_v1 g on g.id=b.grant_id where b.job_id=j.id),
+   'sourceAttempts',coalesce(j.result_payload->'sourceAttempts','{}'::jsonb)$a$;
+ if strpos(d,old)=0 then raise exception 'Research dimensions anchor missing'; end if;
+ execute replace(d,old,replacement);
+
+ -- Restricted worker completion and failure accept the new typed job binding.
+ -- Completion requires an active grant. Failure can clean up a revoked lease.
+ for old in select unnest(array[
+  'platform_private.complete_job(uuid,text,jsonb)',
+  'platform_private.fail_job(uuid,text,text,boolean,integer)',
+  'public.mizizi_complete_case_research_job_v1(uuid,text,jsonb)'])
+ loop
+  select pg_get_functiondef(to_regprocedure(old)) into d;
+  if d is null then raise exception 'Missing worker lifecycle function %',old; end if;
+  replacement:=$a$join mizizi_private.recording_admin_dispatches_v1 d
+        on d.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text))$a$;
+  if strpos(d,replacement)=0 then raise exception 'Worker lifecycle anchor missing %',old; end if;
+  d:=replace(d,replacement,$a$left join mizizi_private.recording_admin_dispatches_v1 d
+        on d.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text))$a$);
+  replacement:=$a$and c.subject_type='recording' and c.claim_family_key='recording_research'$a$;
+  if strpos(d,replacement)=0 then raise exception 'Worker lifecycle scope missing %',old; end if;
+  d:=replace(d,replacement,replacement||case when old like '%fail_job%' then
+    $a$ and (d.id is not null or mizizi_private.recording_research_grant_job_v1(j.id,false))$a$
+   else $a$ and (d.id is not null or mizizi_private.recording_research_grant_job_v1(j.id,true))$a$ end);
+  execute d;
+ end loop;
+end $patch$;
+
+create function mizizi_private.admit_recording_research_grant_v1(p_grant uuid,p_policy text)
+returns setof jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare g mizizi_private.recording_research_grants_v1%rowtype; t jsonb; w uuid; c uuid; rev integer;
+ reason text; idem text; fp text; receipt record; result jsonb:='[]'::jsonb;
+begin
+ perform mizizi_private.assert_recording_research_executor_v1();
+ select * into strict g from mizizi_private.recording_research_grants_v1 where id=p_grant for update;
+ if not mizizi_private.recording_research_grant_active_v1(g.id) or g.policy_sha is distinct from p_policy
+  or not exists(select 1 from mizizi_private.recording_research_grant_requests_v1 q where q.grant_id=g.id)
+ then raise exception 'Research grant inactive or policy changed' using errcode='55000'; end if;
+ perform mizizi_private.assert_recording_admin_actor_v1(g.approved_by,g.approved_session,'steward',false);
+ select id into strict w from mizizi_private.workspaces where workspace_key='wakilisha-internal'
+  and workspace_kind='internal' and status='active';
+ for t in select value from jsonb_array_elements(g.targets) loop
+  if not exists(select 1 from platform_private.charts2_current_determinations_v1() d
+    where d.recording_id=(t->>'recordingId')::uuid and d.id=(t->>'determinationEventId')::uuid
+     and d.revision=(t->>'determinationRevision')::integer and d.state='confirmed')
+  then raise exception 'Research grant target changed' using errcode='55000'; end if;
+  c:=mizizi_private.open_recording_research_case_v1(w,(t->>'recordingId')::uuid,
+    (t->>'determinationEventId')::uuid,(t->>'determinationRevision')::int,'charts.recording_research.v1');
+  rev:=mizizi_private.read_recording_research_case_revision_v1(c,w,(t->>'recordingId')::uuid);
+  reason:='charts.recording.research:'||(t->>'determinationEventId')||':'||
+   (t->>'determinationRevision')||':'||p_policy||':'||g.id;
+  idem:='recording-research:'||encode(extensions.digest(c::text||':'||rev||':'||reason,'sha256'),'hex');
+  fp:=encode(extensions.digest(convert_to(c::text||E'\n'||w::text||E'\n'||rev::text||
+    E'\nread_only_research\n'||reason,'UTF8'),'sha256'),'hex');
+  select * into strict receipt from mizizi_private.admit_case_research_job_v1(c,w,rev,'system:mizizi',idem,fp,reason);
+  insert into mizizi_private.recording_research_grant_jobs_v1(job_id,grant_id,recording_id)
+   values(receipt.job_id,g.id,(t->>'recordingId')::uuid) on conflict do nothing;
+  if not exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+    where b.job_id=receipt.job_id and b.grant_id=g.id and b.recording_id=(t->>'recordingId')::uuid)
+  then raise exception 'Research grant job binding conflict' using errcode='23514'; end if;
+  result:=result||jsonb_build_array(t||jsonb_build_object('jobId',receipt.job_id,'caseId',c,
+   'workspaceId',w,'status',receipt.job_status));
+ end loop;
+ update mizizi_private.recording_research_grant_requests_v1 set cohort=result where grant_id=g.id;
+ return query select value from jsonb_array_elements(result);
+end $$;
+
+create function mizizi_private.list_recording_research_grant_requests_v1(p_excluded uuid[])
+returns setof uuid language plpgsql security definer set search_path=pg_catalog as $$
+begin
+ perform mizizi_private.assert_recording_research_executor_v1();
+ if coalesce(cardinality(p_excluded),0)>100 then raise exception 'Too many exclusions'; end if;
+ return query select g.id from mizizi_private.recording_research_grant_requests_v1 q
+ join mizizi_private.recording_research_grants_v1 g on g.id=q.grant_id
+ where mizizi_private.recording_research_grant_active_v1(g.id)
+ and not(g.id=any(coalesce(p_excluded,'{}'::uuid[])))
+ and (q.cohort is null or exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+   join platform_private.jobs j on j.id=b.job_id where b.grant_id=g.id and j.status in ('queued','running','retry_wait')))
+ order by q.requested_at limit 100;
+end $$;
+revoke all on function mizizi_private.admit_recording_research_grant_v1(uuid,text),
+ mizizi_private.list_recording_research_grant_requests_v1(uuid[])
+ from public,anon,authenticated,service_role;
+grant execute on function mizizi_private.admit_recording_research_grant_v1(uuid,text),
+ mizizi_private.list_recording_research_grant_requests_v1(uuid[]) to mizizi_worker_a,mizizi_worker_b;
+
+-- Facts outside the approved dimensions cannot enter the evidence ledger.
+create function mizizi_private.recording_research_grant_fields_v1(p_job uuid,p_fields jsonb)
+returns boolean language sql stable security definer set search_path=pg_catalog as $$
+ select not exists(
+  select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+  join mizizi_private.recording_research_grants_v1 g on g.id=b.grant_id
+  cross join lateral jsonb_object_keys(p_fields) k
+  where b.job_id=p_job and not (
+   case when k in ('title','artist') then 'identity'
+    when k='isrc' then 'isrc'
+    when k in ('releaseTitle','releaseDate','releaseType','label','distributor') then 'release'
+    when k='durationMs' then 'duration'
+    when k in ('artworkAvailable','artworkRef') then 'artwork'
+    when k='credit' then 'credits'
+    when k in ('previewAvailable','previewRef') then 'preview'
+    when k='destinationAvailable' then 'destination'
+    when k='context' then 'identity'
+    else '__denied__' end=any(g.dimensions)))
+$$;
+revoke all on function mizizi_private.recording_research_grant_fields_v1(uuid,jsonb)
+ from public,anon,authenticated,service_role;
+
+do $patch$
+declare d text; a text; b text;
+begin
+ select pg_get_functiondef('mizizi_private.record_recording_research_observation_v1(uuid,text,text,text,text,text,jsonb,text)'::regprocedure) into d;
+ a:=$a$s:=mizizi_private.recording_research_job_subject_v1(p_job,p_worker);$a$;
+ if strpos(d,a)=0 then raise exception 'Observation guard anchor missing'; end if;
+ b:=a||$a$
+ if not mizizi_private.recording_research_grant_fields_v1(p_job,p_fields) then
+  raise exception 'Research field outside grant' using errcode='42501'; end if;$a$;
+ execute replace(d,a,b);
+ select pg_get_functiondef('mizizi_private.recording_research_job_subject_v1(uuid,text)'::regprocedure) into d;
+ a:=$a$select * into strict j from platform_private.jobs where id=p_job for update;$a$;
+ if strpos(d,a)=0 then raise exception 'Research lock anchor missing'; end if;
+ b:=a||$a$
+ if split_part(j.input_payload->>'reason',':',5)<>'' then
+  perform 1 from mizizi_private.recording_research_grants_v1
+   where id=(split_part(j.input_payload->>'reason',':',5))::uuid for share;
+ end if;$a$;
+ execute replace(d,a,b);
+end $patch$;
+
+create function public.admin_mizizi_recording_research_targets_v1(p_query text,p_edition text)
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
+declare result jsonb;
+begin
+ perform mizizi_private.assert_headquarters_operator_v1('reader');
+ if p_query is null or length(p_query)>100 then raise exception 'Invalid search' using errcode='22023'; end if;
+ select coalesce(jsonb_agg(to_jsonb(q) order by q.title,q.artist,q."recordingId"),'[]'::jsonb) into result from (
+  select d.recording_id as "recordingId",d.id as "determinationEventId",d.revision as "determinationRevision",
+   (select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='title' limit 1) as title,
+   (select x->>'value' from jsonb_array_elements(d.assertions) x where x->>'field'='artist_display' limit 1) as artist
+  from platform_private.charts2_current_determinations_v1() d where d.state='confirmed'
+   and (p_edition is null or exists(select 1 from public.wk_chart_editions_v2 e
+    join platform_private.charts2_private_freezes_v1 f on platform_private.charts2_public_edition_id_v2(f.id)=e.id
+    cross join lateral jsonb_array_elements(f.ranking) x
+    where e.id=p_edition and e.status='published' and x->>'recording_id'=d.recording_id::text))
+   and (p_query='' or d.recording_id::text like '%'||lower(p_query)||'%' or exists(
+    select 1 from jsonb_array_elements(d.assertions) x where x->>'field' in ('title','artist_display')
+      and position(lower(p_query) in lower(coalesce(x->>'value','')))>0))
+  order by title,artist,d.recording_id limit 100
+ ) q;
+ return result;
+end $$;
+create function public.admin_mizizi_recording_research_editions_v1()
+returns jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+ perform mizizi_private.assert_headquarters_operator_v1('reader');
+ return coalesce((select jsonb_agg(jsonb_build_object('editionId',e.id,'date',e.edition_date,'rankingSha',f.ranking_sha256)
+   order by e.edition_date desc,e.id desc) from public.wk_chart_editions_v2 e
+   join platform_private.charts2_private_freezes_v1 f on platform_private.charts2_public_edition_id_v2(f.id)=e.id
+   where e.program_id='top100' and e.status='published'),'[]'::jsonb);
+end $$;
+revoke all on function public.admin_mizizi_recording_research_targets_v1(text,text),
+ public.admin_mizizi_recording_research_editions_v1() from public,anon,authenticated,service_role;
+grant execute on function public.admin_mizizi_recording_research_targets_v1(text,text),
+ public.admin_mizizi_recording_research_editions_v1() to authenticated;
+-- Store bounded provider references as private evidence only. No media fetch,
+-- display or playback permission is implied by a reference.
+create function mizizi_private.recording_research_media_ref_v1(p_provider text,p_field text,p_value text)
+returns boolean language sql immutable set search_path=pg_catalog as $$
+ select coalesce(length(p_value) between 10 and 500 and
+  case when p_provider='apple_music' and p_field='artworkRef' then
+    p_value ~ '^https://([a-z0-9-]+[.])*mzstatic[.]com/[^[:space:]?#@]+$'
+   when p_provider='apple_music' and p_field='previewRef' then
+    p_value ~ '^https://([a-z0-9-]+[.])*(mzstatic[.]com|apple[.]com)/[^[:space:]?#@]+$'
+   when p_provider='spotify' and p_field='artworkRef' then
+    p_value ~ '^https://i[.]scdn[.]co/[^[:space:]?#@]+$'
+   when p_provider='spotify' and p_field='previewRef' then
+    p_value ~ '^https://p[.]scdn[.]co/[^[:space:]?#@]+$'
+   else false end,false)
+$$;
+revoke all on function mizizi_private.recording_research_media_ref_v1(text,text,text)
+ from public,anon,authenticated,service_role;
+do $patch$
+declare d text; a text; b text;
+begin
+ select pg_get_functiondef('mizizi_private.record_recording_research_observation_v1(uuid,text,text,text,text,text,jsonb,text)'::regprocedure) into d;
+ a:=$a$'credit','distributor','context','artworkAvailable','previewAvailable','destinationAvailable')$a$;
+ b:=$a$'credit','distributor','context','artworkAvailable','previewAvailable','destinationAvailable','artworkRef','previewRef')$a$;
+ if strpos(d,a)=0 then raise exception 'Media field allowlist anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$or (kv.key not in ('durationMs','artworkAvailable','previewAvailable','destinationAvailable')$a$;
+ b:=$a$or (kv.key in ('artworkRef','previewRef') and (jsonb_typeof(kv.value)<>'string' or
+   not mizizi_private.recording_research_media_ref_v1(p_provider,kv.key,kv.value#>>'{}')))
+    or (kv.key not in ('durationMs','artworkAvailable','previewAvailable','destinationAvailable','artworkRef','previewRef')$a$;
+ if strpos(d,a)=0 then raise exception 'Media validation anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$or kv.value#>>'{}' ~* 'https?://|<[^>]*>'$a$;
+ b:=$a$or (kv.key not in ('artworkRef','previewRef') and kv.value#>>'{}' ~* 'https?://|<[^>]*>')$a$;
+ if strpos(d,a)=0 then raise exception 'Media text validation anchor missing'; end if;
+ execute replace(d,a,b);
+end $patch$;
+-- Reuse the existing typed ISRC and duration admissions only for explicitly
+-- scoped grants. Standing operation authority and independent verification
+-- remain mandatory. No new Registry operation authority is issued here.
+create function mizizi_private.recording_research_grant_dimension_v1(p_job uuid,p_dimension text)
+returns boolean language sql stable security definer set search_path=pg_catalog as $$
+ select exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 b
+ join mizizi_private.recording_research_grants_v1 g on g.id=b.grant_id
+ where b.job_id=p_job and p_dimension=any(g.dimensions)
+ and mizizi_private.recording_research_grant_job_v1(p_job,true))
+$$;
+revoke all on function mizizi_private.recording_research_grant_dimension_v1(uuid,text)
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+
+do $patch$
+declare d text; a text; b text; i integer; k integer;
+begin
+ select pg_get_functiondef('mizizi_private.recording_isrc_chart_anchored_assessment_v1(uuid)'::regprocedure) into d;
+ a:=$a$select j0.* into j from platform_private.jobs j0$a$;
+ b:=$a$where j0.id=p_job for update of j0;$a$;
+ i:=strpos(d,a); k:=strpos(d,b);
+ if i=0 or k<i then raise exception 'ISRC job anchor missing'; end if;
+ d:=substr(d,1,i-1)||$a$select j0.* into j from platform_private.jobs j0
+ where j0.id=p_job and (mizizi_private.recording_research_grant_dimension_v1(j0.id,'isrc')
+ or exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b
+  where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23'::uuid
+   and b.policy_sha='9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011'
+   and b.admitted_at is not null and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j0.id::text))))
+ for update of j0;$a$||substr(d,k+length(b));
+ a:=$a$if not found or d.state<>'confirmed' or j.input_payload->>'reason' is distinct from
+    ('charts.recording.research:'||d.id||':'||d.revision||':9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011')
+ then return null; end if;$a$;
+ b:=$a$if not found or d.state<>'confirmed' or
+  (j.input_payload->>'reason' is distinct from
+    ('charts.recording.research:'||d.id||':'||d.revision||':9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011')
+   and not (mizizi_private.recording_research_grant_dimension_v1(j.id,'isrc')
+     and mizizi_private.recording_research_grant_reason_v1(j.input_payload->>'reason',c.subject_id,d.id,d.revision)))
+ then return null; end if;$a$;
+ if strpos(d,a)=0 then raise exception 'ISRC reason anchor missing'; end if;
+ d:=replace(d,a,b);
+ a:=$a$if not exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23' and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text,'recordingId',d.recording_id::text))) then return null; end if;$a$;
+ b:=$a$if not mizizi_private.recording_research_grant_dimension_v1(j.id,'isrc') and
+  not exists(select 1 from mizizi_private.recording_admin_dispatches_v1 b where b.id='4df6e46e-a513-4df7-814d-f7fae4e4ef23' and b.cohort @> jsonb_build_array(jsonb_build_object('jobId',j.id::text,'recordingId',d.recording_id::text))) then return null; end if;$a$;
+ if strpos(d,a)=0 then raise exception 'ISRC cohort anchor missing'; end if;
+ execute replace(d,a,b);
+end $patch$;
+
+create function mizizi_private.admit_recording_research_grant_knowledge_v1(p_grant uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare x record; gid uuid; eid uuid; n_isrc integer:=0; n_duration integer:=0;
+begin
+ if mizizi_private.is_recording_worker_login_v1() is not true then
+  raise exception 'Restricted worker session required' using errcode='42501'; end if;
+ perform 1 from mizizi_private.recording_research_grants_v1 where id=p_grant for share;
+ if not mizizi_private.recording_research_grant_active_v1(p_grant) then
+  raise exception 'Research grant inactive' using errcode='55000'; end if;
+ for x in select b.job_id from mizizi_private.recording_research_grant_jobs_v1 b
+  join platform_private.jobs j on j.id=b.job_id where b.grant_id=p_grant and j.status='succeeded'
+  order by b.job_id loop
+  if mizizi_private.recording_research_grant_dimension_v1(x.job_id,'isrc') then
+   gid:=mizizi_private.issue_recording_chart_anchored_grant_v1(x.job_id);
+   if gid is not null then
+    eid:=mizizi_private.execute_recording_chart_anchored_grant_v1(x.job_id,gid);
+    if eid is null then raise exception 'ISRC admission unconfirmed'; end if;
+    n_isrc:=n_isrc+1;
+   end if;
+  end if;
+  if mizizi_private.recording_research_grant_dimension_v1(x.job_id,'duration')
+   and mizizi_private.recording_research_grant_dimension_v1(x.job_id,'isrc') then
+   gid:=mizizi_private.issue_recording_duration_grant_v1(x.job_id);
+   if gid is not null then
+    eid:=mizizi_private.execute_recording_duration_grant_v1(x.job_id,gid);
+    if eid is null then raise exception 'Duration admission unconfirmed'; end if;
+    n_duration:=n_duration+1;
+   end if;
+  end if;
+ end loop;
+ return jsonb_build_object('isrc',n_isrc,'duration',n_duration);
+end $$;
+revoke all on function mizizi_private.admit_recording_research_grant_knowledge_v1(uuid)
+ from public,anon,authenticated,service_role,mizizi_executor;
+grant execute on function mizizi_private.admit_recording_research_grant_knowledge_v1(uuid)
+ to mizizi_worker_a,mizizi_worker_b;
+-- Authoritative Registry snapshot for this exact determination. Provider
+-- candidates cannot create a Registry link. Preserve relationship status.
+create function mizizi_private.recording_research_registry_snapshot_v1(p_recording uuid,p_event uuid)
+returns jsonb language sql stable security definer set search_path=pg_catalog as $$
+ select jsonb_build_object(
+  'trackId',t.id,'trackStatus',t.status,'title',t.title,'isrc',t.isrc,'durationMs',t.duration_ms,
+  'artworkImageId',t.artwork_image_id,
+  'releases',coalesce((select jsonb_agg(jsonb_build_object('membershipId',m.id,'releaseId',r.id,
+    'title',r.title,'date',r.release_date,'type',r.release_type,'upc',r.upc,'status',m.status,
+    'disc',m.disc_number,'position',m.track_number) order by m.disc_number,m.track_number,m.id)
+    from public.registry_release_tracks m join public.registry_releases r on r.id=m.release_id
+    where m.track_id=t.id and m.status='active' and r.status='active'),'[]'::jsonb),
+  'credits',coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'artistId',a.artist_id,
+    'name',coalesce(a.display_credit,a.artist_name_text),'role',a.role,'order',a.credit_order)
+    order by a.credit_order,a.id) from public.registry_track_artists a
+    where a.track_id=t.id and a.status='active'),'[]'::jsonb),
+  'providerLinks',coalesce((select jsonb_agg(jsonb_build_object('provider',l.provider_key,
+    'objectId',l.provider_track_id,'territory',l.storefront) order by l.id)
+    from public.registry_track_provider_links l where l.track_id=t.id and l.match_status='matched'),'[]'::jsonb))
+ from platform_private.charts2_recording_determination_events_v1 d
+ join public.registry_tracks t on t.id=d.canonical_track_id and t.status='active'
+ where d.recording_id=p_recording and d.id=p_event
+$$;
+revoke all on function mizizi_private.recording_research_registry_snapshot_v1(uuid,uuid)
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+do $patch$
+declare d text; a text;
+begin
+ select pg_get_functiondef('mizizi_private.recording_research_job_subject_v1(uuid,text)'::regprocedure) into d;
+ a:=$a$'assertions',d.assertions,$a$;
+ if strpos(d,a)=0 then raise exception 'Registry snapshot anchor missing'; end if;
+ execute replace(d,a,a||$a$
+   'registryContext',mizizi_private.recording_research_registry_snapshot_v1(d.recording_id,d.id),$a$);
+end $patch$;
+
+create function mizizi_private.read_recording_grant_registry_v1(p_grant uuid)
+returns setof jsonb language plpgsql stable security definer set search_path=pg_catalog as $$
+begin
+ if mizizi_private.is_recording_worker_login_v1() is not true
+  or not mizizi_private.recording_research_grant_active_v1(p_grant) then
+  raise exception 'Active worker grant required' using errcode='42501'; end if;
+ return query select jsonb_build_object('recordingId',b.recording_id,'registry',
+  mizizi_private.recording_research_registry_snapshot_v1(b.recording_id,
+    (t.value->>'determinationEventId')::uuid))
+ from mizizi_private.recording_research_grant_jobs_v1 b
+ join mizizi_private.recording_research_grants_v1 g on g.id=b.grant_id
+ cross join lateral jsonb_array_elements(g.targets) t
+ where b.grant_id=p_grant and t.value->>'recordingId'=b.recording_id::text;
+end $$;
+revoke all on function mizizi_private.read_recording_grant_registry_v1(uuid)
+ from public,anon,authenticated,service_role,mizizi_executor;
+grant execute on function mizizi_private.read_recording_grant_registry_v1(uuid) to mizizi_worker_a,mizizi_worker_b;
+do $patch$
+declare d text; a text;
+begin
+ select pg_get_functiondef('mizizi_private.read_recording_research_batch_results_v1(uuid[])'::regprocedure) into d;
+ a:=$a$'initialKnowledge',coalesce($a$;
+ if strpos(d,a)=0 then raise exception 'Registry reporting anchor missing'; end if;
+ execute replace(d,a,$a$'registryContext',mizizi_private.recording_research_registry_snapshot_v1(
+   c.subject_id,split_part(j.input_payload->>'reason',':',2)::uuid),
+   'initialKnowledge',coalesce($a$);
+end $patch$;
+commit;
