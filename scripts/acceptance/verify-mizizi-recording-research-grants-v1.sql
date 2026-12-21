@@ -100,7 +100,7 @@ begin
  select job_id into strict claimed from public.mizizi_claim_recording_research_jobs_v1(
   array[current_setting('wk.job_id')::uuid],'fixture-worker',1,600);
  subject:=mizizi_private.read_recording_research_job_v1(claimed,'fixture-worker');
- if subject->'grantDimensions' is distinct from '["identity","isrc"]'::jsonb
+ if subject->'grantDimensions' is distinct from '["identity","isrc","registry"]'::jsonb
    or subject->>'recordingId' is distinct from '8bc41000-0000-4000-8000-000000000003'
  then raise exception 'Worker subject differs from grant'; end if;
 end $test$;
