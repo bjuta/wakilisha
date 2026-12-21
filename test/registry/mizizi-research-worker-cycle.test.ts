@@ -559,7 +559,7 @@ describe("MIZIZI server dispatch polling", () => {
 describe("Brave discovery for Recording research", () => {
   const subject = {title:"Finale", artist:"Example Artist", leads:[], assertions:[]};
   const options = {domains:["example.test"], agent:"WAKILISHAResearch/1.0 (https://wakilisha.africa)", maxRequests:7, key:"fixture-key"};
-  it("uses open search for leads and accepts only permitted original-page credits", async () => {
+  it("prioritizes directory sources while researching relevant open-web results", async () => {
     const calls: string[] = [];
     const io = async (n:number, task:()=>Promise<unknown>) => { expect(n).toBe(1); return task(); };
     const search = vi.fn(async (url:URL, key:string) => {
@@ -576,8 +576,30 @@ describe("Brave discovery for Recording research", () => {
     };
     const result = await researchBraveWeb(subject, io, options, transport, search);
     expect(search).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual(["https://example.test/robots.txt","https://example.test/credit"]);
-    expect(result).toMatchObject([{sourceRef:"https://example.test/credit",fields:{credit:"Producer: Example Person"}}]);
+    expect(calls).toEqual(["https://example.test/robots.txt","https://example.test/credit",
+      "https://unapproved.test/robots.txt","https://unapproved.test/credit"]);
+    expect(result).toMatchObject([
+      {sourceRef:"https://example.test/credit",fields:{credit:"Producer: Example Person"}},
+      {sourceRef:"https://unapproved.test/credit",fields:{credit:"Producer: Example Person"}}]);
+  });
+  it("follows relevant original citations outside the directory within the request budget", async () => {
+    const calls:string[]=[];
+    const io=async (_n:number,task:()=>Promise<unknown>)=>task();
+    const search=async()=>({web:{results:[{url:"https://example.test/story"}]}});
+    const transport=async(url:URL)=>{
+      calls.push(url.href);
+      if(url.pathname==="/robots.txt")return {status:200,contentType:"text/plain",body:"User-agent: *\nAllow: /"};
+      if(url.hostname==="example.test")return {status:200,contentType:"text/html",
+        body:'<h1>Finale by Example Artist</h1><a href="https://label.test/finale">Finale official credits</a><a href="https://127.0.0.1/private">Finale</a>'};
+      return {status:200,contentType:"text/html",body:"<h1>Finale by Example Artist</h1><p>Producer: Example Person</p>"};
+    };
+    const result=await researchBraveWeb(subject,io,{...options,maxRequests:5},transport,search);
+    expect(calls).toEqual(["https://example.test/robots.txt","https://example.test/story",
+      "https://label.test/robots.txt","https://label.test/finale"]);
+    expect(result).toMatchObject([{sourceRef:"https://label.test/finale",fields:{credit:"Producer: Example Person"}}]);
+    calls.length=0;
+    await researchBraveWeb(subject,io,{...options,maxRequests:3},transport,search);
+    expect(calls).toHaveLength(2);
   });
   it("fails closed on missing credentials and unavailable search", async () => {
     const io = async (_n:number, task:()=>Promise<unknown>) => task();
