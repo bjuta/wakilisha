@@ -1023,11 +1023,11 @@ set session authorization mizizi_executor;
 select mizizi_private.reserve_recording_research_requests_v1(:'job'::uuid,'fixture-worker',3);
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','apple_music','1846452662',
  'https://music.apple.com/ke/song/1846452662',repeat('b',64),
- '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate') as apple
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001","durationMs":200000}','candidate') as apple
 \gset
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKL',
  'https://open.spotify.com/track/0123456789ABCDEFGHIJKL',repeat('c',64),
- '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001"}','candidate') as spotify
+ '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001","durationMs":201000}','candidate') as spotify
 \gset
 reset session authorization;
 select public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
@@ -1069,5 +1069,39 @@ do $test$ begin
    and claim_payload#>>'{assessment,ruleset}'='recording-isrc-chart-anchored-v1')<>1
  then raise exception 'Chart-anchored replay duplicated decision'; end if;
 end $test$;
+
+-- Duration uses its own standing capability. ISRC authority cannot authorize it.
+set session authorization mizizi_worker_a;
+select mizizi_private.admit_recording_duration_cohort_v1() as held
+\gset
+reset session authorization;
+select set_config('wk.duration_held',:'held',true);
+do $test$ begin
+ if (current_setting('wk.duration_held')::jsonb->>'admitted')::int<>0
+ then raise exception 'Duration admitted without standing authority'; end if;
+end $test$;
+insert into platform_private.system_actor_capability_grants(actor_key,capability_key,scope,status,valid_from,
+ expires_at,granted_by_user_id,grant_reason)
+values('mizizi','admit_recording_duration_knowledge',
+ '{"operation_key":"registry.recording.duration.admit","operation_version":1,"subject_type":"recording","max_rows":1}',
+ 'active',now()-interval '1 minute',now()+interval '1 day','8bc70000-0000-4000-8000-000000000006',
+ 'Disposable duration acceptance');
+set session authorization mizizi_worker_a;
+select mizizi_private.admit_recording_duration_cohort_v1() as duration_result
+\gset
+select mizizi_private.admit_recording_duration_cohort_v1() as duration_replay
+\gset
+reset session authorization;
+select set_config('wk.duration_result',:'duration_result',true),set_config('wk.duration_replay',:'duration_replay',true);
+do $test$ begin
+ if current_setting('wk.duration_result')::jsonb <> '{"eligible":1,"admitted":1,"deferred":99,"total":100}'::jsonb
+ or current_setting('wk.duration_result')::jsonb <> current_setting('wk.duration_replay')::jsonb
+ then raise exception 'Unexpected duration result'; end if;
+ if (select count(*) from platform_private.registry_evidence_assertions
+ where subject_id='8bc70000-0000-4000-8000-000000000001' and claim_key='registry.recording.duration.admission'
+ and claim_payload#>>'{assessment,duration_ms}'='200000')<>1
+ then raise exception 'Duration replay duplicated or changed decision'; end if;
+end $test$;
 rollback;
 \echo RECORDING_CHART_ANCHORED_ADMISSION=PASS
+\echo RECORDING_DURATION_ADMISSION=PASS
