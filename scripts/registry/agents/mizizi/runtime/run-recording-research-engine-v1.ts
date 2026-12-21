@@ -61,7 +61,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
    }
    let reserved=typeof r.requestsReserved==="number"?r.requestsReserved:0;
-   const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io),
+   const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io,env),
     spotify:(s:ResearchSubject,io:ResearchIO)=>researchSpotify(s,io,env),
     musicbrainz:(s:ResearchSubject,io:ResearchIO)=>researchMusicBrainz(s,io,policy,isrc),
     web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved),env),
