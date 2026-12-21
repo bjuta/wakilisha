@@ -2,6 +2,7 @@ import { buildRedactedHeadquartersAuditV1 } from "@/services/miziziRedactedAudit
 import { useAdminUser } from "@/hooks/useAdminUser";
 import { useCallback, useEffect, useState } from "react";
 import { TextArea, TextField, Label } from "react-aria-components";
+import { WkDateTimePicker } from "@/components/design-system/primitives/DateTimePicker";
 import { WkButton } from "@/components/design-system/primitives/Button";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { WkZonedTimestamp } from "@/components/data-viz/WkZonedTimestamp";
@@ -66,10 +67,7 @@ function RecordingResearchReview({caseId}:{caseId:string}){
     <WkButton variant="ghost" className="wk-button-sm" disabled={busy} onClick={()=>setOpen(!open)}>{open?"Hide Research":"Review Retained Research"}</WkButton>
     {open?<section className="space-y-3" aria-label="Recording research review">
       <ReasonField value={reason} onChange={setReason} label="Review reason (verify the exact recording, fact and source)" />
-      <label className="block text-[12px] text-wk-text">Display approval expiry
-        <input type="datetime-local" value={displayExpiry} onChange={e=>setDisplayExpiry(e.target.value)}
-          className="wk-input ml-2 rounded-xl border-wk-border bg-wk-surface p-2" />
-      </label>
+      <WkDateTimePicker label="Display approval expiry" value={displayExpiry} onChange={setDisplayExpiry} />
       {rows.length===0?<p className="text-[12px] text-wk-text-muted">No retained research observations found.</p>:null}
       {rows.map(row=><article key={row.evidenceId} className="space-y-2 rounded-xl border border-wk-border p-3">
         <p className="text-[12px] font-semibold text-wk-text">{row.provider} · {row.standing}{row.current?"":" · Superseded"}</p>
