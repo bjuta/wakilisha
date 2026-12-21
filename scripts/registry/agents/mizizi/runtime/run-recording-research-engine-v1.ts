@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { summarizeRecordingResearchCoverageV1 } from "./recording-research-coverage-v1";
 import { createRegistryPool } from "../../../phase1-db";
 import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
 import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
@@ -218,7 +219,11 @@ export async function runAdmittedRecordingResearchBatch(input:BatchInput,cohort:
   const r=obj(x.result),aliases:Record<string,string>={duration_ms:"durationMs",release_title:"releaseTitle",release_date:"releaseDate",credits:"credit",artist_display:"artist"};
   const known=new Set(Object.keys(obj(r.initialKnowledge)).map(k=>aliases[k]??k));
   for(const f of list(r.findings))if(f.standing==="candidate")for(const k of Object.keys(obj(f.fields)))known.add(k);
-  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k))};
+  const initial=Object.fromEntries(Object.entries(obj(r.initialKnowledge)).map(([k,v])=>[aliases[k]??k,v]));
+  const dimensionCoverage=summarizeRecordingResearchCoverageV1({known:initial,activeRegistryLink:null,
+    findings:list(r.findings).map(f=>({fields:obj(f.fields),standing:String(f.standing),
+      ...(typeof f.evidenceId==="string"?{evidenceId:f.evidenceId}:{})}))});
+  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)),dimensionCoverage};
  }),workerCycles};
 }
 
@@ -266,3 +271,4 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   process.exitCode=1;
  });
 }
+
