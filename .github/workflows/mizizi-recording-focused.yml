@@ -25,6 +25,7 @@ on:
       - "supabase/migrations/*_mizizi_recording_worker_logins_v1.sql"
       - "supabase/migrations/*_mizizi_recording_source_classes_v2.sql"
       - "supabase/migrations/*_remove_recording_research_permission_fields.sql"
+      - "supabase/migrations/*_mizizi_recording_worker_lifecycle_v1.sql"
       - "src/services/miziziDurableCases.ts"
       - "src/pages/admin/review/mizizi/MiziziDurableCasesPanel.tsx"
       - "ops/systemd/wakilisha-mizizi-recording.service"
@@ -108,6 +109,8 @@ jobs:
           AUTH_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_worker_logins_v1.sql')"
           CLASS_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_source_classes_v2.sql')"
           REMOVE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_remove_recording_research_permission_fields.sql')"
+          LIFECYCLE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_worker_lifecycle_v1.sql' | sort | tail -1)"
+          if [ -n "$LIFECYCLE_M" ]; then test -f "$LIFECYCLE_M"; fi
           test -f "$REMOVE_M"
           test -f "$CLASS_M"
           test -f "$AUTH_M"
@@ -117,6 +120,7 @@ jobs:
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
+          if [ -n "$LIFECYCLE_M" ]; then mv "$LIFECYCLE_M" "$CAPTURE/lifecycle.sql"; fi
           mv "$REMOVE_M" "$CAPTURE/remove.sql"
           mv "$CLASS_M" "$CAPTURE/classes.sql"
           mv "$M" "$CAPTURE/candidate.sql"
@@ -125,7 +129,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -224,6 +228,15 @@ jobs:
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/remove.types.ts"
           cmp "$CAPTURE/classes.types.ts" "$CAPTURE/remove.types.ts"
           echo "WK_RECORDING_PERMISSION_FIELDS_REMOVED=PASS"
+          if [ -n "$LIFECYCLE_M" ]; then
+            mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"
+            supabase migration up --local
+            ledger 316
+            test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$LIFECYCLE_M" | cut -d_ -f1)"
+            supabase gen types typescript --local --schema public,editorial > "$CAPTURE/lifecycle.types.ts"
+            cmp "$CAPTURE/remove.types.ts" "$CAPTURE/lifecycle.types.ts"
+            echo "WK_RECORDING_WORKER_LIFECYCLE=PASS"
+          fi
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
         run: |

@@ -787,6 +787,46 @@ select (mizizi_private.recording_isrc_decision_current_v1(
 \else
  select 1/0;
 \endif
+-- Restricted worker lifecycle regression. The synthetic dispatch exists only
+-- inside this disposable savepoint and is never an execution grant.
+savepoint restricted_lifecycle;
+insert into mizizi_private.recording_admin_dispatches_v1
+ (edition_id,ranking_sha,policy_sha,requested_by,requested_session,admitted_at,cohort)
+select 'charts2-recording-'||repeat('d',64),repeat('d',64),repeat('d',64),
+ '8bc60000-0000-4000-8000-000000000006'::uuid,'8bc60000-0000-4000-8000-000000000007'::uuid,now(),
+ jsonb_agg(jsonb_build_object('jobId',:'job'::text)) from generate_series(1,100);
+select set_config('request.jwt.claim.role','',true);
+set session authorization mizizi_worker_a;
+select (public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
+ jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',:'case_id',
+  'status','evidence_recorded','sourceReferences',:'admitted'::jsonb->'evidenceIds',
+  'admissionDecisionId',:'admitted'::jsonb->>'decisionId'))->>'job_status')='succeeded' as worker_completed
+\gset
+\if :worker_completed
+\else
+ select 1/0;
+\endif
+reset session authorization;
+rollback to savepoint restricted_lifecycle;
+insert into mizizi_private.recording_admin_dispatches_v1
+ (edition_id,ranking_sha,policy_sha,requested_by,requested_session,admitted_at,cohort)
+select 'charts2-recording-'||repeat('d',64),repeat('d',64),repeat('d',64),
+ '8bc60000-0000-4000-8000-000000000006'::uuid,'8bc60000-0000-4000-8000-000000000007'::uuid,now(),
+ jsonb_agg(jsonb_build_object('jobId',:'job'::text)) from generate_series(1,100);
+select set_config('request.jwt.claim.role','',true);
+set session authorization mizizi_worker_a;
+select (public.mizizi_fail_case_research_job_v1(:'job'::uuid,'fixture-worker','fixture retry',true,60)
+ ->>'job_status')='retry_wait' as worker_retried
+\gset
+\if :worker_retried
+\else
+ select 1/0;
+\endif
+reset session authorization;
+rollback to savepoint restricted_lifecycle;
+release savepoint restricted_lifecycle;
+\echo RECORDING_RESTRICTED_LIFECYCLE=PASS
+
 savepoint completion_receipt;
 select set_config('request.jwt.claim.role','service_role',true);
 select (public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
