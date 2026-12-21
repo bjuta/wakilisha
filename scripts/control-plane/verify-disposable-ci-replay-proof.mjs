@@ -304,6 +304,16 @@ const CI_MARKERS = Object.freeze([
   "WK100_LOCAL_PRIVATE_SERVICE_BYTE_READBACK_SHA256=PASS",
   "WK100_CI_LOCAL_AUTH_STORAGE_CONTRACT_AND_LEASE_VOLUME_DESTROYED=PASS",
 ]);
+export const RECORDING_CHART_ANCHORED_MODE = "recording_chart_anchored_disposable_ci_v1";
+const RECORDING_CHART_ANCHORED_MIGRATION = "supabase/migrations/20261221154008_mizizi_recording_chart_anchored_isrc_v1.sql";
+const RECORDING_CHART_ANCHORED_SHA = "a4d0fa5937014ea17bff7c0dd1a1680d73038a2c85c774cc8c98dfefd95c9b98";
+export const RECORDING_CHART_ANCHORED_MARKERS = Object.freeze([
+  "WK_RECORDING_EXACT_LEDGER=316",
+  "WK_RECORDING_EXACT_LEDGER=317",
+  "WK_RECORDING_CHART_ANCHORED_SCHEMA=PASS",
+  "RECORDING_CHART_ANCHORED_ADMISSION=PASS",
+  "WK_RECORDING_LOCAL_CLEANUP=PASS",
+]);
 export const RECORDING_WORKER_LIFECYCLE_MODE = "recording_worker_lifecycle_disposable_ci_v1";
 const RECORDING_WORKER_LIFECYCLE_MIGRATION = "supabase/migrations/20261221134500_mizizi_recording_worker_lifecycle_v1.sql";
 const RECORDING_WORKER_LIFECYCLE_SHA = "785461cd22a11caa9d411004dc7a0b7e42b146a828d363e4a5c857ecb56f74dd";
@@ -335,7 +345,8 @@ function git(args,{allowFailure=false}={}) {
   return {status:r.status,stdout:r.stdout??""};
 }
 export function isDisposableCiReplayProof(proof){
-  return proof?.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE ||
+  return proof?.proof_mode===RECORDING_CHART_ANCHORED_MODE ||
+    proof?.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE ||
     proof?.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE ||
     proof?.proof_mode===DISPOSABLE_CI_REPLAY_PROOF_MODE ||
     proof?.proof_mode===CHARTS2_CI_REPLAY_PROOF_MODE ||
@@ -499,6 +510,19 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording worker exact ledger, public type parity or verifier binding missing");
+  const isRecordingAnchor=proof?.proof_mode===RECORDING_CHART_ANCHORED_MODE;
+  if(isRecordingAnchor!==(migrationFile===RECORDING_CHART_ANCHORED_MIGRATION))
+    e.push("Recording chart-anchored admission requires its exact migration replay proof");
+  if(isRecordingAnchor && (proof?.migration_sha256!==RECORDING_CHART_ANCHORED_SHA ||
+      proof?.migration_version!=="20261221154008" ||
+      proof?.baseline_migration_count!==316 || proof?.schema_migration_count!==317 ||
+      proof?.schema_migration_head!=="20261221154008" ||
+      proof?.verifier_file!==RECORDING_RESEARCH_VERIFIER ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") || !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
+    e.push("Recording chart-anchored ledger, type parity or verifier binding missing");
   const isRecordingLifecycle=proof?.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE;
   if(isRecordingLifecycle!==(migrationFile===RECORDING_WORKER_LIFECYCLE_MIGRATION))
     e.push("Recording worker lifecycle requires its exact migration replay proof");
@@ -536,8 +560,8 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording source classes exact ledger, public type parity or verifier binding missing");
-  const expectedWorkflow = (isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const expectedWorkflow = (isRecordingAnchor || isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingAnchor ? RECORDING_CHART_ANCHORED_MARKERS : isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -603,15 +627,16 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingServer=proof.proof_mode===RECORDING_SERVER_CI_REPLAY_PROOF_MODE;
     const recordingWorker=proof.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
     const recordingClasses=proof.proof_mode===RECORDING_CLASSES_CI_REPLAY_PROOF_MODE;
+    const recordingAnchor=proof.proof_mode===RECORDING_CHART_ANCHORED_MODE;
     const recordingLifecycle=proof.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE;
     const recordingPermissionRemoval=proof.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE;
-    if(recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    if(recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
-      if(baselineTypes.status!==0 || ((recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : recordingLifecycle ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
+      if(baselineTypes.status!==0 || ((recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingAnchor || recordingLifecycle) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
         errors.push("Recording research committed public types do not match the required schema transition");
       for(const [file,blob] of [[RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
         [RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
