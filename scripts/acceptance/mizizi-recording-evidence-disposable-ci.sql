@@ -1022,7 +1022,7 @@ select job_id from public.mizizi_claim_recording_research_jobs_v1(array[:'job'::
 set session authorization mizizi_executor;
 select mizizi_private.reserve_recording_research_requests_v1(:'job'::uuid,'fixture-worker',3);
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','apple_music','1846452662',
- 'https://music.apple.com/ke/song/1846452662',repeat('b',64),
+ 'https://music.apple.com/ke/album/example/1846452660?i=1846452662',repeat('b',64),
  '{"title":"Fixture Song","artist":"Fixture Artist","isrc":"KEABC2600001","durationMs":200000}','candidate') as apple
 \gset
 select mizizi_private.record_recording_research_observation_v1(:'job'::uuid,'fixture-worker','spotify','0123456789ABCDEFGHIJKL',
@@ -1102,6 +1102,19 @@ do $test$ begin
  and claim_payload#>>'{assessment,duration_ms}'='200000')<>1
  then raise exception 'Duration replay duplicated or changed decision'; end if;
 end $test$;
+set session authorization mizizi_worker_a;
+select mizizi_private.read_recording_discography_cohort_v1() as disco
+\gset
+reset session authorization;
+select set_config('wk.disco',:'disco',true);
+do $test$ begin
+ if jsonb_array_length(current_setting('wk.disco')::jsonb)<>100
+  or not exists(select 1 from jsonb_array_elements(current_setting('wk.disco')::jsonb) x
+    where x->>'recordingId'='8bc70000-0000-4000-8000-000000000001'
+     and x->>'status'='inspect' and x->>'songId'='1846452662')
+ then raise exception 'Unexpected discography read result'; end if;
+end $test$;
 rollback;
+\echo RECORDING_DISCOGRAPHY_READ=PASS
 \echo RECORDING_CHART_ANCHORED_ADMISSION=PASS
 \echo RECORDING_DURATION_ADMISSION=PASS
