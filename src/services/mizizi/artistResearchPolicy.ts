@@ -28,6 +28,7 @@ export type ArticleLead = {
   title: string;
   publishedAt: string | null;
   context: string;
+  matchedName: string;
 };
 
 // One observation per track per published edition. An exact canonical track ID
@@ -78,23 +79,25 @@ function escapeRegex(value: string): string {
 }
 
 // A name occurrence is a lead, never proof of identity or a relationship.
-export function findArticleLeads(name: string, snapshots: ArticleSnapshot[]): ArticleLead[] {
-  const normalized = name.normalize("NFKC").trim();
-  if (normalized.length < 3) return [];
-  const pattern = new RegExp("(?<![\\p{L}\\p{N}])" + escapeRegex(normalized) + "(?![\\p{L}\\p{N}])", "iu");
+export function findArticleLeads(name: string, snapshots: ArticleSnapshot[], aliases: string[] = []): ArticleLead[] {
+  const names = [...new Set([name, ...aliases].map(n => n.normalize("NFKC").trim()).filter(n => n.length >= 3))];
+  const patterns = names.map(n => ({ name: n, pattern: new RegExp("(?<![\\p{L}\\p{N}])" + escapeRegex(n) + "(?![\\p{L}\\p{N}])", "iu") }));
+  if (!patterns.length) return [];
   const seen = new Set<string>();
   const leads: ArticleLead[] = [];
   for (const row of snapshots) {
     if (!row.article_id || !row.slug || seen.has(row.article_id)) continue;
     const body = decodeText([row.title, row.excerpt, row.content_html].filter(Boolean).join(" "));
-    const match = pattern.exec(body);
-    if (!match) continue;
+    const found = patterns.map(p => ({ name: p.name, match: p.pattern.exec(body) }))
+      .filter(p => p.match !== null).sort((a, b) => a.match!.index - b.match!.index)[0];
+    if (!found?.match) continue;
+    const match = found.match;
     seen.add(row.article_id);
     const start = Math.max(0, match.index - 140);
     const end = Math.min(body.length, match.index + match[0].length + 200);
     leads.push({
       articleId: row.article_id, slug: row.slug, title: row.title || row.slug,
-      publishedAt: row.published_at,
+      publishedAt: row.published_at, matchedName: found.name,
       context: (start ? "…" : "") + body.slice(start, end) + (end < body.length ? "…" : ""),
     });
   }
