@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { charts2SourceSetCoverage } from "../../../../../supabase/functions/_shared/charts2-source-depth-policy.mjs";
+import { YOUTUBE_EXPORT_ACK } from "../../../../../supabase/functions/_shared/charts2-youtube-official-export.mjs";
+import { buildYouTubeOfficialExportForm } from "../../../../../supabase/functions/_shared/charts2-youtube-export-upload-form.mjs";
 import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { useAdminUser } from "@/hooks/useAdminUser";
@@ -32,7 +34,7 @@ import { StudioChartMusicRow } from "@/components/admin/charts/StudioChartMusicR
 import { loadVerifiedAppleChartSongs, type VerifiedAppleChartSong } from "@/services/chartsPrivate/appleCatalogReview";
 import { suggestRecordingReviewGroups, buildRecordingReviewWorklist, reviewPriorityUnits, type RecordingReviewLead, APPLE_BATCH_LIMIT, buildUnifiedBatchCards, buildUnifiedBatchChanges, capturedRecordingEvidenceUrl, discoverCrossSourceReviewLeads, discoverSavedRecordingPairs, buildRecordingConsolidation, rejectedAppearanceMatches, recordingSplitActive, recordingReviewDecisionNote, parseAppleReviewImport, matchImportedAppleSong, type ImportedAppleSong, type ReviewedArtistAlias, type ReviewedArtist } from "@/services/chartsPrivate/recordingReviewSuggestions";
 
-async function invokeStudio(mode:string,body:Record<string,unknown> = {}) {
+async function invokeStudio(mode:string,body:Record<string,unknown>|FormData = {}) {
   const {data,error}=await supabase.functions.invoke("charts2-capture?mode="+mode,{
     body,
   });
@@ -291,6 +293,8 @@ export default function ChartsStudioPage() {
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [week,setWeek]=useState("");
+  const [youtubeFile,setYoutubeFile]=useState<File|null>(null);
+  const [youtubeConsent,setYoutubeConsent]=useState(false);
   const [probes,setProbes]=useState<Partial<Record<SourceKey,Probe>>>({});
   const [sourceConsent,setSourceConsent]=useState<SourceKey|null>(null);
   const [holdReason,setHoldReason]=useState("");
@@ -381,6 +385,15 @@ export default function ChartsStudioPage() {
     catch(e){setError(e instanceof Error?e.message:"charts2_operation_failed");}
     finally{setBusy("");}
   };
+  const uploadYouTube=async()=>operate("youtube-export",async()=>{
+    if(!admin.can("manage_charts")||!youtubeFile||!youtubeConsent)
+      throw new Error("Select the official CSV and confirm its market and week.");
+    const form=await buildYouTubeOfficialExportForm(youtubeFile,week.trim(),youtubeConsent,new Date().toISOString());
+    const result=await invokeStudio("upload_official_youtube_export",form);
+    setYoutubeFile(null);setYoutubeConsent(false);
+    setNotice("YouTube official CSV: "+String(result.observed_depth)+" ranks recorded as private evidence. Publication remains subject to review.");
+    await refresh();
+  });
   const sourceAction=async(source:SourceKey,mode:"verify_method"|"collect")=>
     operate(mode+source,async()=>{
       const payload:Record<string,unknown>={source_key:source};
@@ -395,7 +408,10 @@ export default function ChartsStudioPage() {
         setSourceConsent(null);
         setNotice(SOURCE_LABEL[source]+": genuine original verified. Review the SHA and depth before approval.");
       }else{
-        setNotice(SOURCE_LABEL[source]+": "+String(result.status)+". Evidence receipt recorded.");
+        setNotice(SOURCE_LABEL[source]+": "+String(result.observed_depth)+"/"+
+          String(result.declared_depth)+" positions ("+String(result.status)+"). Evidence receipt recorded."+
+          (source==="mdundo_ke"&&Number(result.observed_depth)<98
+            ?" This capture is below the 98-position release threshold. Check the source and retry collection when its full chart is available.":""));
         await refresh();
       }
     });
@@ -833,7 +849,7 @@ export default function ChartsStudioPage() {
                 <div>
                   <h2 className="text-[15px] font-black text-wk-text">{source.label}</h2>
                   <p className="mt-1 text-[12px] text-wk-text-muted">
-                    {source.weight}% · Native {source.method} ·
+                    {source.weight}% · {source.method==="Official CSV"?source.method:"Native "+source.method} ·
                     {" "}{cov?cov.observed_depth+" / "+cov.expected_depth+" ranks":"No accepted receipt"}
                   </p>
                   <p className="mt-1 text-[11px] text-wk-text-muted">
@@ -843,18 +859,28 @@ export default function ChartsStudioPage() {
                 </div>
                 <WkStateBadge tone={admitted?"success":"warning"}>{admitted?"Admission active":"Method held or expired"}</WkStateBadge>
               </div>
-              {source.key==="youtube_ke" &&
+              {source.key==="youtube_ke" ? <div className="space-y-3">
+                <p className="text-[12px] text-wk-text-muted">Upload the unmodified YouTube Charts Kenya Weekly Top Songs CSV. The file is retained privately with its SHA-256 and your attestation.</p>
                 <div className="max-w-sm space-y-1">
                   <label htmlFor="charts2-week" className="text-[11px] font-bold text-wk-text">Native YouTube provider week</label>
-                  <input id="charts2-week" value={week} onChange={e=>setWeek(e.target.value)}
+                  <input id="charts2-week" value={week} onChange={e=>{setWeek(e.target.value);setYoutubeConsent(false);}}
                     placeholder="weekly:YYYYMMDD:YYYYMMDD:ke" className={fieldClass}/>
-                </div>}
-              <div className="flex flex-wrap gap-2">
+                </div>
+                <WkUploadField id="charts2-youtube-export" accept=".csv,text/csv"
+                  label="Choose YouTube CSV" ariaLabel="Choose YouTube official CSV"
+                  description={youtubeFile?youtubeFile.name:"Official Kenya Weekly Top Songs export"}
+                  disabled={!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}
+                  onSelect={files=>{setYoutubeFile(files?.[0]??null);setYoutubeConsent(false);}}/>
+                <WkCheckbox checked={youtubeConsent} onChange={setYoutubeConsent}>{YOUTUBE_EXPORT_ACK}</WkCheckbox>
+                <WkButton type="button" className="wk-button-sm"
+                  disabled={!youtubeFile||!youtubeConsent||!week.trim()||!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}
+                  onClick={()=>void uploadYouTube()}>Upload official CSV</WkButton>
+              </div> : <div className="flex flex-wrap gap-2">
                 <WkButton type="button" variant="ghost" className="wk-button-sm" disabled={!!busy||loading||draftActive||!!pendingBatch}
                   onClick={()=>void sourceAction(source.key,"verify_method")}>Verify first-party original</WkButton>
                 <WkButton type="button" className="wk-button-sm" disabled={!admitted||!!busy||loading||draftActive||!!pendingBatch}
                   onClick={()=>void sourceAction(source.key,"collect")}>Collect / retry</WkButton>
-              </div>
+              </div>}
               {probe && <div className="space-y-3 rounded-xl border border-wk-border bg-wk-surface-raised p-3">
                 <p className="text-[12px] font-black text-wk-text">
                   Real probe verified · {probe.observed_depth}/{probe.expected_depth} ranks
@@ -1196,3 +1222,4 @@ export default function ChartsStudioPage() {
     </main>
   );
 }
+

@@ -104,7 +104,7 @@ export type Probe = {
 };
 
 export const SOURCES: Array<{key: SourceKey; label: string; weight: number; method: string}> = [
-  {key:"youtube_ke",label:"YouTube Kenya Weekly Top Songs",weight:30,method:"POST"},
+  {key:"youtube_ke",label:"YouTube Kenya Weekly Top Songs",weight:30,method:"Official CSV"},
   {key:"mdundo_ke",label:"Mdundo Kenya Top Songs",weight:25,method:"GET"},
   {key:"apple_ke",label:"Apple Music Kenya Top 100",weight:20,method:"GET"},
   {key:"audiomack_ke",label:"Audiomack Kenya Weekly 100",weight:15,method:"GET"},
@@ -177,3 +177,4 @@ export function buildEligibilityChanges(rows:EvidenceRow[],preview:Preview,deter
 export function currentReviewAppearances<T extends Pick<ReviewedAppearance,"receipt_id"|"source_key">>(rows:T[],coverage:Pick<Coverage,"receipt_id"|"source_key">[]):T[]{
   return rows.filter(row=>coverage.some(c=>c.receipt_id===row.receipt_id&&c.source_key===row.source_key));
 }
+
