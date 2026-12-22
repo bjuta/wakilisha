@@ -14,6 +14,7 @@ import { useRelatedEntities } from "@/hooks/useRelatedEntities";
 import type { ResolvedRelation } from "@/hooks/useRelatedEntities";
 import { DiscographyPanel } from "./components/DiscographyPanel";
 import { TopSongsPanel } from "./components/TopSongsPanel";
+import { ArtistResearchPanel } from "@/components/admin/mizizi/ArtistResearchPanel";
 import { WkSelect } from "@/components/design-system/primitives/Select";
 import { Modal } from "@/components/design-system/primitives/Modal";
 
@@ -589,6 +590,8 @@ export default function ArtistDetailPage() {
           {/* Discography — from registry_release_artists */}
           <DiscographyPanel artistId={artist.id} artistSlug={artist.slug} artistName={artist.display_name} />
 
+          <ArtistResearchPanel key={artist.id} artistId={artist.id} artistName={artist.display_name} artistSlug={artist.slug} />
+
           {/* Top Songs — curated from discography */}
           <TopSongsPanel artistId={artist.id} artistSlug={artist.slug} artistName={artist.display_name} />
         </div>
@@ -947,3 +950,4 @@ function RelatedPanel({
     </WkSurface>
   );
 }
+

@@ -1,0 +1,20 @@
+name: MIZIZI artist research policy
+
+on:
+  pull_request:
+    paths:
+      - 'src/services/mizizi/artistResearch*'
+      - 'src/services/mizizi/artistResearchPolicy.ts'
+      - 'scripts/acceptance/verify-mizizi-artist-research.mjs'
+      - '.github/workflows/mizizi-artist-research.yml'
+  workflow_dispatch:
+
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test scripts/acceptance/verify-mizizi-artist-research.mjs
