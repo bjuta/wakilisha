@@ -4,6 +4,13 @@
 insert into public.capability_definitions(capability_key,domain,label,description)
 values('admit_recording_enrichment_knowledge','registry','Admit Recording enrichment knowledge',
  'Admit corroborated private Recording facts under a scoped research grant.');
+alter table platform_private.registry_operation_types drop constraint registry_operation_types_subjects_check;
+alter table platform_private.registry_operation_types add constraint registry_operation_types_subjects_check
+ check (cardinality(allowed_subject_types) between 1 and 8
+ and array_position(allowed_subject_types,null::text) is null
+ and allowed_subject_types <@ array['artist','track','release','registry_relationship','track_artist_credit',
+ 'release_track_membership','release_artist_credit','work','track_work_link','track_contribution',
+ 'work_contribution','rights_claim','external_identifier_assertion','recording']::text[]);
 insert into platform_private.registry_operation_types(operation_key,operation_version,capability_key,
  enabled,risk_class,description,max_targets,max_rows_ceiling,max_grant_ttl_seconds,requires_verifier,
  allowed_subject_types,requires_human_approval,requires_existing_target)

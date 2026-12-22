@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: supabase/setup-cli@v1
         with:
-          version: 2.107.0
+          version: 2.121.0
       - name: Replay exact unlinked baseline and candidate
         shell: bash
         run: |
@@ -53,6 +53,8 @@ jobs:
           cmp src/types/database.types.ts "$T/candidate.types"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-automatic-enrichment-v1.sql
           echo "MIZIZI_ENRICHMENT_REPLAY=PASS"
+          supabase stop --no-backup
+          echo "MIZIZI_ENRICHMENT_CLEANUP=PASS"
           mkdir -p "$RUNNER_TEMP/enrichment-proof"
           printf '%s\n' "baseline_count=$BASE_COUNT" "candidate_count=$COUNT" \
             "migration_sha=$(sha256sum "$M" | cut -d' ' -f1)" \
