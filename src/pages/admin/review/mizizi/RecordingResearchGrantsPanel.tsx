@@ -201,7 +201,21 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
      <p>{g.id} · Expires {new Date(g.expiresAt).toLocaleString()}</p>
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
      <p>{g.requestedAt?Object.entries(g.progress).map(([s,n])=>s+" "+n).join(" · ")||"Awaiting worker admission":"Not started"}</p>
-     {g.knowledgeResult&&<p>Private knowledge decisions · ISRC {g.knowledgeResult.isrc??0} · Duration {g.knowledgeResult.duration??0}</p>}
+     {g.knowledgeResult?.outcomes?<div className="overflow-x-auto">
+      <table className="w-full text-left text-[13px]">
+       <caption className="mb-2 text-left font-semibold">Research outcomes by dimension</caption>
+       <thead><tr className="border-b border-wk-border">
+        {["Dimension","Discovered","Automatically applied","Awaiting review","Conflicting","Unavailable"].map(h=><th key={h} scope="col" className="px-2 py-2">{h}</th>)}
+       </tr></thead>
+       <tbody>{g.dimensions.map(d=>{
+        const o=g.knowledgeResult?.outcomes?.[d];return o?<tr key={d} className="border-b border-wk-border">
+         <th scope="row" className="px-2 py-2">{d}</th>
+         {[o.discovered,o.automaticallyApplied,o.awaitingReview,o.conflicting,o.unavailable].map((n,i)=><td key={i} className="px-2 py-2">{n}</td>)}
+        </tr>:null;
+       })}</tbody>
+      </table>
+      <p className="text-wk-text-muted">Counts are recordings. Discovered may overlap the outcome columns. Applied means private governed Registry knowledge. Display and playback require separate authority.</p>
+     </div>:g.knowledgeResult&&<p>Private knowledge decisions · ISRC {g.knowledgeResult.isrc??0} · Duration {g.knowledgeResult.duration??0}</p>}
      <WkDisclosure summary="Targets, evidence and job status" triggerClassName="font-semibold text-wk-text">
       {g.targets.map(t=>{
        const caseId=g.cohort?.find(c=>c.recordingId===t.recordingId)?.caseId;
@@ -321,3 +335,4 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
   </>}
  </WkSurface>;
 }
+

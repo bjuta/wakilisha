@@ -5,9 +5,11 @@ export const RECORDING_DIMENSIONS = ["identity","isrc","registry","release","dur
 export type RecordingDimension = typeof RECORDING_DIMENSIONS[number];
 export type ResearchEdition = {editionId:string;date:string;rankingSha:string};
 export type ResearchTarget = {recordingId:string;determinationEventId:string;determinationRevision:number;title:string|null;artist:string|null};
+export type DimensionOutcome = {discovered:number;automaticallyApplied:number;awaitingReview:number;conflicting:number;unavailable:number};
+export type ResearchKnowledgeResult = {isrc:number;duration:number;enrichmentDecisions?:number;outcomes?:Partial<Record<RecordingDimension,DimensionOutcome>>};
 export type ResearchGrant = {id:string;targetMode:"edition"|"selection";editionId:string|null;targets:ResearchTarget[];
  dimensions:RecordingDimension[];expiresAt:string;approvedAt:string;reason:string;state:"active"|"expired"|"revoked";
- requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;knowledgeResult:Record<string,number>|null;
+ requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;knowledgeResult:ResearchKnowledgeResult|null;
  cohort:{recordingId:string;caseId:string;jobId:string}[]|null;jobs:{recordingId:string;jobId:string;status:string}[]};
 
 async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
@@ -57,3 +59,4 @@ export const reviewResearchArtwork=(grant:string,recording:string,evidence:strin
  rpc<unknown>("admin_review_mizizi_recording_artwork_v1",{
   p_grant:grant,p_recording:recording,p_evidence:evidence,p_asset:asset,p_reason:reason.trim()
  });
+
