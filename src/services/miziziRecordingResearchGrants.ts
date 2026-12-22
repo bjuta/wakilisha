@@ -38,3 +38,8 @@ export const reviewResearchProfile=(grant:string,recording:string,evidence:strin
  rpc<unknown>("admin_review_mizizi_recording_profile_v1",{
   p_grant:grant,p_recording:recording,p_evidence:evidence,p_fields:fields,p_reason:reason.trim(),p_artist:artist
  });
+
+export type ResearchArtistMatch={artist_id:string;display_name:string;artist_slug:string;status:string;origin_iso2:string|null};
+export const searchResearchArtists=(name:string)=>rpc<ResearchArtistMatch[]>("admin_search_registry_artists",{
+ p_query:name.slice(0,100),p_limit:20
+});

@@ -4,7 +4,7 @@ import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
 import {
  RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
- startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
+ startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,type ResearchArtistMatch,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
 } from "@/services/miziziRecordingResearchGrants";
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
@@ -37,6 +37,19 @@ export function RecordingResearchGrantsPanel(){
  const [profileFields,setProfileFields]=useState<string[]>([]);
  const [profileReason,setProfileReason]=useState("");
  const [profileArtist,setProfileArtist]=useState("");
+ const [artistMatches,setArtistMatches]=useState<ResearchArtistMatch[]>([]);
+ const [artistSearchState,setArtistSearchState]=useState<"idle"|"loading"|"ready"|"error">("idle");
+ useEffect(()=>{
+  const row=evidence?.find(e=>e.evidenceId===profileEvidence);
+  const name=row?.fields.artist;
+  setArtistMatches([]);setProfileArtist("");
+  if(typeof name!=="string"||!name){setArtistSearchState("idle");return;}
+  let live=true;setArtistSearchState("loading");
+  void searchResearchArtists(name).then(rows=>{
+   if(live){setArtistMatches(rows.filter(a=>a.status==="active"));setArtistSearchState("ready");}
+  },()=>{if(live)setArtistSearchState("error");});
+  return ()=>{live=false;};
+ },[profileEvidence,evidence]);
  useEffect(()=>{
   if(!evidenceCase)return;
   let live=true;setEvidence(null);setEvidenceError(false);
@@ -192,8 +205,14 @@ export function RecordingResearchGrantsPanel(){
                   <input type="checkbox" checked={profileFields.includes(field)} onChange={()=>setProfileFields(old=>
                    old.includes(field)?old.filter(x=>x!==field):[...old,field])}/> {field} · {String(e.fields[field==="primaryArtist"?"artist":field])}
                  </label>)}
-                {profileFields.includes("primaryArtist")&&<label className="block">Existing Registry Artist ID
-                 <input className={fieldClass} value={profileArtist} onChange={v=>setProfileArtist(v.target.value.trim())}/></label>}
+                {profileFields.includes("primaryArtist")&&<label className="block">Existing Registry Artist
+                 <select className={fieldClass} value={profileArtist} onChange={v=>setProfileArtist(v.target.value)}>
+                  <option value="">{artistSearchState==="loading"?"Searching…":"Select the verified Artist"}</option>
+                  {artistMatches.map(a=><option key={a.artist_id} value={a.artist_id}>{a.display_name} · {a.artist_slug}</option>)}
+                 </select>
+                 {artistSearchState==="error"&&<span role="alert">Artist search could not be verified.</span>}
+                 {artistSearchState==="ready"&&!artistMatches.length&&<span>No active Artist matches.</span>}
+                </label>}
                 <label className="block">Review reason<textarea className={fieldClass} value={profileReason}
                  maxLength={1000} onChange={v=>setProfileReason(v.target.value)}/></label>
                 <WkButton disabled={busy||!profileFields.length||profileReason.trim().length<12||
