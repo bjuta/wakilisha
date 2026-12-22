@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-22T07:20:10Z",
+  "generatedAt": "2026-12-22T10:45:53Z",
   "typesSha256": "239d9d17f8b3993e0949e91d6943f02ccd29741fc991d53454038faa99bf9ff2",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 320,
-  "latestMigration": "20261221200014_mizizi_recording_research_grants_v1.sql",
+  "migrationCount": 321,
+  "latestMigration": "20261222103419_charts2_mdundo_page_upload_v1.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "3812c64a89e8d403f5eb9fa03bdce2cffcc81b02",
-    "replayCandidateHeadSha": "e757c587a8174b6dc89ca415f8a7dd3173ef4a0d",
-    "workflowRunId": 50999325746,
-    "migrationHead": "20261221200014"
+    "baseMainSha": "c0323f8e9f36bc23e86340dad2f1873b7e795256",
+    "replayCandidateHeadSha": "22995ed9dfbb5383a73da6e5e36352f87e13fe32",
+    "workflowRunId": 51037081902,
+    "migrationHead": "20261222103419"
   }
 }

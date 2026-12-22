@@ -7,6 +7,7 @@ import { decodeCharts2Original, listCharts2SourceContracts, charts2YouTubeNative
 import {scoreCharts2PrivatePreviewV1,scoreCharts2DeterminedPreviewV2,CHARTS2_PRIVATE_METHODOLOGY_V1,CHARTS2_DETERMINATION_SNAPSHOT_V1} from "../_shared/charts2-private-scoring-v1.mjs";
 import {YOUTUBE_EXPORT_ENDPOINT,YOUTUBE_EXPORT_MODE,YOUTUBE_EXPORT_ACK,
   YOUTUBE_EXPORT_PARSER_VERSION} from "../_shared/charts2-youtube-official-export.mjs";
+import {MDUndo_ENDPOINT,MDUndo_MODE,MDUndo_PARSER,MDUndo_ACK,validateMdundoUpload} from "../_shared/charts2-mdundo-page-upload.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../_shared/charts2-private-native-review-v1.mjs";
 
 const MAX_BYTES = 4_000_000;
@@ -590,7 +591,8 @@ async function handle(req:Request) {
     return studioAction(mode,req,server,authClient,user.id);
   let key:string, endpoint:string, target_period_key:string|null=null;
   let contentType:string, bytes:Uint8Array, methodRevision:number|null=null;
-  let captureMode:"research_original_upload"|"service_original"|typeof YOUTUBE_EXPORT_MODE;
+  let captureMode:"research_original_upload"|"service_original"|typeof YOUTUBE_EXPORT_MODE|typeof MDUndo_MODE;
+  let pageCapturedAt:string|null=null;
   let exportAcknowledgement:string|null=null,declaredExportSha:string|null=null;
 
   if(mode==="verify_method") {
@@ -707,7 +709,7 @@ async function handle(req:Request) {
     return outcome.data;
   }
 
-  if(mode==="upload"||mode==="upload_official_youtube_export") {
+  if(mode==="upload"||mode==="upload_official_youtube_export"||mode==="upload_mdundo_page") {
     const declared=Number(req.headers.get("content-length")??0);
     if(Number.isFinite(declared)&&declared>MAX_REQUEST_BYTES)
       throw new Reject(413,"charts2_request_too_large");
@@ -724,7 +726,25 @@ async function handle(req:Request) {
       throw new Reject(400,"charts2_original_required");
     const period=form.get("target_period_key");
     target_period_key=period===null?null:String(period);
-    if(mode==="upload_official_youtube_export"){
+    if(mode==="upload_mdundo_page"){
+      const names=Array.from(form.keys());
+      const allowed=["source_key","source_endpoint","original","target_period_key","original_sha256","acknowledgement","captured_at"];
+      // No provider week is asserted by this as-of page. The empty field is required.
+      const ack=form.get("acknowledgement"),sha=form.get("original_sha256"),at=form.get("captured_at");
+      if(names.length!==allowed.length||new Set(names).size!==names.length||!allowed.every(n=>names.includes(n))||
+        key!=="mdundo_ke"||endpoint!==MDUndo_ENDPOINT||form.get("target_period_key")!==""||
+        ack!==MDUndo_ACK||typeof sha!=="string"||!/^[a-f0-9]{64}$/.test(sha)||typeof at!=="string")
+        throw new Reject(422,"charts2_mdundo_upload_attestation_required");
+      bytes=await bodyBytes(key,file,"text/html");
+      try {validateMdundoUpload(new TextDecoder("utf-8",{fatal:true}).decode(bytes),at);}
+      catch {throw new Reject(422,"charts2_mdundo_upload_unqualified");}
+      const decision=await server.rpc("charts2_get_collector_method_v1",{p_source_key:key});
+      const method=decision.data?.[0];
+      if(decision.error||!method||method.reviewed_method!=="GET"||method.exact_endpoint!==endpoint)
+        throw new Reject(409,"charts2_source_method_held");
+      methodRevision=method.method_revision;pageCapturedAt=at;
+      contentType="text/html";captureMode=MDUndo_MODE;exportAcknowledgement=ack;declaredExportSha=sha;
+    }else if(mode==="upload_official_youtube_export"){
       const names=Array.from(form.keys());
       const allowed=["source_key","source_endpoint","original","target_period_key","original_sha256","acknowledgement"];
       const ack=form.get("acknowledgement"),sha=form.get("original_sha256");
@@ -781,13 +801,13 @@ async function handle(req:Request) {
     throw new Reject(400,"charts2_mode_unrecognized");
   }
 
-  const observedAt=new Date().toISOString();
+  const observedAt=pageCapturedAt??new Date().toISOString();
   let candidate;
   try {
     candidate=await decodeCharts2Original({
       source_key:key,original_bytes:bytes,endpoint,observed_at:observedAt,
       target_period_key,capture_mode:captureMode,
-      operator_export_acknowledgement:exportAcknowledgement,
+      operator_export_acknowledgement:captureMode===MDUndo_MODE?null:exportAcknowledgement,
     });
   } catch(error) {
     if(captureMode===YOUTUBE_EXPORT_MODE&&error instanceof Error&&
@@ -795,7 +815,7 @@ async function handle(req:Request) {
       throw new Reject(422,error.message);
     throw error;
   }
-  if(captureMode===YOUTUBE_EXPORT_MODE&&candidate.payload_sha256!==declaredExportSha)
+  if((captureMode===YOUTUBE_EXPORT_MODE||captureMode===MDUndo_MODE)&&candidate.payload_sha256!==declaredExportSha)
     throw new Reject(409,"charts2_youtube_export_digest_mismatch");
   // This is evidence-only, never a score admission.
   if(candidate.can_score!==false||candidate.can_publish!==false||
@@ -811,14 +831,14 @@ async function handle(req:Request) {
     original_content_type:contentType,
     expected_depth:candidate.declared_depth,
     observations:candidate.rows,
-    parser_version:captureMode===YOUTUBE_EXPORT_MODE
+    parser_version:captureMode===MDUndo_MODE?MDUndo_PARSER:captureMode===YOUTUBE_EXPORT_MODE
       ?YOUTUBE_EXPORT_PARSER_VERSION:"charts2-source-parsers-v1",
     provider_updated_at:candidate.provider_updated_at,
     provider_week_ending_date:candidate.provider_week_ending_date,
     native_period_authority:captureMode===YOUTUBE_EXPORT_MODE
       ?candidate.native_period_authority
       :candidate.provider_week_ending_date?"provider_declared_end_date":"unknown",
-    ...(captureMode===YOUTUBE_EXPORT_MODE
+    ...((captureMode===YOUTUBE_EXPORT_MODE||captureMode===MDUndo_MODE)
       ?{operator_export_acknowledgement:exportAcknowledgement}:{}),
     method_revision:methodRevision,captured_by:user.id,
     verification_state:"server_sha256_storage_readback",
@@ -862,3 +882,4 @@ serve(async(req)=>{
     return response(req,error.status,{ok:false,error:error.message});
   }
 });
+
