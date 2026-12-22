@@ -41,6 +41,9 @@ on:
       - "supabase/migrations/*_mizizi_recording_research_grants_v1.sql"
       - "scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql"
       - "src/services/miziziRecordingResearchGrants.ts"
+      - "src/services/miziziChartResearchScope.ts"
+      - "src/pages/admin/charts/studio/ChartRecordingFindings.tsx"
+      - "test/registry/mizizi-chart-research-scope.test.ts"
       - "src/pages/admin/review/mizizi/RecordingResearchGrantsPanel.tsx"
       - "src/services/miziziDurableCases.ts"
       - "src/pages/admin/review/mizizi/MiziziDurableCasesPanel.tsx"
@@ -82,6 +85,7 @@ jobs:
           node --import tsx --test scripts/acceptance/check-recording-discography-reuse-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-discography-acquisition-v1.mts
           npx vitest run \
+            test/registry/mizizi-chart-research-scope.test.ts \
             test/registry/mizizi-recording-research-coverage.test.ts \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \

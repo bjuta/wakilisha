@@ -1,4 +1,6 @@
 import {useEffect,useState} from "react";
+import {TextField,TextArea,Label,Input} from "react-aria-components";
+import {chartResearchGrants,isChartResearchSelection} from "@/services/miziziChartResearchScope";
 import {loadRecordingResearchObservations,type RecordingResearchObservation} from "@/services/miziziDurableCases";
 import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
@@ -12,20 +14,30 @@ import {
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
 const label=(t:ResearchTarget)=>[t.title,t.artist].filter(Boolean).join(" — ")||t.recordingId;
-export function RecordingResearchGrantsPanel(){
+function ReasonInput({label,value,onChange}:{label:string;value:string;onChange:(v:string)=>void}){
+ return <TextField value={value} onChange={onChange} className="block">
+  <Label className="mb-1 block text-[13px] font-semibold text-wk-text">{label}</Label>
+  <TextArea maxLength={1000} rows={3} className={fieldClass+" block w-full"} />
+ </TextField>;
+}
+export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartScope?:{editionId:string;rankingSha:string;recordingIds:readonly string[]};disabled?:boolean}={}){
+ const chartEditionId=chartScope?.editionId;
  const [editions,setEditions]=useState<ResearchEdition[]>([]);
  const [grants,setGrants]=useState<ResearchGrant[]>([]);
  const [targets,setTargets]=useState<ResearchTarget[]>([]);
  const [selected,setSelected]=useState<Record<string,ResearchTarget>>({});
  const [mode,setMode]=useState<"edition"|"selection">("edition");
- const [editionId,setEditionId]=useState("");
+ const [editionId,setEditionId]=useState(chartScope?.editionId??"");
+ const [scopeTargets,setScopeTargets]=useState<ResearchTarget[]|null>(null);
+ const [scopeError,setScopeError]=useState(false);
  const [query,setQuery]=useState("");
  const [dimensions,setDimensions]=useState<RecordingDimension[]>([...RECORDING_DIMENSIONS]);
  const [hours,setHours]=useState(168);
  const [reason,setReason]=useState("");
  const [revokeId,setRevokeId]=useState<string|null>(null);
  const [revokeReason,setRevokeReason]=useState("");
- const [busy,setBusy]=useState(false);
+ const [working,setBusy]=useState(false);
+ const busy=working||disabled;
  const [loaded,setLoaded]=useState(false);
  const [notice,setNotice]=useState("");
  const [searching,setSearching]=useState(false);
@@ -78,12 +90,20 @@ export function RecordingResearchGrantsPanel(){
  useEffect(()=>{
   let live=true;
   void Promise.all([loadResearchEditions(),loadResearchGrants()]).then(([e,g])=>{
-   if(live){setEditions(e);setGrants(g);setLoaded(true);setEditionId(old=>old||e[0]?.editionId||"");}
+   if(live){setEditions(e);setGrants(g);setLoaded(true);setEditionId(old=>chartEditionId||old||e[0]?.editionId||"");}
   },()=>{if(live){setLoaded(false);setNotice("Research grants could not be loaded for this account.");}});
   return ()=>{live=false;};
- },[refresh]);
+ },[refresh,chartEditionId]);
  useEffect(()=>{
-  if(!loaded)return;
+  if(!chartEditionId)return;
+  let live=true;setScopeTargets(null);setScopeError(false);
+  void searchResearchTargets("",chartEditionId).then(rows=>{
+   if(live)setScopeTargets(rows);
+  },()=>{if(live)setScopeError(true);});
+  return ()=>{live=false;};
+ },[chartEditionId,refresh]);
+ useEffect(()=>{
+  if(!loaded||mode!=="selection")return;
   let live=true;
   setSearching(true);setSearchError(false);
   const timer=window.setTimeout(()=>{
@@ -92,7 +112,7 @@ export function RecordingResearchGrantsPanel(){
    },()=>{if(live){setTargets([]);setSearching(false);setSearchError(true);}});
   },250);
   return ()=>{live=false;window.clearTimeout(timer);};
- },[loaded,query,editionId]);
+ },[loaded,query,editionId,mode]);
  const act=async(job:()=>Promise<unknown>,message:string)=>{
   if(busy)return;
   setBusy(true);setNotice("");
@@ -100,9 +120,11 @@ export function RecordingResearchGrantsPanel(){
   catch {setNotice("Action could not be confirmed. Refresh and inspect the recorded state before retrying.");}
   finally {setBusy(false);}
  };
- const edition=editions.find(e=>e.editionId===editionId)??null;
+ const edition=editions.find(e=>e.editionId===(chartScope?.editionId??editionId)&&
+  (!chartScope||e.rankingSha===chartScope.rankingSha))??null;
+ const visibleGrants=chartScope?chartResearchGrants(grants,chartScope.editionId,chartScope.recordingIds):grants;
  const chosen=Object.values(selected);
- const valid=reason.trim().length>=12&&reason.trim().length<=1000&&(mode==="edition"?!!edition:chosen.length>0);
+ const valid=reason.trim().length>=12&&reason.trim().length<=1000&&(!chartScope||!!edition&&scopeTargets!==null)&&(mode==="edition"?!!edition:chosen.length>0&&(!chartScope||isChartResearchSelection(chosen,chartScope.recordingIds)));
  const toggle=(t:ResearchTarget)=>setSelected(old=>{
   const next={...old};
   if(next[t.recordingId])delete next[t.recordingId];
@@ -117,7 +139,7 @@ export function RecordingResearchGrantsPanel(){
   {loaded&&<>
    <section className="space-y-3" aria-label="Approve research grant">
     <h3 className="font-semibold text-wk-text">New grant</h3>
-    <div className="block text-wk-text">Target scope
+    {!chartScope&&<><div className="block text-wk-text">Target scope
      <WkSelect ariaLabel="Target scope" value={mode} onChange={v=>setMode(v as typeof mode)}>
       <option value="edition">Published chart edition</option><option value="selection">Selected recordings</option>
      </WkSelect>
@@ -128,10 +150,19 @@ export function RecordingResearchGrantsPanel(){
       {editions.map(e=><option key={e.editionId} value={e.editionId}>{e.date} · {e.editionId}</option>)}
      </WkSelect>
     </div>
+    </>}
+    {chartScope&&<><p className="text-[13px] text-wk-text-muted">Chart edition · {edition?.date??"Not verified"}</p>
+     {!edition&&<p role="alert">This edition could not be verified for research.</p>}
+     {scopeError&&<p role="alert">Edition recordings could not be loaded. Refresh grants to retry.</p>}
+     {scopeTargets===null&&!scopeError&&<p role="status">Loading edition recordings…</p>}
+     <WkSelect ariaLabel="Research target scope" value={mode} onChange={v=>{setMode(v as typeof mode);setSelected({});setQuery("");}}>
+      <option value="edition">Entire edition</option><option value="selection">Selected recordings in this edition</option>
+     </WkSelect></>}
     {mode==="selection"&&<>
-     <label className="block text-wk-text">Search title, artist or Recording ID
-      <input className={fieldClass} value={query} maxLength={100} onChange={e=>setQuery(e.target.value)}/>
-     </label>
+     <TextField value={query} onChange={setQuery} className="block">
+      <Label className="mb-1 block text-[13px] text-wk-text">Search title, artist or Recording ID</Label>
+      <Input className={fieldClass+" block w-full"} maxLength={100}/>
+     </TextField>
      {searching&&<p role="status">Searching…</p>}
      {searchError&&<p role="alert">Search could not be verified.</p>}
      <div className="max-h-64 space-y-1 overflow-y-auto" aria-label="Matching recordings">
@@ -141,7 +172,7 @@ export function RecordingResearchGrantsPanel(){
      </div>
      <p className="text-[12px] text-wk-text-muted">{chosen.length} selected, up to 100.</p>
      {chosen.map(t=><div key={t.recordingId} className="flex gap-2 text-[12px] text-wk-text">
-      {label(t)} <button type="button" onClick={()=>toggle(t)}>Remove</button>
+      {label(t)} <WkButton variant="ghost" className="wk-button-sm" onClick={()=>toggle(t)}>Remove</WkButton>
      </div>)}
     </>}
     <fieldset className="space-y-1"><legend className="font-semibold text-wk-text">Research dimensions</legend>
@@ -154,9 +185,7 @@ export function RecordingResearchGrantsPanel(){
       <option value={24}>24 hours</option><option value={168}>7 days</option><option value={720}>30 days</option>
      </WkSelect>
     </div>
-    <label className="block text-wk-text">Approval reason
-     <textarea className={fieldClass} value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/>
-    </label>
+    <ReasonInput label="Approval reason" value={reason} onChange={setReason}/>
     <p className="text-[12px] text-wk-text-muted">{mode==="edition"?"The published edition and its current determinations will be bound at approval.":"Selected Recording IDs and current determinations will be bound at approval."} The current research policy applies.</p>
     <WkButton disabled={busy||!valid} onClick={()=>void act(async()=>{
      await approveResearchGrant({edition:mode==="edition"?edition:null,ids:chosen.map(t=>t.recordingId),dimensions,
@@ -166,8 +195,8 @@ export function RecordingResearchGrantsPanel(){
    </section>
    <section className="space-y-3 border-t border-wk-border pt-4" aria-label="Recorded research grants">
     <h3 className="font-semibold text-wk-text">Recorded grants</h3>
-    {grants.length===0&&<p>No grants recorded.</p>}
-    {grants.map(g=><article key={g.id} className="space-y-2 rounded-xl border border-wk-border p-3 text-[13px] text-wk-text">
+    {visibleGrants.length===0&&<p>No matching grants recorded.</p>}
+    {visibleGrants.map(g=><article key={g.id} className="space-y-2 rounded-xl border border-wk-border p-3 text-[13px] text-wk-text">
      <p className="font-semibold">{g.state} · {g.targetMode} · {g.targets.length} recordings</p>
      <p>{g.id} · Expires {new Date(g.expiresAt).toLocaleString()}</p>
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
@@ -177,7 +206,7 @@ export function RecordingResearchGrantsPanel(){
       {g.targets.map(t=>{
        const caseId=g.cohort?.find(c=>c.recordingId===t.recordingId)?.caseId;
        return <div key={t.recordingId} className="my-2 space-y-2 rounded-xl border border-wk-border p-2">
-        <p>{t.recordingId} · rev {t.determinationRevision} · {g.jobs.find(j=>j.recordingId===t.recordingId)?.status??"not admitted"}</p>
+        <p>{label(scopeTargets?.find(row=>row.recordingId===t.recordingId)??t)} · rev {t.determinationRevision} · {g.jobs.find(j=>j.recordingId===t.recordingId)?.status??"not admitted"}</p>
         {caseId&&<WkButton variant="soft" className="wk-button-sm" onClick={()=>setEvidenceCase(evidenceCase===caseId?null:caseId)}>
          {evidenceCase===caseId?"Hide evidence":"View evidence"}</WkButton>}
         {caseId&&evidenceCase===caseId&&<div>
@@ -198,8 +227,7 @@ export function RecordingResearchGrantsPanel(){
                }}>Review provider link</WkButton>
                {reviewEvidence===e.evidenceId&&<span className="block">
                 <span>Confirm this provider object is the same version as Registry Track {e.registryTrackId}.</span>
-                <label className="block">Review reason<textarea className={fieldClass} value={reviewReason}
-                 maxLength={1000} onChange={v=>setReviewReason(v.target.value)}/></label>
+                <ReasonInput label="Review reason" value={reviewReason} onChange={setReviewReason}/>
                 <WkButton disabled={busy||reviewReason.trim().length<12} onClick={()=>void act(async()=>{
                  await admitResearchProviderLink(g.id,t.recordingId,e.evidenceId,reviewReason);
                  setReviewEvidence(null);setReviewReason("");
@@ -219,8 +247,7 @@ export function RecordingResearchGrantsPanel(){
                 </WkSelect>
                 {artworkSearch==="error"&&<span role="alert">Asset search could not be verified.</span>}
                 {artworkSearch==="ready"&&!artworkAssets.length&&<span>No matching cleared asset.</span>}
-                <label className="block">Independent rights review reason<textarea className={fieldClass} value={artworkReason}
-                 maxLength={1000} onChange={v=>setArtworkReason(v.target.value)}/></label>
+                <ReasonInput label="Independent rights review reason" value={artworkReason} onChange={setArtworkReason}/>
                 <WkButton disabled={busy||!artworkAsset||artworkReason.trim().length<12} onClick={()=>void act(async()=>{
                  await reviewResearchArtwork(g.id,t.recordingId,e.evidenceId,artworkAsset,artworkReason);
                  setArtworkEvidence(null);setArtworkReason("");
@@ -256,8 +283,7 @@ export function RecordingResearchGrantsPanel(){
                  {" · "}track {e.registryReviewState.trackNumber??"—"} · disc {e.registryReviewState.discNumber??"—"}.
                  Select fields from one subject only.
                 </span>}
-                <label className="block">Review reason<textarea className={fieldClass} value={profileReason}
-                 maxLength={1000} onChange={v=>setProfileReason(v.target.value)}/></label>
+                <ReasonInput label="Review reason" value={profileReason} onChange={setProfileReason}/>
                 <WkButton disabled={busy||!profileFields.length||profileReason.trim().length<12||
                  (profileFields.includes("primaryArtist")&&!/^[0-9a-f-]{36}$/i.test(profileArtist))||
                  (correctProfile&&!((profileFields.every(f=>["releaseDate","releaseUpc"].includes(f))&&e.registryReviewState?.releaseFingerprint)||
@@ -284,7 +310,7 @@ export function RecordingResearchGrantsPanel(){
       {!g.requestedAt&&<WkButton disabled={busy} onClick={()=>void act(()=>startResearchGrant(g.id),"Research start requested.")}>Start research</WkButton>}
       <WkButton variant="soft" disabled={busy} onClick={()=>{setRevokeId(revokeId===g.id?null:g.id);setRevokeReason("");}}>Revoke grant</WkButton>
       {revokeId===g.id&&<div>
-       <label>Revocation reason<textarea className={fieldClass} value={revokeReason} maxLength={1000} onChange={e=>setRevokeReason(e.target.value)}/></label>
+       <ReasonInput label="Revocation reason" value={revokeReason} onChange={setRevokeReason}/>
        <WkButton disabled={busy||revokeReason.trim().length<12} onClick={()=>void act(async()=>{
         await revokeResearchGrant(g.id,revokeReason);setRevokeId(null);setRevokeReason("");
        },"Grant revoked.")}>Confirm revocation</WkButton>

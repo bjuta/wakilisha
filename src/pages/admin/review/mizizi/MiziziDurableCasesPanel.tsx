@@ -37,7 +37,7 @@ function ReasonField({value,onChange,label}:{value:string;onChange:(v:string)=>v
 }
 
 const reviewableRecordingFields=new Set(["isrc","releaseTitle","releaseDate","releaseType","durationMs","label","credit","distributor","context"]);
-function RecordingResearchReview({caseId}:{caseId:string}){
+export function RecordingResearchReview({caseId}:{caseId:string}){
   const [open,setOpen]=useState(false);
   const [rows,setRows]=useState<readonly RecordingResearchObservation[]>([]);
   const [reason,setReason]=useState("");
