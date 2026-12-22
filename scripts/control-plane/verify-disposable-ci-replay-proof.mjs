@@ -317,7 +317,7 @@ export const MDUndo_MARKERS = Object.freeze([
 ]);
 export const RECORDING_ENRICHMENT_MODE = "recording_enrichment_disposable_ci_v1";
 const RECORDING_ENRICHMENT_MIGRATION = "supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql";
-const RECORDING_ENRICHMENT_SHA = "dab88e0cdccba901f600de14f3f6b3b63da2cba658e949af7a037e41e4f5a264";
+const RECORDING_ENRICHMENT_SHA = "731997d0fd89c984f980525ca4ab320c6475f0f5280bdbebf3faa2037ab7ac56";
 const RECORDING_ENRICHMENT_WORKFLOW = ".github/workflows/mizizi-recording-enrichment.yml";
 export const RECORDING_ENRICHMENT_MARKERS = Object.freeze([
   "MIZIZI_ENRICHMENT_BOUNDARIES=PASS","MIZIZI_ENRICHMENT_REPLAY=PASS","MIZIZI_ENRICHMENT_CLEANUP=PASS",

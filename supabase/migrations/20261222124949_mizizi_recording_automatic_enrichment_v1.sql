@@ -501,7 +501,7 @@ begin
    'awaitingReview',0,'conflicting',0,'unavailable',0));
  end loop;
  for x in select b.job_id from mizizi_private.recording_research_grant_jobs_v1 b
-  join platform_private.jobs j on j.id=b.job_id and j.status='succeeded'
+  join platform_private.jobs j on j.id=b.job_id
   where b.grant_id=p_grant order by b.job_id loop
   s:=mizizi_private.recording_enrichment_subject_v1(x.job_id,p_policy);
   a:=mizizi_private.recording_enrichment_assessment_v1(x.job_id,p_policy);
