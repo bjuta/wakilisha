@@ -860,6 +860,15 @@ begin
  a:=$a$'evidenceId',e.id,$a$;
  if strpos(d,a)=0 then raise exception 'Observation review anchor missing'; end if;
  execute replace(d,a,a||$a$
+   'registryReviewState',case when d.state='confirmed' then (
+     select jsonb_build_object(
+       'trackFingerprint',platform_private.registry_subject_state_fingerprint('track',t.id),
+       'releaseFingerprint',platform_private.registry_subject_state_fingerprint('release',r.id),
+       'trackNumber',t.track_number,'discNumber',t.disc_number,
+       'releaseDate',r.release_date,'releaseUpc',r.upc)
+     from public.registry_tracks t left join public.registry_releases r on r.id=t.release_id
+     where t.id=d.canonical_track_id and t.status='active'
+   ) else null end,
    'registryTrackId',case when d.state='confirmed' and exists(select 1 from public.registry_tracks t
      where t.id=d.canonical_track_id and t.status='active') then d.canonical_track_id else null end,$a$);
 end $patch$;
@@ -884,20 +893,22 @@ create table mizizi_private.recording_research_profile_reviews_v1 (
  evidence_id uuid not null references platform_private.registry_evidence_assertions(id),
  track_id uuid not null references public.registry_tracks(id),
  fields text[] not null,
+ correction_state text not null default '',
  artist_id uuid references public.registry_artists(id),
  suggestion_id uuid not null unique references public.registry_provider_track_suggestions(id),
  reviewed_by uuid not null references auth.users(id),
  reason text not null,
  receipt jsonb not null,
  reviewed_at timestamptz not null default clock_timestamp(),
- primary key(grant_id,evidence_id,track_id,fields)
+ primary key(grant_id,evidence_id,track_id,fields,correction_state)
 );
 alter table mizizi_private.recording_research_profile_reviews_v1 enable row level security;
 revoke all on mizizi_private.recording_research_profile_reviews_v1
  from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
 
 create function public.admin_review_mizizi_recording_profile_v1(
- p_grant uuid,p_recording uuid,p_evidence uuid,p_fields text[],p_reason text,p_artist uuid default null)
+ p_grant uuid,p_recording uuid,p_evidence uuid,p_fields text[],p_reason text,p_artist uuid default null,
+ p_expected_state text default null)
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
 declare actor uuid; g mizizi_private.recording_research_grants_v1%rowtype;
  d platform_private.charts2_recording_determination_events_v1%rowtype;
@@ -905,6 +916,7 @@ declare actor uuid; g mizizi_private.recording_research_grants_v1%rowtype;
  e platform_private.registry_evidence_assertions%rowtype; j record; s jsonb; obs jsonb;
  f text; field_name text; val text; proposed jsonb:='{}'; sid uuid; receipt jsonb:='{}';
  prior jsonb; fs text[]; duration_value text; artist public.registry_artists%rowtype; credit_id uuid;
+ correction_kind text;
 begin
  actor:=mizizi_private.assert_headquarters_operator_v1('steward');
  if not coalesce(public.current_user_has_capability('manage_registry'),false) then
@@ -916,6 +928,13 @@ begin
    ('durationMs','releaseTitle','releaseDate','releaseUpc','trackNumber','discNumber','primaryArtist'))
  then raise exception 'Invalid profile review' using errcode='22023'; end if;
  select array_agg(x order by x) into fs from unnest(p_fields) x;
+ if p_expected_state is not null then
+  if p_expected_state !~ '^[0-9a-f]{64}$' then
+   raise exception 'Invalid correction state' using errcode='22023'; end if;
+  if fs <@ array['releaseDate','releaseUpc'] then correction_kind:='release';
+  elsif fs <@ array['trackNumber','discNumber'] then correction_kind:='track';
+  else raise exception 'Correct one release or track subject at a time' using errcode='22023'; end if;
+ end if;
  select * into strict g from mizizi_private.recording_research_grants_v1 where id=p_grant for share;
  if not mizizi_private.recording_research_grant_active_v1(g.id) or not ('registry'=any(g.dimensions))
   or not exists(select 1 from jsonb_array_elements(g.targets) x where x->>'recordingId'=p_recording::text)
@@ -951,10 +970,11 @@ begin
  then raise exception 'Review the provider link first' using errcode='55000'; end if;
  select r.receipt into prior from mizizi_private.recording_research_profile_reviews_v1 r
   where grant_id=g.id and evidence_id=e.id and track_id=t.id and fields=fs
-   and artist_id is not distinct from p_artist;
+   and artist_id is not distinct from p_artist and correction_state=coalesce(p_expected_state,'');
  if found then return prior; end if;
  if exists(select 1 from mizizi_private.recording_research_profile_reviews_v1
-  where grant_id=g.id and evidence_id=e.id and track_id=t.id and fields=fs)
+  where grant_id=g.id and evidence_id=e.id and track_id=t.id and fields=fs
+   and correction_state=coalesce(p_expected_state,''))
  then raise exception 'Review already bound to another artist' using errcode='23514'; end if;
  if ('primaryArtist'=any(fs)) is distinct from (p_artist is not null) then
   raise exception 'Exact artist selection required for primary credit' using errcode='22023'; end if;
@@ -971,6 +991,10 @@ begin
   if not found or lower(btrim(rel.title)) is distinct from lower(btrim(obs->>'releaseTitle'))
   then raise exception 'Matching canonical Release required' using errcode='55000'; end if;
  end if;
+ if correction_kind is not null and p_expected_state is distinct from
+   platform_private.registry_subject_state_fingerprint(correction_kind,
+    case when correction_kind='track' then t.id else rel.id end)
+ then raise exception 'Registry state changed; review again' using errcode='55000'; end if;
  foreach f in array fs loop
   val:=case when f='primaryArtist' then obs->>'artist' else obs->>f end;
   if val is null or btrim(val)='' then raise exception 'Field has no evidence: %',f using errcode='22023'; end if;
@@ -998,19 +1022,19 @@ begin
    when 'releaseDate' then
     if val !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Full release date required' using errcode='22023'; end if;
     perform val::date;
-    if (rel.release_date is not null and rel.release_date<>val::date) or
-     (rel.release_date_precision is not null and rel.release_date_precision not in ('day','unknown')) then raise exception 'Release date conflict' using errcode='23514'; end if;
+    if correction_kind is null and ((rel.release_date is not null and rel.release_date<>val::date) or
+     (rel.release_date_precision is not null and rel.release_date_precision not in ('day','unknown'))) then raise exception 'Release date conflict' using errcode='23514'; end if;
     field_name:='release_date';
    when 'releaseUpc' then
-    if val !~ '^[0-9]{8,14}$' or (rel.upc is not null and rel.upc<>val)
+    if val !~ '^[0-9]{8,14}$' or (correction_kind is null and rel.upc is not null and rel.upc<>val)
     then raise exception 'Release UPC conflict' using errcode='23514'; end if;
     field_name:='upc';
    when 'trackNumber' then
-    if val !~ '^[1-9][0-9]{0,3}$' or (t.track_number is not null and t.track_number::text<>val)
+    if val !~ '^[1-9][0-9]{0,3}$' or (correction_kind is null and t.track_number is not null and t.track_number::text<>val)
     then raise exception 'Track position conflict' using errcode='23514'; end if;
     field_name:='track_number';
    when 'discNumber' then
-    if val !~ '^[1-9][0-9]{0,3}$' or (t.disc_number is not null and t.disc_number::text<>val)
+    if val !~ '^[1-9][0-9]{0,3}$' or (correction_kind is null and t.disc_number is not null and t.disc_number::text<>val)
     then raise exception 'Disc position conflict' using errcode='23514'; end if;
     field_name:='disc_number';
   end case;
@@ -1019,7 +1043,8 @@ begin
  insert into public.registry_provider_track_suggestions
   (intake_origin,canonical_track_id,requested_by,validation_snapshot)
  values('mizizi_research',t.id,actor,jsonb_build_object('grant_id',g.id,'evidence_id',e.id,
-  'evidence_fingerprint',e.assertion_fingerprint,'reason',btrim(p_reason))) returning id into sid;
+  'evidence_fingerprint',e.assertion_fingerprint,'reason',btrim(p_reason),
+  'correction_state',p_expected_state)) returning id into sid;
  for f,val in select key,value from jsonb_each_text(proposed) loop
   insert into public.registry_enrichment_suggestions
    (registry_entity_type,registry_entity_id,field_name,suggested_value,decision_status,decision_reason)
@@ -1042,10 +1067,10 @@ begin
   end if;
  end if;
  if proposed ?| array['duration_ms','track_number','disc_number'] then
-  receipt:=receipt||jsonb_build_object('track',public.admin_admit_registry_track_intake_track_profile_v1(sid,t.id,false));
+  receipt:=receipt||jsonb_build_object('track',public.admin_admit_registry_track_intake_track_profile_v1(sid,t.id,coalesce(correction_kind='track',false)));
  end if;
  if proposed ?| array['release_title','release_date','upc'] then
-  receipt:=receipt||jsonb_build_object('release',public.admin_admit_registry_track_intake_release_profile_v1(sid,t.id,false));
+  receipt:=receipt||jsonb_build_object('release',public.admin_admit_registry_track_intake_release_profile_v1(sid,t.id,coalesce(correction_kind='release',false)));
  end if;
  if exists(select 1 from jsonb_each(receipt) x where x.value->>'verifier_status' is distinct from 'passed'
    and coalesce(x.value->>'mode','') not in ('already_current','no_reviewed_fields')
@@ -1053,13 +1078,13 @@ begin
  then raise exception 'Registry profile verification failed' using errcode='23514'; end if;
  receipt:=receipt||jsonb_build_object('suggestionId',sid,'fields',fs);
  insert into mizizi_private.recording_research_profile_reviews_v1
-  (grant_id,evidence_id,track_id,fields,artist_id,suggestion_id,reviewed_by,reason,receipt)
- values(g.id,e.id,t.id,fs,p_artist,sid,actor,btrim(p_reason),receipt);
+  (grant_id,evidence_id,track_id,fields,correction_state,artist_id,suggestion_id,reviewed_by,reason,receipt)
+ values(g.id,e.id,t.id,fs,coalesce(p_expected_state,''),p_artist,sid,actor,btrim(p_reason),receipt);
  return receipt;
 end $$;
-revoke all on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid,uuid,text[],text,uuid)
+revoke all on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid,uuid,text[],text,uuid,text)
  from public,anon,authenticated,service_role;
-grant execute on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid,uuid,text[],text,uuid) to authenticated;
+grant execute on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid,uuid,text[],text,uuid,text) to authenticated;
 
 -- Bind only an already retained artwork URL to an independently cleared
 -- existing asset. Research cannot create an asset or publish a new URL.

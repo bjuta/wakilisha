@@ -34,9 +34,9 @@ export const admitResearchProviderLink=(grant:string,recording:string,evidence:s
   p_grant:grant,p_recording:recording,p_evidence:evidence,p_reason:reason.trim()
  });
 
-export const reviewResearchProfile=(grant:string,recording:string,evidence:string,fields:string[],reason:string,artist:string|null)=>
+export const reviewResearchProfile=(grant:string,recording:string,evidence:string,fields:string[],reason:string,artist:string|null,expectedState:string|null=null)=>
  rpc<unknown>("admin_review_mizizi_recording_profile_v1",{
-  p_grant:grant,p_recording:recording,p_evidence:evidence,p_fields:fields,p_reason:reason.trim(),p_artist:artist
+  p_grant:grant,p_recording:recording,p_evidence:evidence,p_fields:fields,p_reason:reason.trim(),p_artist:artist,p_expected_state:expectedState
  });
 
 export type ResearchArtistMatch={artist_id:string;display_name:string;artist_slug:string;status:string;origin_iso2:string|null};

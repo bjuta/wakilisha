@@ -220,6 +220,8 @@ export async function releaseWorkspaceHoldV1(
 }
 
 export type RecordingResearchObservation = Readonly<{
+  registryReviewState?:{trackFingerprint:string;releaseFingerprint:string|null;trackNumber:number|null;
+    discNumber:number|null;releaseDate:string|null;releaseUpc:string|null}|null;
   evidenceId:string;registryTrackId?:string|null;sourceRef:string;provider:string;fields:Record<string,string|number|boolean>;
   standing:string;current:boolean;observedAt:string;reviews:Record<string,string>;
   fingerprint:string;lineage:string;payloadFingerprint:string;legitimacyReviews:Record<string,string>;
@@ -229,7 +231,14 @@ export async function loadRecordingResearchObservations(caseId:string,rpc:Headqu
     const r=obj(v),fields=obj(r.fields),reviews=obj(r.reviews),legitimacyReviews=obj(r.legitimacyReviews);
     if(Object.values(fields).some(x=>!["string","number","boolean"].includes(typeof x))||
       Object.values(reviews).some(x=>typeof x!=="string")||Object.values(legitimacyReviews).some(x=>typeof x!=="string")||typeof r.current!=="boolean")throw new TypeError("Invalid research observation");
-    return {evidenceId:uuid(r.evidenceId),registryTrackId:r.registryTrackId==null?null:uuid(r.registryTrackId),sourceRef:str(r.sourceRef),provider:str(r.provider),
+    const state=r.registryReviewState==null?null:obj(r.registryReviewState);
+    const fingerprint=(v:unknown)=>{const f=str(v);if(!/^[0-9a-f]{64}$/.test(f))throw new TypeError("Invalid Registry state");return f;};
+    const position=(v:unknown)=>{if(v==null)return null;if(typeof v!=="number"||!Number.isInteger(v))throw new TypeError("Invalid position");return v;};
+    const registryReviewState=state?{trackFingerprint:fingerprint(state.trackFingerprint),
+      releaseFingerprint:state.releaseFingerprint==null?null:fingerprint(state.releaseFingerprint),
+      trackNumber:position(state.trackNumber),discNumber:position(state.discNumber),
+      releaseDate:state.releaseDate==null?null:str(state.releaseDate),releaseUpc:state.releaseUpc==null?null:str(state.releaseUpc)}:null;
+    return {registryReviewState,evidenceId:uuid(r.evidenceId),registryTrackId:r.registryTrackId==null?null:uuid(r.registryTrackId),sourceRef:str(r.sourceRef),provider:str(r.provider),
       fields:fields as RecordingResearchObservation["fields"],standing:str(r.standing),current:r.current,
       observedAt:date(r.observedAt),reviews:reviews as Record<string,string>,
       fingerprint:str(r.fingerprint),lineage:str(r.lineage),payloadFingerprint:str(r.payloadFingerprint),
@@ -253,3 +262,4 @@ export async function reviewRecordingEvidence(input:{caseId:string;evidenceId:st
     p_decision:input.decision,p_reason:input.reason.trim(),p_valid_until:null
   }));
 }
+

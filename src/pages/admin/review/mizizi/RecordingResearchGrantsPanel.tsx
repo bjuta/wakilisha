@@ -37,6 +37,7 @@ export function RecordingResearchGrantsPanel(){
  const [profileFields,setProfileFields]=useState<string[]>([]);
  const [profileReason,setProfileReason]=useState("");
  const [profileArtist,setProfileArtist]=useState("");
+ const [correctProfile,setCorrectProfile]=useState(false);
  const [artworkEvidence,setArtworkEvidence]=useState<string|null>(null);
  const [artworkAssets,setArtworkAssets]=useState<ResearchArtworkAsset[]>([]);
  const [artworkAsset,setArtworkAsset]=useState("");
@@ -229,7 +230,7 @@ export function RecordingResearchGrantsPanel(){
                e.standing==="candidate"&&["apple_music","spotify","musicbrainz"].includes(e.provider)&&<>
                <WkButton variant="soft" className="wk-button-sm" disabled={busy} onClick={()=>{
                 setProfileEvidence(profileEvidence===e.evidenceId?null:e.evidenceId);
-                setProfileFields([]);setProfileReason("");setProfileArtist("");
+                setProfileFields([]);setProfileReason("");setProfileArtist("");setCorrectProfile(false);
                }}>Review Registry fields</WkButton>
                {profileEvidence===e.evidenceId&&<span className="block space-y-2">
                 <span>Confirm the provider link first. Select only verified fields for Track {e.registryTrackId}.</span>
@@ -248,14 +249,27 @@ export function RecordingResearchGrantsPanel(){
                  {artistSearchState==="error"&&<span role="alert">Artist search could not be verified.</span>}
                  {artistSearchState==="ready"&&!artistMatches.length&&<span>No active Artist matches.</span>}
                 </label>}
+                {e.registryReviewState&&<label className="block">
+                 <input type="checkbox" checked={correctProfile} onChange={v=>setCorrectProfile(v.target.checked)}/>
+                 Correct existing release date or UPC, or track or disc position
+                </label>}
+                {correctProfile&&e.registryReviewState&&<span className="block">
+                 Current Registry values · date {e.registryReviewState.releaseDate??"—"} · UPC {e.registryReviewState.releaseUpc??"—"}
+                 {" · "}track {e.registryReviewState.trackNumber??"—"} · disc {e.registryReviewState.discNumber??"—"}.
+                 Select fields from one subject only.
+                </span>}
                 <label className="block">Review reason<textarea className={fieldClass} value={profileReason}
                  maxLength={1000} onChange={v=>setProfileReason(v.target.value)}/></label>
                 <WkButton disabled={busy||!profileFields.length||profileReason.trim().length<12||
-                 (profileFields.includes("primaryArtist")&&!/^[0-9a-f-]{36}$/i.test(profileArtist))}
+                 (profileFields.includes("primaryArtist")&&!/^[0-9a-f-]{36}$/i.test(profileArtist))||
+                 (correctProfile&&!((profileFields.every(f=>["releaseDate","releaseUpc"].includes(f))&&e.registryReviewState?.releaseFingerprint)||
+                  (profileFields.every(f=>["trackNumber","discNumber"].includes(f))&&e.registryReviewState?.trackFingerprint)))}
                  onClick={()=>void act(async()=>{
                   await reviewResearchProfile(g.id,t.recordingId,e.evidenceId,profileFields,profileReason,
-                   profileFields.includes("primaryArtist")?profileArtist:null);
-                  setProfileEvidence(null);setProfileFields([]);setProfileReason("");setProfileArtist("");
+                   profileFields.includes("primaryArtist")?profileArtist:null,
+                   correctProfile?(profileFields.every(f=>["releaseDate","releaseUpc"].includes(f))?
+                    e.registryReviewState?.releaseFingerprint??null:e.registryReviewState?.trackFingerprint??null):null);
+                  setProfileEvidence(null);setProfileFields([]);setProfileReason("");setProfileArtist("");setCorrectProfile(false);
                  },"Reviewed Registry fields verified.")}>Confirm selected fields</WkButton>
                </span>}
               </>}</p>)}

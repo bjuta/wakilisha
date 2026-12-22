@@ -60,8 +60,8 @@ insert into mizizi_private.workspace_memberships
  from mizizi_private.workspaces where workspace_key='wakilisha-internal' and status='active';
 insert into public.registry_artists(id,slug,display_name,normalized_name,status)
  values('8bc41000-0000-4000-8000-000000000010','mizizi-fixture-artist','Fixture Artist','fixture artist','active');
-insert into public.registry_releases(id,slug,title,normalized_title,status)
- values('8bc41000-0000-4000-8000-000000000009','mizizi-grant-fixture-release','Fixture Album','fixture album','active');
+insert into public.registry_releases(id,slug,title,normalized_title,status,release_date,release_date_precision)
+ values('8bc41000-0000-4000-8000-000000000009','mizizi-grant-fixture-release','Fixture Album','fixture album','active','2021-01-02','day');
 insert into public.registry_media_assets(id,slug,url,media_kind,status,asset_purpose,rights_status,country_code)
  values('8bc41000-0000-4000-8000-000000000011','mizizi-fixture-artwork',
   'https://is1-ssl.mzstatic.com/fixture.jpg','image','active','track_artwork','licensed','KE');
@@ -192,10 +192,37 @@ select public.admin_review_mizizi_recording_artwork_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000011','Disposable independently cleared artwork verification');
 select public.admin_review_mizizi_recording_profile_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
- array['releaseTitle','releaseDate','trackNumber','primaryArtist'],'Disposable reviewed profile verification','8bc41000-0000-4000-8000-000000000010');
+ array['releaseTitle','trackNumber','primaryArtist'],'Disposable reviewed profile verification','8bc41000-0000-4000-8000-000000000010');
 select public.admin_review_mizizi_recording_profile_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
- array['trackNumber','releaseDate','releaseTitle','primaryArtist'],'Disposable reviewed profile verification','8bc41000-0000-4000-8000-000000000010');
+ array['trackNumber','releaseTitle','primaryArtist'],'Disposable reviewed profile verification','8bc41000-0000-4000-8000-000000000010');
+reset role;
+reset session authorization;
+select set_config('wk.release_fingerprint',platform_private.registry_subject_state_fingerprint(
+ 'release','8bc41000-0000-4000-8000-000000000009'),true);
+set session authorization authenticator;
+set local role authenticated;
+do $test$
+begin
+ begin
+  perform public.admin_review_mizizi_recording_profile_v1(current_setting('wk.review_grant')::uuid,
+   '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+   array['releaseDate'],'Disposable conflicting date verification',null);
+  raise exception 'Unreviewed conflict accepted';
+ exception when check_violation then null; end;
+ begin
+  perform public.admin_review_mizizi_recording_profile_v1(current_setting('wk.review_grant')::uuid,
+   '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+   array['releaseDate'],'Disposable stale correction verification',null,repeat('0',64));
+  raise exception 'Stale correction accepted';
+ exception when sqlstate '55000' then null; end;
+end $test$;
+select public.admin_review_mizizi_recording_profile_v1(:'grant_two'::uuid,
+ '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+ array['releaseDate'],'Disposable reviewed date correction',null,current_setting('wk.release_fingerprint'));
+select public.admin_review_mizizi_recording_profile_v1(:'grant_two'::uuid,
+ '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+ array['releaseDate'],'Disposable reviewed date correction',null,current_setting('wk.release_fingerprint'));
 do $test$
 begin
  if not exists(select 1 from public.registry_releases where id='8bc41000-0000-4000-8000-000000000009'

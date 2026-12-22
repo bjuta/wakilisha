@@ -8103,7 +8103,7 @@ isOneToOne: false
 { Args: { "p_asset": string,"p_evidence": string,"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
                            },
 "admin_review_mizizi_recording_profile_v1":
-{ Args: { "p_artist"?: string,"p_evidence": string,"p_fields": (string)[],"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
+{ Args: { "p_artist"?: string,"p_evidence": string,"p_expected_state"?: string,"p_fields": (string)[],"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
                            },
 "admin_review_registry_artist_intake_v1":
 { Args: { "p_decision": string,"p_intake_run_id": string,"p_notes"?: string,"p_staging_id": string,"p_target_registry_artist_id"?: string }; Returns: Json
