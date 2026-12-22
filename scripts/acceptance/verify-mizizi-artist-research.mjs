@@ -35,3 +35,11 @@ test("published content matches yield contextual leads, not asserted relationshi
 test("draft interpolation escapes markup", () => {
   assert.equal(escapeHtml('<a href="x"> &'), "&lt;a href=&quot;x&quot;&gt; &amp;");
 });
+
+test("active Registry aliases produce contextual leads without asserting identity", () => {
+  const article = { article_id: "2", slug: "interview", title: "An interview", excerpt: null,
+    content_html: "<p>Stage Name spoke about the release.</p>", published_at: null };
+  const leads = findArticleLeads("Legal Name", [article], ["Stage Name"]);
+  assert.equal(leads.length, 1);
+  assert.equal(leads[0].matchedName, "Stage Name");
+});
