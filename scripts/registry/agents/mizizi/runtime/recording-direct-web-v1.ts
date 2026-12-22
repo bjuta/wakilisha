@@ -1,3 +1,4 @@
+import {extractStructuredRecordingFactsV1} from "./recording-web-structured-v1";
 /** Free, bounded factual research of explicitly authorized public publisher indexes.
  * Discovery links are leads, not evidence. Only original page text supports a fact. */
 import { lookup } from "node:dns/promises";
@@ -204,7 +205,7 @@ export async function researchDirectWeb(s:ResearchSubject,io:ResearchIO,options:
    const pageRule=await permitted(u);if(!pageRule)continue;
    const original=await get(u,pageRule.delay);if(!original||original.status!==200||!original.body||!["text/html","application/xhtml+xml"].includes(original.contentType))continue;
    originalReads++;
-   candidates.push(...extractDirectCredits(s,original,u));
+   candidates.push(...extractStructuredRecordingFactsV1(s,original,u),...extractDirectCredits(s,original,u));
    if(candidates.length>=3)break;
   }
   if(candidates.length)break;
@@ -215,3 +216,4 @@ export async function researchDirectWeb(s:ResearchSubject,io:ResearchIO,options:
  }
  return [...new Map(candidates.map(c=>[c.objectId,c])).values()].slice(0,3);
 }
+

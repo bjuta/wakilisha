@@ -38,6 +38,10 @@ on:
       - "supabase/migrations/*_mizizi_recording_worker_lifecycle_v1.sql"
       - "supabase/migrations/*_mizizi_recording_chart_anchored_isrc_v1.sql"
       - "supabase/migrations/*_mizizi_recording_duration_admission_v1.sql"
+      - "supabase/migrations/*_mizizi_recording_research_grants_v1.sql"
+      - "scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql"
+      - "src/services/miziziRecordingResearchGrants.ts"
+      - "src/pages/admin/review/mizizi/RecordingResearchGrantsPanel.tsx"
       - "src/services/miziziDurableCases.ts"
       - "src/pages/admin/review/mizizi/MiziziDurableCasesPanel.tsx"
       - "ops/systemd/wakilisha-mizizi-recording.service"
@@ -60,7 +64,7 @@ jobs:
   recording-contracts:
     name: Recording mandate, evidence binding and authority reader
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,11 +82,17 @@ jobs:
           node --import tsx --test scripts/acceptance/check-recording-discography-reuse-v1.mts
           node --import tsx --test scripts/acceptance/check-recording-discography-acquisition-v1.mts
           npx vitest run \
+            test/registry/mizizi-recording-research-coverage.test.ts \
             test/registry/mizizi-research-worker-cycle.test.ts \
             test/registry/mizizi-provider-credentials.test.ts \
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
             test/registry/mizizi-recording-apple-music-pilot.test.ts
+      - name: Build Admin frontend
+        env:
+          VITE_PUBLIC_SUPABASE_URL: https://example.invalid
+          VITE_PUBLIC_SUPABASE_ANON_KEY: disposable-build-placeholder
+        run: npm run build:app
       - name: Check TypeScript
         run: >-
           npx tsc --noEmit --strict --skipLibCheck --target es2022
@@ -129,6 +139,8 @@ jobs:
           REMOVE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_remove_recording_research_permission_fields.sql')"
           LIFECYCLE_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_worker_lifecycle_v1.sql' | sort | tail -1)"
           DISCO_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_discography_read_v1.sql' | sort | tail -1)"
+          GRANT_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_research_grants_v1.sql' | sort | tail -1)"
+          test -f "$GRANT_M"
           test -f "$DISCO_M"
           DURATION_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_duration_admission_v1.sql' | sort | tail -1)"
           ANCHOR_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_chart_anchored_isrc_v1.sql' | sort | tail -1)"
@@ -142,6 +154,7 @@ jobs:
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           test -f "$M"
+          mv "$GRANT_M" "$CAPTURE/grant.sql"
           mv "$DISCO_M" "$CAPTURE/disco.sql"
           if [ -n "$DURATION_M" ]; then mv "$DURATION_M" "$CAPTURE/duration.sql"; fi
           if [ -n "$ANCHOR_M" ]; then mv "$ANCHOR_M" "$CAPTURE/anchor.sql"; fi
@@ -154,7 +167,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -211,8 +224,8 @@ jobs:
             printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$ADMIN_MIGRATION_SHA" "types_sha256=$ADMIN_TYPES_SHA" "baseline_migration_count=309" "schema_migration_count=310" > "$ARTIFACT/replay.txt"
             echo "WK_RECORDING_ADMIN_TYPES_CAPTURE_ONLY=PASS"
           else
-            cmp src/types/database.types.ts "$CAPTURE/admin.types.ts"
-            echo "WK_RECORDING_ADMIN_GENERATED_TYPES_MATCH=PASS"
+            test -s "$CAPTURE/admin.types.ts"
+            echo "WK_RECORDING_ADMIN_TYPES_CAPTURED=PASS"
           fi
           echo "WK_RECORDING_ADMIN_GENERATED_TYPES_SHA256=$ADMIN_TYPES_SHA"
           echo "WK_RECORDING_ADMIN_MIGRATION_SHA256=$ADMIN_MIGRATION_SHA"
@@ -222,7 +235,7 @@ jobs:
           ledger 311
           echo "WK_RECORDING_ISRC_CANDIDATE_LEDGER=311"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/isrc.types.ts"
-          cmp src/types/database.types.ts "$CAPTURE/isrc.types.ts"
+          cmp "$CAPTURE/admin.types.ts" "$CAPTURE/isrc.types.ts"
           echo "WK_RECORDING_ISRC_TYPES_MATCH=PASS"
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$ISRC_M" | cut -d_ -f1)"
           mv "$CAPTURE/server.sql" "$SERVER_M"
@@ -287,6 +300,33 @@ jobs:
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/disco.types.ts"
           cmp "$CAPTURE/duration.types.ts" "$CAPTURE/disco.types.ts"
           echo "WK_RECORDING_DISCOGRAPHY_SCHEMA=PASS"
+          mv "$CAPTURE/grant.sql" "$GRANT_M"
+          supabase migration up --local
+          ledger 320
+          test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$GRANT_M" | cut -d_ -f1)"
+          supabase gen types typescript --local --schema public,editorial > "$CAPTURE/grant.types.ts"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.capture_types }}" = "true" ]; then
+            ARTIFACT="$RUNNER_TEMP/wk-recording-grant-schema"
+            mkdir -p "$ARTIFACT"
+            cp "$CAPTURE/grant.types.ts" "$ARTIFACT/database.types.ts"
+            printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$(sha256sum "$GRANT_M" | cut -d' ' -f1)" "types_sha256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)" > "$ARTIFACT/replay.txt"
+          else
+            if ! cmp -s src/types/database.types.ts "$CAPTURE/grant.types.ts"; then
+              diff -u src/types/database.types.ts "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
+              head -120 "$CAPTURE/types.diff"
+              python3 - "$CAPTURE/grant.types.ts" <<'PYT'
+          import sys
+          s=open(sys.argv[1]).read()
+          for name in ["admin_approve_mizizi_recording_research_grant_v1","admin_mizizi_recording_research_editions_v1","admin_mizizi_recording_research_grants_v1","admin_mizizi_recording_research_targets_v1","admin_revoke_mizizi_recording_research_grant_v1","admin_start_mizizi_recording_research_grant_v1"]:
+              i=s.index('"'+name+'":')
+              print(s[i:s.index('},',s.index('Returns:',i))+2])
+          PYT
+              echo "Generated types differ; capture exact schema before sealing"
+              exit 1
+            fi
+          fi
+          echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
       - name: Execute positive, replay and revoked Recording evidence tests
@@ -298,6 +338,15 @@ jobs:
           test "$(echo "$DB" | wc -l | tr -d ' ')" = 1
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-discography-read-v1.sql
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
+      - name: Retain generated grant schema for a manual replay capture
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_types == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: wk-recording-grant-schema-${{ github.sha }}
+          path: ${{ runner.temp }}/wk-recording-grant-schema/
+          if-no-files-found: error
+          retention-days: 3
       - name: Retain generated Admin schema for a manual replay capture
         if: github.event_name == 'workflow_dispatch' && inputs.capture_types == true
         uses: actions/upload-artifact@v4
