@@ -2,6 +2,9 @@ import {useEffect,useState} from "react";
 import {loadRecordingResearchObservations,type RecordingResearchObservation} from "@/services/miziziDurableCases";
 import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
+import {WkSelect} from "@/components/design-system/primitives/Select";
+import {WkCheckbox} from "@/components/design-system/primitives/Checkbox";
+import {WkDisclosure} from "@/components/design-system/primitives/Disclosure";
 import {
  RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
  startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,findResearchArtwork,reviewResearchArtwork,type ResearchArtworkAsset,type ResearchArtistMatch,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
@@ -114,17 +117,17 @@ export function RecordingResearchGrantsPanel(){
   {loaded&&<>
    <section className="space-y-3" aria-label="Approve research grant">
     <h3 className="font-semibold text-wk-text">New grant</h3>
-    <label className="block text-wk-text">Target scope
-     <select className={fieldClass} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>
+    <div className="block text-wk-text">Target scope
+     <WkSelect ariaLabel="Target scope" value={mode} onChange={v=>setMode(v as typeof mode)}>
       <option value="edition">Published chart edition</option><option value="selection">Selected recordings</option>
-     </select>
-    </label>
-    <label className="block text-wk-text">Chart edition for research or selection
-     <select className={fieldClass} value={editionId} onChange={e=>{setEditionId(e.target.value);setQuery("");}}>
+     </WkSelect>
+    </div>
+    <div className="block text-wk-text">Chart edition for research or selection
+     <WkSelect ariaLabel="Chart edition for research or selection" value={editionId} onChange={v=>{setEditionId(v);setQuery("");}}>
       <option value="">All confirmed recordings</option>
       {editions.map(e=><option key={e.editionId} value={e.editionId}>{e.date} · {e.editionId}</option>)}
-     </select>
-    </label>
+     </WkSelect>
+    </div>
     {mode==="selection"&&<>
      <label className="block text-wk-text">Search title, artist or Recording ID
       <input className={fieldClass} value={query} maxLength={100} onChange={e=>setQuery(e.target.value)}/>
@@ -132,10 +135,9 @@ export function RecordingResearchGrantsPanel(){
      {searching&&<p role="status">Searching…</p>}
      {searchError&&<p role="alert">Search could not be verified.</p>}
      <div className="max-h-64 space-y-1 overflow-y-auto" aria-label="Matching recordings">
-      {!searching&&targets.map(t=><label key={t.recordingId} className="block text-[13px] text-wk-text">
-       <input type="checkbox" checked={!!selected[t.recordingId]} disabled={!selected[t.recordingId]&&chosen.length>=100}
-        onChange={()=>toggle(t)}/> {label(t)} · rev {t.determinationRevision}
-      </label>)}
+      {!searching&&targets.map(t=><WkCheckbox key={t.recordingId} className="block text-[13px]"
+       checked={!!selected[t.recordingId]} disabled={!selected[t.recordingId]&&chosen.length>=100}
+        onChange={()=>toggle(t)}>{label(t)} · rev {t.determinationRevision}</WkCheckbox>)}
      </div>
      <p className="text-[12px] text-wk-text-muted">{chosen.length} selected, up to 100.</p>
      {chosen.map(t=><div key={t.recordingId} className="flex gap-2 text-[12px] text-wk-text">
@@ -143,16 +145,15 @@ export function RecordingResearchGrantsPanel(){
      </div>)}
     </>}
     <fieldset className="space-y-1"><legend className="font-semibold text-wk-text">Research dimensions</legend>
-     {RECORDING_DIMENSIONS.map(d=><label key={d} className="mr-3 inline-block text-[13px] text-wk-text">
-      <input type="checkbox" checked={dimensions.includes(d)} disabled={d==="identity"} onChange={()=>
-       setDimensions(old=>old.includes(d)?old.filter(x=>x!==d):[...old,d])}/> {d.toUpperCase()}
-     </label>)}
+     {RECORDING_DIMENSIONS.map(d=><WkCheckbox key={d} className="mr-3 text-[13px]"
+      checked={dimensions.includes(d)} disabled={d==="identity"} onChange={()=>
+       setDimensions(old=>old.includes(d)?old.filter(x=>x!==d):[...old,d])}>{d.toUpperCase()}</WkCheckbox>)}
     </fieldset>
-    <label className="block text-wk-text">Grant validity
-     <select className={fieldClass} value={hours} onChange={e=>setHours(Number(e.target.value))}>
+    <div className="block text-wk-text">Grant validity
+     <WkSelect ariaLabel="Grant validity" value={hours} onChange={v=>setHours(Number(v))}>
       <option value={24}>24 hours</option><option value={168}>7 days</option><option value={720}>30 days</option>
-     </select>
-    </label>
+     </WkSelect>
+    </div>
     <label className="block text-wk-text">Approval reason
      <textarea className={fieldClass} value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/>
     </label>
@@ -172,7 +173,7 @@ export function RecordingResearchGrantsPanel(){
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
      <p>{g.requestedAt?Object.entries(g.progress).map(([s,n])=>s+" "+n).join(" · ")||"Awaiting worker admission":"Not started"}</p>
      {g.knowledgeResult&&<p>Private knowledge decisions · ISRC {g.knowledgeResult.isrc??0} · Duration {g.knowledgeResult.duration??0}</p>}
-     <details><summary>Targets, evidence and job status</summary>
+     <WkDisclosure summary="Targets, evidence and job status" triggerClassName="font-semibold text-wk-text">
       {g.targets.map(t=>{
        const caseId=g.cohort?.find(c=>c.recordingId===t.recordingId)?.caseId;
        return <div key={t.recordingId} className="my-2 space-y-2 rounded-xl border border-wk-border p-2">
@@ -212,10 +213,10 @@ export function RecordingResearchGrantsPanel(){
                }}>Review existing artwork binding</WkButton>
                {artworkEvidence===e.evidenceId&&<span className="block space-y-2">
                 <span>Only an independently cleared asset matching the retained Track artwork can be bound.</span>
-                <select className={fieldClass} value={artworkAsset} onChange={v=>setArtworkAsset(v.target.value)}>
+                <WkSelect ariaLabel="Cleared artwork asset" value={artworkAsset} onChange={setArtworkAsset}>
                  <option value="">{artworkSearch==="loading"?"Searching…":"Select cleared asset"}</option>
                  {artworkAssets.map(a=><option key={a.id} value={a.id}>{a.slug} · {a.rights_status} · {a.country_code}</option>)}
-                </select>
+                </WkSelect>
                 {artworkSearch==="error"&&<span role="alert">Asset search could not be verified.</span>}
                 {artworkSearch==="ready"&&!artworkAssets.length&&<span>No matching cleared asset.</span>}
                 <label className="block">Independent rights review reason<textarea className={fieldClass} value={artworkReason}
@@ -237,22 +238,19 @@ export function RecordingResearchGrantsPanel(){
                 {([["durationMs","duration"],["releaseTitle","release"],["releaseDate","release"],
                   ["releaseUpc","release"],["trackNumber","release"],["discNumber","release"],["primaryArtist","credits"]] as const)
                  .filter(([field,dim])=>g.dimensions.includes(dim)&&(field==="primaryArtist"?"artist" in e.fields:field in e.fields))
-                 .map(([field])=><label key={field} className="block">
-                  <input type="checkbox" checked={profileFields.includes(field)} onChange={()=>setProfileFields(old=>
-                   old.includes(field)?old.filter(x=>x!==field):[...old,field])}/> {field} · {String(e.fields[field==="primaryArtist"?"artist":field])}
-                 </label>)}
-                {profileFields.includes("primaryArtist")&&<label className="block">Existing Registry Artist
-                 <select className={fieldClass} value={profileArtist} onChange={v=>setProfileArtist(v.target.value)}>
+                 .map(([field])=><WkCheckbox key={field} className="block" checked={profileFields.includes(field)} onChange={()=>setProfileFields(old=>
+                   old.includes(field)?old.filter(x=>x!==field):[...old,field])}>{field} · {String(e.fields[field==="primaryArtist"?"artist":field])}</WkCheckbox>)}
+                {profileFields.includes("primaryArtist")&&<div className="block">Existing Registry Artist
+                 <WkSelect ariaLabel="Existing Registry Artist" value={profileArtist} onChange={setProfileArtist}>
                   <option value="">{artistSearchState==="loading"?"Searching…":"Select the verified Artist"}</option>
                   {artistMatches.map(a=><option key={a.artist_id} value={a.artist_id}>{a.display_name} · {a.artist_slug}</option>)}
-                 </select>
+                 </WkSelect>
                  {artistSearchState==="error"&&<span role="alert">Artist search could not be verified.</span>}
                  {artistSearchState==="ready"&&!artistMatches.length&&<span>No active Artist matches.</span>}
-                </label>}
-                {e.registryReviewState&&<label className="block">
-                 <input type="checkbox" checked={correctProfile} onChange={v=>setCorrectProfile(v.target.checked)}/>
+                </div>}
+                {e.registryReviewState&&<WkCheckbox className="block" checked={correctProfile} onChange={setCorrectProfile}>
                  Correct existing release date or UPC, or track or disc position
-                </label>}
+                </WkCheckbox>}
                 {correctProfile&&e.registryReviewState&&<span className="block">
                  Current Registry values · date {e.registryReviewState.releaseDate??"—"} · UPC {e.registryReviewState.releaseUpc??"—"}
                  {" · "}track {e.registryReviewState.trackNumber??"—"} · disc {e.registryReviewState.discNumber??"—"}.
@@ -280,7 +278,7 @@ export function RecordingResearchGrantsPanel(){
         </div>}
        </div>;
       })}
-     </details>
+     </WkDisclosure>
      {g.revokeReason&&<p>Revocation: {g.revokeReason}</p>}
      {g.state==="active"&&<>
       {!g.requestedAt&&<WkButton disabled={busy} onClick={()=>void act(()=>startResearchGrant(g.id),"Research start requested.")}>Start research</WkButton>}

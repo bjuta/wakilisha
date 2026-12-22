@@ -32,5 +32,6 @@
     "WK_RECORDING_LOCAL_CLEANUP=PASS",
     "MIZIZI_RECORDING_GRANT_LIFECYCLE=PASS"
   ],
-  "verified_at": "2026-12-22T07:20:10Z"
+  "verified_at": "2026-12-22T07:20:10Z",
+  "generated_baseline_types_sha256": "cabe03a53b5d85d0ba43285d1c1b326b821d976ed2497a1db970c5367c3a90e6"
 }
