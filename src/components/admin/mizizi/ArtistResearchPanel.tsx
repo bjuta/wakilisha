@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { WkButton } from "@/components/design-system/primitives/Button";
+import { WkCheckbox } from "@/components/design-system/primitives/Checkbox";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
 import { loadArtistResearch } from "@/services/mizizi/artistResearch";
 import { escapeHtml } from "@/services/mizizi/artistResearchPolicy";
@@ -101,16 +103,15 @@ export function ArtistResearchPanel({ artistId, artistName, artistSlug }: {
     });
   }
 
-  const button = "rounded-lg border border-wk-border px-3 py-2 text-sm font-semibold disabled:opacity-50";
   return <WkSurface className="space-y-4 p-5">
     <div>
       <h2 className="text-lg font-bold text-wk-text">MIZIZI artist research</h2>
       <p className="text-sm text-wk-text-muted">Research this Registry artist using linked chart history and published Magazine content.</p>
     </div>
     <div className="flex flex-wrap gap-2">
-      <button className={button} disabled={busy} onClick={scan}>Research artist</button>
-      <button className={button} disabled={busy} onClick={() => void previewProfile("profile")}>Preview provider profile</button>
-      <button className={button} disabled={busy} onClick={() => void previewProfile("type")}>Preview artist type</button>
+      <WkButton variant="soft" disabled={busy} onClick={scan}>Research artist</WkButton>
+      <WkButton variant="soft" disabled={busy} onClick={() => void previewProfile("profile")}>Preview provider profile</WkButton>
+      <WkButton variant="soft" disabled={busy} onClick={() => void previewProfile("type")}>Preview artist type</WkButton>
     </div>
     {message && <p role="status" className="text-sm text-wk-text">{message}</p>}
     {draftLink && <Link className="text-sm text-wk-brand underline" to={draftLink}>Open article draft</Link>}
@@ -122,8 +123,8 @@ export function ArtistResearchPanel({ artistId, artistName, artistSlug }: {
           {research.ranked.slice(0, 20).map(t => <li key={t.trackId}>{t.title} · {t.score} points · best #{t.bestRank} · {t.editions} editions</li>)}
         </ol> : <p className="text-sm">No linked chart observations found.</p>}
         {!!research.ranked.length && <>
-          <button className={button} disabled={busy} onClick={reviewSongs}>Review current Top Songs</button>
-          {songFingerprint && <button className={button} disabled={busy || !confirmed} onClick={applySongs}>Apply proposed Top Songs</button>}
+          <WkButton variant="soft" disabled={busy} onClick={reviewSongs}>Review current Top Songs</WkButton>
+          {songFingerprint && <WkButton variant="soft" disabled={busy || !confirmed} onClick={applySongs}>Apply proposed Top Songs</WkButton>}
         </>}
       </section>
       <section className="space-y-2">
@@ -135,17 +136,16 @@ export function ArtistResearchPanel({ artistId, artistName, artistSlug }: {
             <p className="text-wk-text-muted">{a.context}</p>
           </li>)}</ul> : <p className="text-sm">No exact name matches found.</p>}
       </section>
-      <button className={button} disabled={busy || !confirmed} onClick={createDraft}>Create private research article draft</button>
+      <WkButton variant="soft" disabled={busy || !confirmed} onClick={createDraft}>Create private research article draft</WkButton>
     </>}
     {profile && <section className="space-y-2">
       <h3 className="font-bold">Provider profile proposals</h3>
       <p className="text-sm text-wk-text-muted">Review the exact evidence before admitting changes through Registry authority.</p>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(profile.results, null, 2)}</pre>
-      <button className={button} disabled={busy || !confirmed || !profile.reviewed_evidence_ids?.length} onClick={applyProfile}>Apply reviewed profile evidence</button>
+      <WkButton variant="soft" disabled={busy || !confirmed || !profile.reviewed_evidence_ids?.length} onClick={applyProfile}>Apply reviewed profile evidence</WkButton>
     </section>}
-    {(research || profile) && <label className="flex items-start gap-2 text-sm">
-      <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+    {(research || profile) && <WkCheckbox checked={confirmed} onChange={setConfirmed}>
       I have reviewed the proposed action and its evidence.
-    </label>}
+    </WkCheckbox>}
   </WkSurface>;
 }
