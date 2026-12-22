@@ -625,7 +625,17 @@ async function handle(req:Request) {
         throw new Reject(422,"charts2_method_probe_period_invalid");
       }
     }
-    const result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    let result;
+    if(key==="mdundo_ke") {
+      try {
+        result=await collectQualifiedMdundo(attempt=>fetchSourceOriginal(key,endpoint,null,attempt));
+      } catch(error) {
+        if(error instanceof Reject) throw error;
+        throw new Reject(422,"charts2_mdundo_depth_unqualified");
+      }
+    } else {
+      result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    }
     let verified;
     try {
       verified=await decodeCharts2Original({
