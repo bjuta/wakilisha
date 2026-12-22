@@ -1,0 +1,36 @@
+name: Mdundo isolated intake proof
+on:
+  push:
+    branches: [wip/charts-mdundo-intake-proof-20261222]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0
+      - name: Generate native migration filename in isolation
+        run: |
+          mkdir -p /tmp/mdundo-cli
+          cd /tmp/mdundo-cli
+          supabase init
+          supabase migration new charts2_mdundo_page_upload_v1
+          ls supabase/migrations
+      - name: Test SQL in disposable PostgreSQL
+        env:
+          PGPASSWORD: local-only
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f scripts/acceptance/tmp-mdundo-proof/preimage.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f scripts/acceptance/tmp-mdundo-proof/migration.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f scripts/acceptance/tmp-mdundo-proof/test.sql
