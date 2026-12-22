@@ -128,12 +128,18 @@ export function ArtistResearchPanel({ artistId, artistName, artistSlug }: {
         </>}
       </section>
       <section className="space-y-2">
+        <h3 className="font-bold">Charted featured appearances</h3>
+        {research.appearances.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
+          {research.appearances.slice(0, 20).map(t => <li key={t.trackId}>{t.title} · best #{t.bestRank} · {t.editions} editions</li>)}
+        </ul> : <p className="text-sm">No linked featured appearances found.</p>}
+      </section>
+      <section className="space-y-2">
         <h3 className="font-bold">Published article leads</h3>
-        <p className="text-sm text-wk-text-muted">Scanned {research.scannedArticles} published snapshots. Name matches need identity review.</p>
+        <p className="text-sm text-wk-text-muted">Scanned {research.scannedArticles} published snapshots. Name and Registry alias matches need identity review.</p>
         {research.articles.length ? <ul className="space-y-2 text-sm">{research.articles.map(a =>
           <li key={a.articleId} className="rounded-lg border border-wk-border p-3">
             <Link className="font-semibold underline" to={`/magazine/${encodeURIComponent(a.slug)}`}>{a.title}</Link>
-            <p className="text-wk-text-muted">{a.context}</p>
+            <p className="text-wk-text-muted">Matched {a.matchedName} · {a.context}</p>
           </li>)}</ul> : <p className="text-sm">No exact name matches found.</p>}
       </section>
       <WkButton variant="soft" disabled={busy || !confirmed} onClick={createDraft}>Create private research article draft</WkButton>
