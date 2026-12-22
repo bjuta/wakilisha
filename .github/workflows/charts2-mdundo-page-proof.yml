@@ -1,0 +1,83 @@
+name: Charts Mdundo Page Intake Proof
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+    paths:
+      - "supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql"
+      - "supabase/functions/charts2-capture/**"
+      - "supabase/functions/_shared/charts2-mdundo-page-upload.*"
+      - "src/pages/admin/charts/studio/**"
+      - "scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql"
+      - "docs/engineering/replay-proofs/20261222103419_charts2_mdundo_page_upload_v1.sql.json"
+      - ".github/workflows/charts2-mdundo-page-proof.yml"
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Focused Mdundo tests
+        run: |
+          npx vitest run test/registry/charts2-mdundo-page-upload.test.ts test/registry/charts2-mdundo-depth-capture.test.ts
+          echo MDUNDO_FOCUSED_TESTS=PASS
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+      - name: Replay exact local baseline and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          test -z "${SUPABASE_PROJECT_REF:-}"
+          test -z "${SUPABASE_ACCESS_TOKEN:-}"
+          echo MDUNDO_NO_REMOTE_TARGET=PASS
+          M=supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql
+          P=docs/engineering/replay-proofs/20261222103419_charts2_mdundo_page_upload_v1.sql.json
+          if test -f "$P"; then
+            node -e 'const fs=require("fs"),c=require("crypto"),p=JSON.parse(fs.readFileSync(process.argv[1])),h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("hex");if(p.migration_sha256!==h)process.exit(1)' "$P" "$M"
+            echo "Previously replayed migration digest verified"
+            exit 0
+          fi
+          D="$(mktemp -d)"
+          mv "$M" "$D/candidate.sql"
+          cleanup() {
+            rc=$?
+            if test -f "$D/candidate.sql"; then mv "$D/candidate.sql" "$M"; fi
+            supabase stop --no-backup >/dev/null 2>&1 || rc=1
+            if test "$rc" -eq 0; then echo MDUNDO_LOCAL_CLEANUP=PASS; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
+          test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
+          ledger() {
+            find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | cut -d_ -f1 | LC_ALL=C sort > "$D/expected"
+            docker exec "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -qAt -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' > "$D/actual"
+            diff -u "$D/expected" "$D/actual"
+            test "$(wc -l < "$D/actual")" -eq "$1"
+            echo "MDUNDO_${2}_LEDGER=$1"
+          }
+          ledger 320 BASELINE
+          supabase gen types typescript --local --schema public,editorial > "$D/baseline.ts"
+          mv "$D/candidate.sql" "$M"
+          supabase migration up --local
+          ledger 321 CANDIDATE
+          supabase gen types typescript --local --schema public,editorial > "$D/candidate.ts"
+          cmp "$D/baseline.ts" "$D/candidate.ts"
+          test "$(sha256sum "$D/candidate.ts" | cut -d' ' -f1)" = "239d9d17f8b3993e0949e91d6943f02ccd29741fc991d53454038faa99bf9ff2"
+          echo MDUNDO_TYPES_UNCHANGED=PASS
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql
+          echo "MDUNDO_BASELINE_TYPES_SHA256=$(sha256sum "$D/baseline.ts" | cut -d' ' -f1)"
+          echo "MDUNDO_CANDIDATE_TYPES_SHA256=$(sha256sum "$D/candidate.ts" | cut -d' ' -f1)"
