@@ -15,6 +15,13 @@ const required:Record<Exclude<RecordingResearchDimension,"registry">,readonly st
 const present=(v:unknown)=>typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v)&&v>0||
   typeof v==="string"&&v.trim().length>0;
 const normalize=(v:unknown)=>typeof v==="string"?v.trim().normalize("NFKC").toLowerCase():String(v);
+const detailKeys:Record<Exclude<RecordingResearchDimension,"registry">,readonly string[]>={
+ identity:["title","artist"],isrc:["isrc"],
+ release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
+ duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],
+ credits:["credit","composer","lyricist","producer","performer"],
+ preview:["previewAvailable","previewRef"],destination:["destinationAvailable"],
+};
 
 /** Distinguishes factual availability from verified identity, rights and mutation authority.
  * Registry links must come from the authoritative reader, never a provider search result. */
@@ -26,10 +33,12 @@ export function summarizeRecordingResearchCoverageV1(input:{
       evidenceIds:[],missing:input.activeRegistryLink?[]:["activeRegistryLink"]};
     const keys=required[d];
     const facts=[{fields:input.known,standing:"existing"},...input.findings];
-    const missing=keys.filter(k=>!facts.some(f=>f.standing!=="conflict"&&present(f.fields[k])));
-    const contested=facts.some(f=>f.standing==="conflict"&&keys.some(k=>present(f.fields[k]))) ||
-      keys.some(k=>new Set(facts.filter(f=>present(f.fields[k])).map(f=>normalize(f.fields[k]))).size>1);
-    const evidenceIds=[...new Set(input.findings.filter(f=>keys.some(k=>present(f.fields[k])))
+    const missing=keys.filter(k=>!facts.some(f=>f.standing!=="conflict"&&
+      (present(f.fields[k])||(d==="credits"&&detailKeys.credits.some(key=>present(f.fields[key]))))));
+    const contested=facts.some(f=>f.standing==="conflict"&&detailKeys[d].some(k=>present(f.fields[k]))) ||
+      // Distinct credits can coexist. A conflict must be reported explicitly.
+      (d!=="credits"&&keys.some(k=>new Set(facts.filter(f=>present(f.fields[k])).map(f=>normalize(f.fields[k]))).size>1));
+    const evidenceIds=[...new Set(input.findings.filter(f=>detailKeys[d].some(k=>present(f.fields[k])))
       .flatMap(f=>f.evidenceId?[f.evidenceId]:[]))];
     return {dimension:d,state:contested?"contested":missing.length?"unresolved":"observed",evidenceIds,missing};
   });

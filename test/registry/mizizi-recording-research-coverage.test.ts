@@ -2,6 +2,28 @@ import {describe,it,expect} from "vitest";
 import {summarizeRecordingResearchCoverageV1 as summarize, hasReusableProviderEvidenceV1 as reusable} from "../../scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1";
 
 describe("Recording research coverage",()=>{
+  it("reports all dimensions without treating availability as rights",()=>{
+    const fields={title:"Song",artist:"Artist",isrc:"USAAA1234567",releaseTitle:"Album",
+      releaseDate:"2020-01-02",durationMs:192000,artworkAvailable:true,producer:"Producer",
+      composer:"Composer",previewAvailable:false,destinationAvailable:true};
+    const rows=summarize({known:{},activeRegistryLink:true,findings:[
+      {standing:"candidate",evidenceId:"e1",fields},
+      {standing:"candidate",evidenceId:"e2",fields:{performer:"Performer"}}
+    ]});
+    expect(rows.map(r=>r.dimension)).toEqual(["identity","isrc","registry","release","duration","artwork","credits","preview","destination"]);
+    expect(rows.filter(r=>r.dimension!=="registry").every(r=>r.state==="observed")).toBe(true);
+    expect(rows.find(r=>r.dimension==="credits")?.evidenceIds).toEqual(["e1","e2"]);
+    expect(rows.find(r=>r.dimension==="registry")?.state).toBe("registry_present");
+  });
+  it("keeps explicit credit conflicts and missing dimensions unresolved",()=>{
+    const rows=summarize({known:{},activeRegistryLink:null,findings:[
+      {standing:"conflict",evidenceId:"e1",fields:{producer:"Disputed"}},
+      {standing:"candidate",evidenceId:"e2",fields:{composer:"Known"}}
+    ]});
+    expect(rows.find(r=>r.dimension==="credits")?.state).toBe("contested");
+    expect(rows.find(r=>r.dimension==="registry")?.state).toBe("registry_unchecked");
+    expect(rows.find(r=>r.dimension==="preview")?.state).toBe("unresolved");
+  });
   it("keeps unavailable observations distinct from missing evidence and rights",()=>{
     const r=summarize({known:{},activeRegistryLink:false,findings:[
       {standing:"candidate",evidenceId:"e1",fields:{artworkAvailable:false,previewAvailable:true}}
