@@ -4,13 +4,13 @@
   "migration_version": "20261221200014",
   "migration_sha256": "37c0da88fb3762b86b12ca80b1f29452e13743256d6066d125cffcfddd68d4ec",
   "base_main_sha": "3812c64a89e8d403f5eb9fa03bdce2cffcc81b02",
-  "replay_candidate_head_sha": "84b554077e32756f7a12c826969d28c699c1001c",
+  "replay_candidate_head_sha": "e757c587a8174b6dc89ca415f8a7dd3173ef4a0d",
   "replay_environment": "supabase-local-unlinked",
   "hosted_preview_used": false,
   "production_mutation": false,
   "workflow_name": "MIZIZI Recording Research Focused Checks",
-  "workflow_run_id": 50997975323,
-  "workflow_run_url": "https://github.com/bjuta/wakilisha/actions/runs/50997975323",
+  "workflow_run_id": 50999325746,
+  "workflow_run_url": "https://github.com/bjuta/wakilisha/actions/runs/50999325746",
   "workflow_conclusion": "success",
   "workflow_event": "pull_request",
   "baseline_migration_count": 319,
@@ -32,5 +32,5 @@
     "WK_RECORDING_LOCAL_CLEANUP=PASS",
     "MIZIZI_RECORDING_GRANT_LIFECYCLE=PASS"
   ],
-  "verified_at": "2026-12-22T07:16:21Z"
+  "verified_at": "2026-12-22T07:20:10Z"
 }
