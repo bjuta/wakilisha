@@ -949,7 +949,7 @@ begin
   and l.provider_key=e.claim_payload->>'provider' and l.provider_track_id=e.claim_payload->>'provider_object_id'
   and l.match_status='matched' and (l.storefront is null or lower(l.storefront)='ke'))
  then raise exception 'Review the provider link first' using errcode='55000'; end if;
- select receipt into prior from mizizi_private.recording_research_profile_reviews_v1
+ select r.receipt into prior from mizizi_private.recording_research_profile_reviews_v1 r
   where grant_id=g.id and evidence_id=e.id and track_id=t.id and fields=fs
    and artist_id is not distinct from p_artist;
  if found then return prior; end if;
