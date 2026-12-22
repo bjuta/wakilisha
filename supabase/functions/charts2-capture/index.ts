@@ -7,6 +7,7 @@ import { decodeCharts2Original, listCharts2SourceContracts, charts2YouTubeNative
 import {scoreCharts2PrivatePreviewV1,scoreCharts2DeterminedPreviewV2,CHARTS2_PRIVATE_METHODOLOGY_V1,CHARTS2_DETERMINATION_SNAPSHOT_V1} from "../_shared/charts2-private-scoring-v1.mjs";
 import {YOUTUBE_EXPORT_ENDPOINT,YOUTUBE_EXPORT_MODE,YOUTUBE_EXPORT_ACK,
   YOUTUBE_EXPORT_PARSER_VERSION} from "../_shared/charts2-youtube-official-export.mjs";
+import {collectQualifiedMdundo} from "../_shared/charts2-mdundo-server-collection.mjs";
 import {MDUndo_ENDPOINT,MDUndo_MODE,MDUndo_PARSER,MDUndo_ACK,validateMdundoUpload} from "../_shared/charts2-mdundo-page-upload.mjs";
 import {buildCharts2PrivateNativeReviewV1} from "../_shared/charts2-private-native-review-v1.mjs";
 
@@ -554,7 +555,7 @@ async function studioAction(mode:string,req:Request,server:any,authClient:any,ve
 
 /** The single bounded original-byte transport for collector and method probe. */
 async function fetchSourceOriginal(source_key:string, endpoint:string,
-  nativeRequest:{method:"POST",body:string}|null) {
+  nativeRequest:{method:"POST",body:string}|null, mdundoAttempt=0) {
   const controller=new AbortController();
   const abort=setTimeout(()=>controller.abort(),12000);
   try {
@@ -563,7 +564,12 @@ async function fetchSourceOriginal(source_key:string, endpoint:string,
       credentials:"omit",cache:"no-store",
       headers:{accept:nativeRequest
         ?"application/json, text/html, text/csv, application/octet-stream"
-        :MIME[source_key],...(nativeRequest?{"content-type":"application/json"}:{})},
+        :MIME[source_key],...(source_key==="mdundo_ke" && mdundoAttempt>0
+          ? {"user-agent":"WAKILISHA-Charts/1.0 (+https://wakilisha.africa)",
+             "accept-language":"en-KE,en;q=0.9",
+             "cache-control":"no-cache",
+             "accept":mdundoAttempt===1?"text/html, application/xhtml+xml;q=0.9":"text/html"}
+          :{}),...(nativeRequest?{"content-type":"application/json"}:{})},
       ...(nativeRequest?{body:nativeRequest.body}:{}),
       signal:controller.signal,
     });
@@ -619,7 +625,17 @@ async function handle(req:Request) {
         throw new Reject(422,"charts2_method_probe_period_invalid");
       }
     }
-    const result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    let result;
+    if(key==="mdundo_ke") {
+      try {
+        result=await collectQualifiedMdundo(attempt=>fetchSourceOriginal(key,endpoint,null,attempt));
+      } catch(error) {
+        if(error instanceof Reject) throw error;
+        throw new Reject(422,"charts2_mdundo_depth_unqualified");
+      }
+    } else {
+      result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    }
     let verified;
     try {
       verified=await decodeCharts2Original({
@@ -793,7 +809,17 @@ async function handle(req:Request) {
         throw new Reject(422,"charts2_youtube_period_unqualified");
       }
     }
-    const result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    let result;
+    if(key==="mdundo_ke") {
+      try {
+        result=await collectQualifiedMdundo(attempt=>fetchSourceOriginal(key,endpoint,null,attempt));
+      } catch(error) {
+        if(error instanceof Reject) throw error;
+        throw new Reject(422,"charts2_mdundo_depth_unqualified");
+      }
+    } else {
+      result=await fetchSourceOriginal(key,endpoint,nativeRequest);
+    }
     bytes=result.bytes;
     contentType=result.contentType;
     captureMode="service_original";

@@ -1,3 +1,4 @@
+import {MDUndo_ENDPOINT,MDUndo_MODE,MDUndo_PARSER} from './charts2-mdundo-page-upload.mjs';
 // Charts 2.0 Phase 2, Take 1 — private-only deterministic ordinal scoring.
 // Pure, read-only kernel. Caller must supply server-read immutable receipts and
 // Registry/MIZIZI provider bindings; browser claims are never identity authority.
@@ -56,6 +57,17 @@ function readReceipt(receipt){
     fail('charts2_scoring_receipt_invalid');
   const {contract,policy}=labelSource(receipt.source_key);
   const officialExport=receipt.capture_mode===YOUTUBE_EXPORT_MODE;
+  const mdundoUpload=receipt.capture_mode===MDUndo_MODE;
+  // The upload is a separately verified, first-party Mdundo receipt.
+  if(mdundoUpload && (receipt.source_key!=='mdundo_ke' ||
+      receipt.source_endpoint!==MDUndo_ENDPOINT ||
+      receipt.parser_version!==MDUndo_PARSER ||
+      receipt.original_content_type!=='text/html' ||
+      receipt.native_period_authority!=='unknown' ||
+      !positiveInteger(receipt.method_revision) ||
+      !Number.isInteger(receipt.observed_depth) ||
+      receipt.observed_depth<98 || receipt.observed_depth>100))
+    fail('charts2_scoring_mdundo_upload_unqualified');
   if(officialExport){
     const ending=receipt.provider_week_ending_date;
     const end=typeof ending==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ending)
@@ -75,7 +87,7 @@ function readReceipt(receipt){
      !UUID.test(receipt.id) ||
      receipt.market!=='KE'||
      (!officialExport&&(receipt.source_endpoint!==contract.first_party_endpoint||
-       receipt.capture_mode!=='service_original'||!positiveInteger(receipt.method_revision)))||
+       (!mdundoUpload&&receipt.capture_mode!=='service_original')||!positiveInteger(receipt.method_revision)))||
      receipt.original_bucket!=='charts2-evidence-private-v1'||
      !SHA.test(receipt.original_sha256)||
      !positiveInteger(receipt.original_byte_length)||
@@ -114,6 +126,9 @@ function readReceipt(receipt){
        (o.provider_track_id!=null &&
          (typeof o.provider_track_id!=='string'||!o.provider_track_id.trim())))
       fail('charts2_scoring_observation_unqualified');
+    if(mdundoUpload && (typeof o.title!=='string'||!o.title.trim()||
+        typeof o.artist!=='string'||!o.artist.trim()))
+      fail('charts2_scoring_mdundo_upload_rows_unqualified');
     if(officialExport){
       if(o.rank!==byRank.size+1||typeof o.provider_track_id!=='string'||
          !/^[A-Za-z0-9_-]{11}$/.test(o.provider_track_id)||exportIds.has(o.provider_track_id)||
