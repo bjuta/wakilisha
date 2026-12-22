@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { supabase } from "@/lib/supabase";
 import { useAdminUser } from "@/hooks/useAdminUser";
 import { WkSurface } from "@/components/design-system/primitives/Surface";
+import { RecordingResearchGrantsPanel } from "@/pages/admin/review/mizizi/RecordingResearchGrantsPanel";
+import { ChartRecordingFindings } from "./ChartRecordingFindings";
 import { WkCheckbox } from "@/components/design-system/primitives/Checkbox";
 import { WkDisclosure } from "@/components/design-system/primitives/Disclosure";
 import { AdminCollectionHeader } from "@/components/design-system/admin/AdminCollectionHeader";
@@ -90,14 +92,14 @@ function assertExactRelease(value:ExactRelease) {
   if(!value||!RELEASE_DIGEST.test(value.input_sha256)||!RELEASE_DIGEST.test(value.ranking_sha256)||!Array.isArray(value.ranking)||value.ranking.length!==100||new Set(value.ranking.map(row=>row.recording_id)).size!==100||value.ranking.some((row,i)=>row.position!==i+1||!RELEASE_UUID.test(row.recording_id)||row.recording?.recording_id!==row.recording_id||!fieldValue(row.recording,"title")||!fieldValue(row.recording,"artist_display"))||value.disclosure?.conflicts!==0||value.disclosure?.mathematical_completeness_claimed!==false||!Array.isArray(value.source_receipts)||value.source_receipts.length!==5)throw new Error("The exact reviewed edition could not be verified. No approval was sent.");
   return value;
 }
-const RESEARCH_APPROVAL="Run private research on these exact 100 Recordings; no publication or playback authority.";
+const RESEARCH_APPROVAL="Resume the existing private research request for these exact 100 Recordings.";
 type RecordingResearchRead={
   configured:boolean;transport:"not_requested"|"accepted"|"unconfirmed"|"queued";runId?:number|null;
   result:null|{latest:boolean;dispatchReserved:boolean;progress:null|{
     requestId:string;total:number;admitted:boolean;counts:Record<string,number>;lastDispatchAttemptAt:string|null;
   }};
 };
-function RecordingAdminResearch({editionId,rankingSha256,disabled}:{editionId:string;rankingSha256:string;disabled:boolean}){
+function RecordingAdminResearch({editionId,rankingSha256,recordings,disabled}:{editionId:string;rankingSha256:string;recordings:readonly {id:string;label:string}[];disabled:boolean}){
   const [view,setView]=useState<RecordingResearchRead|null>(null);
   const [consent,setConsent]=useState(false);
   const [pending,setPending]=useState(false);
@@ -143,7 +145,7 @@ function RecordingAdminResearch({editionId,rankingSha256,disabled}:{editionId:st
   const outstanding=!progress?.admitted||((counts.queued??0)+(counts.running??0)+(counts.retry_wait??0)>0);
   const cooldown=progress?.lastDispatchAttemptAt?Date.now()-Date.parse(progress.lastDispatchAttemptAt)<600000:false;
   return <section className="space-y-3 border-t border-wk-border pt-4">
-    <h3 className="text-[15px] font-semibold">MIZIZI Recording research</h3>
+    <h3 className="text-[18px] font-semibold">MIZIZI Recording research</h3>
     {view?.configured===false&&<p className="text-[13px] text-wk-warning">Research execution is not configured.</p>}
     {view?.configured&&view.result?.latest===false&&<p className="text-[13px] text-wk-text-muted">Only the current published edition can start research.</p>}
     {progress&&<>
@@ -153,17 +155,19 @@ function RecordingAdminResearch({editionId,rankingSha256,disabled}:{editionId:st
       </dl>}
       <p className="text-[12px] text-wk-text-muted">Job completion does not imply that every field was resolved or approved.</p>
     </>}
-    {view?.configured&&view.result?.latest&&outstanding&&<>
+    {progress&&view?.configured&&view.result?.latest&&outstanding&&<>
       <WkCheckbox checked={consent} onChange={setConsent}>{RESEARCH_APPROVAL}</WkCheckbox>
       <WkButton disabled={disabled||pending||!consent||cooldown} onClick={()=>void operate("start")}>{progress?"Resume research":"Run Research"}</WkButton>
       {cooldown&&<p className="text-[12px] text-wk-text-muted">A recent dispatch attempt is recorded. Check progress before retrying.</p>}
     </>}
     <div className="flex flex-wrap items-center gap-3">
       <WkButton variant="ghost" disabled={pending||disabled} onClick={()=>void operate("read")}>Refresh progress</WkButton>
-      <Link className="text-[13px] underline" to="/admin/review/mizizi">Review findings in MIZIZI</Link>
+      <Link className="text-[13px] underline" to="/admin/review/mizizi">Open central MIZIZI workspace</Link>
     </div>
     {notice&&<p role="status" className="text-[13px] text-wk-text-muted">{notice} {runId&&<a className="underline" href={"https://github.com/bjuta/wakilisha/actions/runs/"+runId} target="_blank" rel="noreferrer">Worker run</a>}</p>}
     {error&&<p role="alert" className="text-[13px] text-wk-warning">{error}</p>}
+    <RecordingResearchGrantsPanel disabled={disabled} chartScope={{editionId,rankingSha:rankingSha256,recordingIds:recordings.map(r=>r.id)}} />
+    <ChartRecordingFindings recordings={recordings} />
   </section>;
 }
 function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blocked:boolean;busy:string;canReview:boolean;canPublish:boolean;operate:(key:string,fn:()=>Promise<void>)=>Promise<void>}) {
@@ -267,7 +271,7 @@ function RecordingReleasePanel({blocked,busy,canReview,canPublish,operate}: {blo
       </>}
       {edition?.status==="draft"&&read.historical_snapshot!==true&&<><p className="text-[13px] text-wk-text-muted">Draft date: {edition.date}. {read.fresh?"Review the exact 100 recordings above. Publication makes this edition public.":stale}</p><WkCheckbox checked={consent==="publish"} onChange={v=>setConsent(v?"publish":null)}>I approve publishing this exact Kenya Top 100 edition on the stated edition date, with the disclosed uncertainty.</WkCheckbox><WkButton disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||read.fresh!==true||consent!=="publish"} onClick={()=>change("publish")}>Publish exact edition</WkButton></>}
       {edition?.status==="published"&&<><p className="text-[13px] text-wk-text-muted">This edition is published. Withdrawal hides it from public chart readers and preserves its recorded ranking. Withdrawal cannot be undone by republishing the same edition.</p><WkCheckbox checked={consent==="withdraw"} onChange={v=>setConsent(v?"withdraw":null)}>I approve withdrawing this exact Kenya Top 100 edition.</WkCheckbox><WkButton variant="ghost" disabled={disabled||!canPublish||read.release_controls_enabled!==true||read.publisher_authorized!==true||consent!=="withdraw"} onClick={()=>change("withdraw")}>Withdraw exact edition</WkButton></>}
-      {edition?.status==="published"&&canReview&&read.freeze&&<RecordingAdminResearch key={edition.id+read.freeze.ranking_sha256} editionId={edition.id} rankingSha256={read.freeze.ranking_sha256} disabled={disabled}/>}
+      {edition?.status==="published"&&canReview&&read.freeze&&<RecordingAdminResearch key={edition.id+read.freeze.ranking_sha256} editionId={edition.id} rankingSha256={read.freeze.ranking_sha256} recordings={read.freeze.ranking.map(row=>({id:row.recording_id,label:[fieldValue(row.recording,"title"),fieldValue(row.recording,"artist_display")].filter(Boolean).join(" — ")||row.recording_id}))} disabled={disabled}/>}
       {edition?.status==="withdrawn"&&<p className="text-[13px] text-wk-text-muted">This edition was withdrawn. Its immutable ranking is retained. Prepare a subsequent qualified edition to recover public operation.</p>}
     </WkSurface>}
   </section>;
