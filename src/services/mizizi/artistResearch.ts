@@ -23,8 +23,8 @@ function chunks<T>(items: T[], size = 100): T[][] {
 
 export async function loadArtistResearch(artistId: string, artistName: string) {
   // All IDs come from active Registry credits. No title matching for chart identity.
-  const credits = await pages<{ id: string; track_id: string | null }>((from, to) =>
-    supabase.from("registry_track_artists").select("id,track_id").eq("artist_id", artistId)
+  const credits = await pages<{ id: string; track_id: string | null; is_primary: boolean; is_featured: boolean }>((from, to) =>
+    supabase.from("registry_track_artists").select("id,track_id,is_primary,is_featured").eq("artist_id", artistId)
       .eq("status", "active").order("id").range(from, to));
   const ids = [...new Set(credits.flatMap(c => c.track_id ? [c.track_id] : []))];
   const tracks: Array<{ id: string; title: string; slug: string }> = [];
@@ -54,10 +54,20 @@ export async function loadArtistResearch(artistId: string, artistName: string) {
     supabase.from("wk_article_publication_snapshots")
       .select("article_id,slug,title,excerpt,content_html,published_at")
       .eq("is_active", true).eq("wp_status", "publish").order("id").range(from, to));
+  const aliases = await pages<{ id: string; alias_display_name: string | null }>((from, to) =>
+    supabase.from("registry_artist_aliases").select("id,alias_display_name").eq("canonical_artist_id", artistId)
+      .eq("status", "active").order("id").range(from, to));
+  const primary = new Set(credits.filter(c => c.is_primary && c.track_id).map(c => c.track_id));
+  const featured = new Set(credits.filter(c => c.is_featured && c.track_id).map(c => c.track_id));
   const byId = new Map(tracks.map(t => [t.id, t]));
   const ranked = rankChartTracks(observations).flatMap(r => {
     const track = byId.get(r.trackId);
     return track ? [{ ...r, title: track.title, slug: track.slug }] : [];
   });
-  return { ranked, articles: findArticleLeads(artistName, articles), scannedArticles: articles.length };
+  return {
+    ranked: ranked.filter(t => primary.has(t.trackId)),
+    appearances: ranked.filter(t => featured.has(t.trackId) && !primary.has(t.trackId)),
+    articles: findArticleLeads(artistName, articles, aliases.flatMap(a => a.alias_display_name ? [a.alias_display_name] : [])),
+    scannedArticles: articles.length,
+  };
 }
