@@ -315,6 +315,13 @@ export const MDUndo_MARKERS = Object.freeze([
   "MDUNDO_CANDIDATE_LEDGER=321","MDUNDO_TYPES_UNCHANGED=PASS",
   "MDUNDO_RECEIPT_CONTRACT=PASS","MDUNDO_FOCUSED_TESTS=PASS","MDUNDO_LOCAL_CLEANUP=PASS",
 ]);
+export const RECORDING_ENRICHMENT_MODE = "recording_enrichment_disposable_ci_v1";
+const RECORDING_ENRICHMENT_MIGRATION = "supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql";
+const RECORDING_ENRICHMENT_SHA = "731997d0fd89c984f980525ca4ab320c6475f0f5280bdbebf3faa2037ab7ac56";
+const RECORDING_ENRICHMENT_WORKFLOW = ".github/workflows/mizizi-recording-enrichment.yml";
+export const RECORDING_ENRICHMENT_MARKERS = Object.freeze([
+  "MIZIZI_ENRICHMENT_BOUNDARIES=PASS","MIZIZI_ENRICHMENT_REPLAY=PASS","MIZIZI_ENRICHMENT_CLEANUP=PASS",
+]);
 export const RECORDING_GRANTS_MODE = "recording_research_grants_disposable_ci_v1";
 const RECORDING_GRANTS_MIGRATION = "supabase/migrations/20261221200014_mizizi_recording_research_grants_v1.sql";
 const RECORDING_GRANTS_SHA = "37c0da88fb3762b86b12ca80b1f29452e13743256d6066d125cffcfddd68d4ec";
@@ -384,7 +391,7 @@ function git(args,{allowFailure=false}={}) {
   return {status:r.status,stdout:r.stdout??""};
 }
 export function isDisposableCiReplayProof(proof){
-  return proof?.proof_mode===MDUndo_MODE ||
+  return proof?.proof_mode===RECORDING_ENRICHMENT_MODE || proof?.proof_mode===MDUndo_MODE ||
     proof?.proof_mode===RECORDING_GRANTS_MODE ||
     proof?.proof_mode===RECORDING_DISCOGRAPHY_MODE ||
     proof?.proof_mode===RECORDING_DURATION_MODE ||
@@ -564,6 +571,18 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_baseline_types_sha256!==MDUndo_TYPES ||
       proof?.generated_candidate_types_sha256!==MDUndo_TYPES || proof?.schema_types_sha256!==MDUndo_TYPES))
     e.push("Mdundo exact ledger, types or verifier binding missing");
+  const isRecordingEnrichment=proof?.proof_mode===RECORDING_ENRICHMENT_MODE;
+  if(isRecordingEnrichment!==(migrationFile===RECORDING_ENRICHMENT_MIGRATION))
+    e.push("Recording enrichment requires its exact migration replay proof");
+  if(isRecordingEnrichment && (proof?.migration_sha256!==RECORDING_ENRICHMENT_SHA ||
+      proof?.migration_version!=="20261222124949" || proof?.baseline_migration_count!==321 ||
+      proof?.schema_migration_count!==322 || proof?.schema_migration_head!=="20261222124949" ||
+      proof?.verifier_file!=="scripts/acceptance/verify-mizizi-recording-automatic-enrichment-v1.sql" ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") || !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256!==RECORDING_GRANTS_TYPES ||
+      proof?.generated_candidate_types_sha256!==RECORDING_GRANTS_TYPES ||
+      proof?.schema_types_sha256!==RECORDING_GRANTS_TYPES))
+    e.push("Recording enrichment exact ledger, schema and verifier binding missing");
   const isRecordingGrants=proof?.proof_mode===RECORDING_GRANTS_MODE;
   if(isRecordingGrants!==(migrationFile===RECORDING_GRANTS_MIGRATION))
     e.push("Recording grants require their exact migration replay proof");
@@ -650,8 +669,8 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording source classes exact ledger, public type parity or verifier binding missing");
-  const expectedWorkflow = isMdundo ? MDUndo_WORKFLOW : (isRecordingGrants || isRecordingDiscography || isRecordingDuration || isRecordingAnchor || isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isMdundo ? MDUndo_MARKERS : isRecordingGrants ? RECORDING_GRANTS_MARKERS : isRecordingDiscography ? RECORDING_DISCOGRAPHY_MARKERS : isRecordingDuration ? RECORDING_DURATION_MARKERS : isRecordingAnchor ? RECORDING_CHART_ANCHORED_MARKERS : isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const expectedWorkflow = isRecordingEnrichment ? "MIZIZI Recording Enrichment Replay" : isMdundo ? MDUndo_WORKFLOW : (isRecordingGrants || isRecordingDiscography || isRecordingDuration || isRecordingAnchor || isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingEnrichment ? RECORDING_ENRICHMENT_MARKERS : isMdundo ? MDUndo_MARKERS : isRecordingGrants ? RECORDING_GRANTS_MARKERS : isRecordingDiscography ? RECORDING_DISCOGRAPHY_MARKERS : isRecordingDuration ? RECORDING_DURATION_MARKERS : isRecordingAnchor ? RECORDING_CHART_ANCHORED_MARKERS : isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -718,22 +737,23 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingWorker=proof.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
     const recordingClasses=proof.proof_mode===RECORDING_CLASSES_CI_REPLAY_PROOF_MODE;
     const mdundo=proof.proof_mode===MDUndo_MODE;
+    const recordingEnrichment=proof.proof_mode===RECORDING_ENRICHMENT_MODE;
     const recordingGrants=proof.proof_mode===RECORDING_GRANTS_MODE;
     const recordingDiscography=proof.proof_mode===RECORDING_DISCOGRAPHY_MODE;
     const recordingDuration=proof.proof_mode===RECORDING_DURATION_MODE;
     const recordingAnchor=proof.proof_mode===RECORDING_CHART_ANCHORED_MODE;
     const recordingLifecycle=proof.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE;
     const recordingPermissionRemoval=proof.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE;
-    if(mdundo || recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    if(mdundo || recordingEnrichment || recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingEnrichment ? "A\t"+RECORDING_ENRICHMENT_MIGRATION : mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
       if(baselineTypes.status!==0 || (mdundo ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingEngine || recordingAdmin) ? baselineTypes.stdout.trim()===typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
         errors.push("Recording research committed public types do not match the required schema transition");
-      for(const [file,blob] of [[mdundo ? MDUndo_WORKFLOW_FILE : RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
-        [mdundo || recordingGrants ? proof.verifier_file : RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
+      for(const [file,blob] of [[recordingEnrichment ? RECORDING_ENRICHMENT_WORKFLOW : mdundo ? MDUndo_WORKFLOW_FILE : RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
+        [mdundo || recordingEnrichment || recordingGrants ? proof.verifier_file : RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
         const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
         const now=git(["hash-object",file],{allowFailure:true});
         if(then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || now.stdout.trim()!==blob)
@@ -782,4 +802,5 @@ export function validateDisposableCiReplayRepositoryState({
     errors.push("disposable CI schema seal does not match clean replay candidate, base, and current schema");
   return errors;
 }
+
 

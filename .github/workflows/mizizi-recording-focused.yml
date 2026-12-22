@@ -158,6 +158,8 @@ jobs:
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
           # Later independent migrations are verified by their own replay workflow.
+          ENRICH_M="supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql"
+          if test -f "$ENRICH_M"; then mv "$ENRICH_M" "$CAPTURE/enrichment.sql"; fi
           MDUndo_M="supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql"
           if test -f "$MDUndo_M"; then mv "$MDUndo_M" "$CAPTURE/mdundo.sql"; fi
           test -f "$M"
@@ -174,7 +176,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -369,5 +371,6 @@ jobs:
           supabase stop --no-backup
           test -z "$(docker ps -a --format '{{.Names}}' | grep -E '^supabase_db_' || true)"
           echo "WK_RECORDING_LOCAL_CLEANUP=PASS"
+
 
 
