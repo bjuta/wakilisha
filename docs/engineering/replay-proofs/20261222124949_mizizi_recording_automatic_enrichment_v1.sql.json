@@ -2,15 +2,15 @@
   "proof_mode": "recording_enrichment_disposable_ci_v1",
   "migration_file": "supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql",
   "migration_version": "20261222124949",
-  "migration_sha256": "dab88e0cdccba901f600de14f3f6b3b63da2cba658e949af7a037e41e4f5a264",
+  "migration_sha256": "731997d0fd89c984f980525ca4ab320c6475f0f5280bdbebf3faa2037ab7ac56",
   "base_main_sha": "dda795f1bbdc1fec3e3b16562aba0242034abb37",
-  "replay_candidate_head_sha": "44e4e87d0f1ca7a7e96c926ddd7574bfc0390cd7",
+  "replay_candidate_head_sha": "5ab6a127a10f775b8f2ebd9415067374543db9a2",
   "replay_environment": "supabase-local-unlinked",
   "hosted_preview_used": false,
   "production_mutation": false,
   "workflow_name": "MIZIZI Recording Enrichment Replay",
-  "workflow_run_id": 51066792562,
-  "workflow_run_url": "https://github.com/bjuta/wakilisha/actions/runs/51066792562",
+  "workflow_run_id": 51068981843,
+  "workflow_run_url": "https://github.com/bjuta/wakilisha/actions/runs/51068981843",
   "workflow_conclusion": "success",
   "workflow_event": "pull_request",
   "baseline_migration_count": 321,
@@ -31,5 +31,5 @@
     "MIZIZI_ENRICHMENT_REPLAY=PASS",
     "MIZIZI_ENRICHMENT_CLEANUP=PASS"
   ],
-  "verified_at": "2026-12-22T13:17:05Z"
+  "verified_at": "2026-12-22T13:28:21Z"
 }
