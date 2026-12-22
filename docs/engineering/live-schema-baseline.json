@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-21T18:31:09Z",
-  "typesSha256": "cabe03a53b5d85d0ba43285d1c1b326b821d976ed2497a1db970c5367c3a90e6",
+  "generatedAt": "2026-12-22T07:20:10Z",
+  "typesSha256": "239d9d17f8b3993e0949e91d6943f02ccd29741fc991d53454038faa99bf9ff2",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 319,
-  "latestMigration": "20261221182411_mizizi_recording_discography_read_v1.sql",
+  "migrationCount": 320,
+  "latestMigration": "20261221200014_mizizi_recording_research_grants_v1.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "46dbd9a69f09ea0d81c6f2f127f2ecd76238e05e",
-    "replayCandidateHeadSha": "992adb5b525a67321ff6374a96d9840b5583e47c",
-    "workflowRunId": 50869452484,
-    "migrationHead": "20261221182411"
+    "baseMainSha": "3812c64a89e8d403f5eb9fa03bdce2cffcc81b02",
+    "replayCandidateHeadSha": "e757c587a8174b6dc89ca415f8a7dd3173ef4a0d",
+    "workflowRunId": 50999325746,
+    "migrationHead": "20261221200014"
   }
 }
