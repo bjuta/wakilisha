@@ -4,7 +4,7 @@ import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
 import {
  RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
- startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,type ResearchArtistMatch,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
+ startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,findResearchArtwork,reviewResearchArtwork,type ResearchArtworkAsset,type ResearchArtistMatch,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
 } from "@/services/miziziRecordingResearchGrants";
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
@@ -37,6 +37,20 @@ export function RecordingResearchGrantsPanel(){
  const [profileFields,setProfileFields]=useState<string[]>([]);
  const [profileReason,setProfileReason]=useState("");
  const [profileArtist,setProfileArtist]=useState("");
+ const [artworkEvidence,setArtworkEvidence]=useState<string|null>(null);
+ const [artworkAssets,setArtworkAssets]=useState<ResearchArtworkAsset[]>([]);
+ const [artworkAsset,setArtworkAsset]=useState("");
+ const [artworkReason,setArtworkReason]=useState("");
+ const [artworkSearch,setArtworkSearch]=useState<"idle"|"loading"|"ready"|"error">("idle");
+ useEffect(()=>{
+  const url=evidence?.find(e=>e.evidenceId===artworkEvidence)?.fields.artworkRef;
+  setArtworkAssets([]);setArtworkAsset("");
+  if(typeof url!=="string"){setArtworkSearch("idle");return;}
+  let live=true;setArtworkSearch("loading");
+  void findResearchArtwork(url).then(rows=>{if(live){setArtworkAssets(rows);setArtworkSearch("ready");}},
+   ()=>{if(live)setArtworkSearch("error");});
+  return ()=>{live=false;};
+ },[artworkEvidence,evidence]);
  const [artistMatches,setArtistMatches]=useState<ResearchArtistMatch[]>([]);
  const [artistSearchState,setArtistSearchState]=useState<"idle"|"loading"|"ready"|"error">("idle");
  useEffect(()=>{
@@ -188,6 +202,27 @@ export function RecordingResearchGrantsPanel(){
                  await admitResearchProviderLink(g.id,t.recordingId,e.evidenceId,reviewReason);
                  setReviewEvidence(null);setReviewReason("");
                 },"Registry provider link verified.")}>Confirm and admit link</WkButton>
+               </span>}
+              </>}
+              {d==="artwork"&&g.state==="active"&&g.dimensions.includes("registry")&&e.registryTrackId&&
+               e.standing==="candidate"&&typeof e.fields.artworkRef==="string"&&<>
+               <WkButton variant="soft" className="wk-button-sm" disabled={busy} onClick={()=>{
+                setArtworkEvidence(artworkEvidence===e.evidenceId?null:e.evidenceId);setArtworkReason("");
+               }}>Review existing artwork binding</WkButton>
+               {artworkEvidence===e.evidenceId&&<span className="block space-y-2">
+                <span>Only an independently cleared asset matching the retained Track artwork can be bound.</span>
+                <select className={fieldClass} value={artworkAsset} onChange={v=>setArtworkAsset(v.target.value)}>
+                 <option value="">{artworkSearch==="loading"?"Searching…":"Select cleared asset"}</option>
+                 {artworkAssets.map(a=><option key={a.id} value={a.id}>{a.slug} · {a.rights_status} · {a.country_code}</option>)}
+                </select>
+                {artworkSearch==="error"&&<span role="alert">Asset search could not be verified.</span>}
+                {artworkSearch==="ready"&&!artworkAssets.length&&<span>No matching cleared asset.</span>}
+                <label className="block">Independent rights review reason<textarea className={fieldClass} value={artworkReason}
+                 maxLength={1000} onChange={v=>setArtworkReason(v.target.value)}/></label>
+                <WkButton disabled={busy||!artworkAsset||artworkReason.trim().length<12} onClick={()=>void act(async()=>{
+                 await reviewResearchArtwork(g.id,t.recordingId,e.evidenceId,artworkAsset,artworkReason);
+                 setArtworkEvidence(null);setArtworkReason("");
+                },"Existing artwork binding verified.")}>Confirm binding</WkButton>
                </span>}
               </>}
               {d==="registry"&&g.state==="active"&&g.dimensions.includes("registry")&&e.registryTrackId&&

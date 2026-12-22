@@ -43,3 +43,17 @@ export type ResearchArtistMatch={artist_id:string;display_name:string;artist_slu
 export const searchResearchArtists=(name:string)=>rpc<ResearchArtistMatch[]>("admin_search_registry_artists",{
  p_query:name.slice(0,100),p_limit:20
 });
+
+export type ResearchArtworkAsset={id:string;slug:string;rights_status:string;country_code:string|null};
+export async function findResearchArtwork(url:string):Promise<ResearchArtworkAsset[]>{
+ const {data,error}=await supabase.from("registry_media_assets")
+  .select("id,slug,rights_status,country_code").eq("url",url).eq("status","active")
+  .eq("media_kind","image").eq("asset_purpose","track_artwork").eq("country_code","KE")
+  .in("rights_status",["owned","licensed","public_domain"]).limit(5);
+ if(error)throw new Error(error.message);
+ return data??[];
+}
+export const reviewResearchArtwork=(grant:string,recording:string,evidence:string,asset:string,reason:string)=>
+ rpc<unknown>("admin_review_mizizi_recording_artwork_v1",{
+  p_grant:grant,p_recording:recording,p_evidence:evidence,p_asset:asset,p_reason:reason.trim()
+ });

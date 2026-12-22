@@ -1061,4 +1061,87 @@ revoke all on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid
  from public,anon,authenticated,service_role;
 grant execute on function public.admin_review_mizizi_recording_profile_v1(uuid,uuid,uuid,text[],text,uuid) to authenticated;
 
+-- Bind only an already retained artwork URL to an independently cleared
+-- existing asset. Research cannot create an asset or publish a new URL.
+create table mizizi_private.recording_research_artwork_reviews_v1 (
+ grant_id uuid not null references mizizi_private.recording_research_grants_v1(id),
+ evidence_id uuid not null references platform_private.registry_evidence_assertions(id),
+ track_id uuid not null references public.registry_tracks(id),
+ asset_id uuid not null references public.registry_media_assets(id),
+ reviewed_by uuid not null references auth.users(id),
+ reason text not null,
+ receipt jsonb not null,
+ reviewed_at timestamptz not null default clock_timestamp(),
+ primary key(grant_id,evidence_id,track_id,asset_id)
+);
+alter table mizizi_private.recording_research_artwork_reviews_v1 enable row level security;
+revoke all on mizizi_private.recording_research_artwork_reviews_v1
+ from public,anon,authenticated,service_role,mizizi_executor,mizizi_worker_a,mizizi_worker_b;
+create function public.admin_review_mizizi_recording_artwork_v1(
+ p_grant uuid,p_recording uuid,p_evidence uuid,p_asset uuid,p_reason text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare actor uuid; g mizizi_private.recording_research_grants_v1%rowtype;
+ d platform_private.charts2_recording_determination_events_v1%rowtype;
+ t public.registry_tracks%rowtype; a public.registry_media_assets%rowtype;
+ e platform_private.registry_evidence_assertions%rowtype; j record; s jsonb; r jsonb;
+begin
+ actor:=mizizi_private.assert_headquarters_operator_v1('steward');
+ if not coalesce(public.current_user_has_capability('manage_registry'),false)
+ then raise exception 'Registry management permission required' using errcode='42501'; end if;
+ if p_reason is null or length(btrim(p_reason)) not between 12 and 1000 or p_asset is null
+ then raise exception 'An asset and review reason are required' using errcode='22023'; end if;
+ select * into strict g from mizizi_private.recording_research_grants_v1 where id=p_grant for share;
+ if not mizizi_private.recording_research_grant_active_v1(g.id)
+  or not ('registry'=any(g.dimensions)) or not ('artwork'=any(g.dimensions))
+  or not exists(select 1 from jsonb_array_elements(g.targets) x where x->>'recordingId'=p_recording::text)
+ then raise exception 'Active artwork and Registry grant required' using errcode='42501'; end if;
+ select * into d from platform_private.charts2_current_determinations_v1() x
+  where x.recording_id=p_recording and x.state='confirmed';
+ if not found or not mizizi_private.recording_research_grant_reason_v1(
+   'charts.recording.research:'||d.id||':'||d.revision||':'||g.policy_sha||':'||g.id,p_recording,d.id,d.revision)
+ then raise exception 'Recording determination changed' using errcode='55000'; end if;
+ select * into t from public.registry_tracks where id=d.canonical_track_id and status='active' for update;
+ if not found then raise exception 'Active canonical Track required' using errcode='55000'; end if;
+ select c.id as case_id,c.workspace_id,c.revision into j
+ from mizizi_private.recording_research_grant_jobs_v1 b
+ join platform_private.jobs q on q.id=b.job_id and q.status='succeeded'
+ join mizizi_private.cases c on c.id=q.resource_id and c.subject_id=b.recording_id
+ where b.grant_id=g.id and b.recording_id=p_recording;
+ if not found then raise exception 'Completed scoped research required' using errcode='55000'; end if;
+ s:=jsonb_build_object('recordingId',p_recording,'caseId',j.case_id,'workspaceId',j.workspace_id,
+  'caseRevision',j.revision,'determinationEventId',d.id,'determinationRevision',d.revision,'policySha',g.policy_sha);
+ select * into e from mizizi_private.recording_research_receipts_v1(s) x
+  where x.id=p_evidence and x.claim_key='registry.recording.research'
+   and x.recorded_by_principal_key='system:mizizi' and x.source_kind='provider_api'
+   and x.claim_payload->>'standing'='candidate' and x.claim_payload->>'case_revision'=j.revision::text;
+ if not found or not mizizi_private.recording_research_media_ref_v1(
+  e.claim_payload->>'provider','artworkRef',e.claim_payload#>>'{observation,artworkRef}')
+ then raise exception 'Current artwork evidence required' using errcode='42501'; end if;
+ if not exists(select 1 from public.registry_track_provider_links l where l.track_id=t.id
+  and l.provider_key=e.claim_payload->>'provider' and l.provider_track_id=e.claim_payload->>'provider_object_id'
+  and l.match_status='matched' and (l.storefront is null or lower(l.storefront)='ke'))
+ then raise exception 'Review the provider link first' using errcode='55000'; end if;
+ select * into a from public.registry_media_assets where id=p_asset for share;
+ if not found or a.status<>'active' or a.media_kind<>'image'
+  or a.asset_purpose is distinct from 'track_artwork' or a.rights_status not in ('owned','licensed','public_domain')
+  or a.country_code is distinct from 'KE'
+  or a.url is distinct from e.claim_payload#>>'{observation,artworkRef}'
+  or t.artwork_url is distinct from a.url
+ then raise exception 'Independently cleared, matching retained artwork required' using errcode='23514'; end if;
+ select v.receipt into r from mizizi_private.recording_research_artwork_reviews_v1 v
+  where v.grant_id=g.id and v.evidence_id=e.id and v.track_id=t.id and v.asset_id=a.id;
+ if found then return r; end if;
+ r:=public.admin_admit_registry_track_media_asset_candidate_v1(t.id,a.id);
+ if r#>>'{_authority,verified}' is distinct from 'true'
+ then raise exception 'Artwork binding verification failed' using errcode='23514'; end if;
+ insert into mizizi_private.recording_research_artwork_reviews_v1
+  (grant_id,evidence_id,track_id,asset_id,reviewed_by,reason,receipt)
+ values(g.id,e.id,t.id,a.id,actor,btrim(p_reason),
+  jsonb_build_object('_authority',r->'_authority','trackId',t.id,'assetId',a.id));
+ return jsonb_build_object('_authority',r->'_authority','trackId',t.id,'assetId',a.id);
+end $$;
+revoke all on function public.admin_review_mizizi_recording_artwork_v1(uuid,uuid,uuid,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.admin_review_mizizi_recording_artwork_v1(uuid,uuid,uuid,uuid,text) to authenticated;
+
 commit;

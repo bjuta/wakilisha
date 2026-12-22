@@ -8099,6 +8099,9 @@ isOneToOne: false
 "admin_resolve_chart_artist_alias":
 { Args: { "p_alias_display_name"?: string,"p_alias_slug": string,"p_apply_to_existing"?: boolean,"p_canonical_artist_id": string }; Returns: Json
                            },
+"admin_review_mizizi_recording_artwork_v1":
+{ Args: { "p_asset": string,"p_evidence": string,"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
+                           },
 "admin_review_mizizi_recording_profile_v1":
 { Args: { "p_artist"?: string,"p_evidence": string,"p_fields": (string)[],"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
                            },

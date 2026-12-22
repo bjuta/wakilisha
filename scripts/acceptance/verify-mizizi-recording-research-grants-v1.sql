@@ -62,8 +62,11 @@ insert into public.registry_artists(id,slug,display_name,normalized_name,status)
  values('8bc41000-0000-4000-8000-000000000010','mizizi-fixture-artist','Fixture Artist','fixture artist','active');
 insert into public.registry_releases(id,slug,title,normalized_title,status)
  values('8bc41000-0000-4000-8000-000000000009','mizizi-grant-fixture-release','Fixture Album','fixture album','active');
-insert into public.registry_tracks(id,slug,title,normalized_title,status,release_id)
- values('8bc41000-0000-4000-8000-000000000008','mizizi-grant-fixture-track','Grant fixture','grant fixture','active','8bc41000-0000-4000-8000-000000000009');
+insert into public.registry_media_assets(id,slug,url,media_kind,status,asset_purpose,rights_status,country_code)
+ values('8bc41000-0000-4000-8000-000000000011','mizizi-fixture-artwork',
+  'https://is1-ssl.mzstatic.com/fixture.jpg','image','active','track_artwork','licensed','KE');
+insert into public.registry_tracks(id,slug,title,normalized_title,status,release_id,artwork_url)
+ values('8bc41000-0000-4000-8000-000000000008','mizizi-grant-fixture-track','Grant fixture','grant fixture','active','8bc41000-0000-4000-8000-000000000009','https://is1-ssl.mzstatic.com/fixture.jpg');
 insert into platform_private.charts2_recording_determination_events_v1
  (id,recording_id,revision,previous_event_id,request_id,request_sha256,actor_id,canonical_track_id,
   state,appearances,assertions,review_note,evidence_url)
@@ -153,7 +156,7 @@ end $test$;
 set local role authenticated;
 select public.admin_approve_mizizi_recording_research_grant_v1(
  'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
- array['identity','registry','release','credits'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ array['identity','registry','release','credits','artwork'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
  now()+interval '1 hour','Disposable provider review verification') as grant_two
 \gset
 select public.admin_start_mizizi_recording_research_grant_v1(:'grant_two'::uuid);
@@ -170,7 +173,7 @@ begin
  perform mizizi_private.reserve_recording_research_requests_v1(job,'fixture-worker-two',1);
  eid:=mizizi_private.record_recording_research_observation_v1(job,'fixture-worker-two','apple_music',
   '99999999999999','https://music.apple.com/ke/song/99999999999999',repeat('b',64),
-  '{"title":"Grant fixture","artist":"Fixture Artist","releaseTitle":"Fixture Album","releaseDate":"2020-01-02","trackNumber":2}'::jsonb,'candidate');
+  '{"title":"Grant fixture","artist":"Fixture Artist","releaseTitle":"Fixture Album","releaseDate":"2020-01-02","trackNumber":2,"artworkAvailable":true,"artworkRef":"https://is1-ssl.mzstatic.com/fixture.jpg"}'::jsonb,'candidate');
  sid:=(cohort->0->>'caseId')::uuid;
  completed:=public.mizizi_complete_recording_research_job_v1(job,'fixture-worker-two',
   jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',sid,
@@ -184,6 +187,9 @@ select public.admin_admit_mizizi_recording_provider_link_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
  'Disposable independently reviewed provider match');
 select set_config('wk.review_grant',:'grant_two',true);
+select public.admin_review_mizizi_recording_artwork_v1(:'grant_two'::uuid,
+ '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
+ '8bc41000-0000-4000-8000-000000000011','Disposable independently cleared artwork verification');
 select public.admin_review_mizizi_recording_profile_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
  array['releaseTitle','releaseDate','trackNumber','primaryArtist'],'Disposable reviewed profile verification','8bc41000-0000-4000-8000-000000000010');
@@ -196,6 +202,9 @@ begin
    and release_date='2020-01-02' and release_date_precision='day')
   or not exists(select 1 from public.registry_tracks where id='8bc41000-0000-4000-8000-000000000008' and track_number=2)
  then raise exception 'Reviewed profile was not applied'; end if;
+ if not exists(select 1 from public.registry_tracks where id='8bc41000-0000-4000-8000-000000000008'
+  and artwork_image_id='8bc41000-0000-4000-8000-000000000011')
+ then raise exception 'Reviewed artwork binding missing'; end if;
  if not exists(select 1 from public.registry_track_artists where track_id='8bc41000-0000-4000-8000-000000000008'
   and artist_id='8bc41000-0000-4000-8000-000000000010' and role='primary_artist' and status='active')
  then raise exception 'Reviewed primary credit was not applied'; end if;
