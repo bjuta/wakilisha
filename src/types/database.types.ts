@@ -7799,6 +7799,9 @@ isOneToOne: false
 "admin_activate_registry_track_intake_v1":
 { Args: { "p_suggestion_id": string }; Returns: Json
                            },
+"admin_review_mizizi_recording_profile_v1":
+{ Args: { "p_artist"?: string,"p_evidence": string,"p_fields": string[],"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
+                           },
 "admin_admit_mizizi_recording_provider_link_v1":
 { Args: { "p_evidence": string,"p_grant": string,"p_reason": string,"p_recording": string }; Returns: Json
                            },

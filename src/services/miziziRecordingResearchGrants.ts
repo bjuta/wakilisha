@@ -33,3 +33,8 @@ export const admitResearchProviderLink=(grant:string,recording:string,evidence:s
  rpc<unknown>("admin_admit_mizizi_recording_provider_link_v1",{
   p_grant:grant,p_recording:recording,p_evidence:evidence,p_reason:reason.trim()
  });
+
+export const reviewResearchProfile=(grant:string,recording:string,evidence:string,fields:string[],reason:string,artist:string|null)=>
+ rpc<unknown>("admin_review_mizizi_recording_profile_v1",{
+  p_grant:grant,p_recording:recording,p_evidence:evidence,p_fields:fields,p_reason:reason.trim(),p_artist:artist
+ });

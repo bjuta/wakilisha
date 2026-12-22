@@ -4,7 +4,7 @@ import {WkButton} from "@/components/design-system/primitives/Button";
 import {WkSurface} from "@/components/design-system/primitives/Surface";
 import {
  RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
- startResearchGrant,revokeResearchGrant,admitResearchProviderLink,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
+ startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
 } from "@/services/miziziRecordingResearchGrants";
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
@@ -33,6 +33,10 @@ export function RecordingResearchGrantsPanel(){
  const [evidenceError,setEvidenceError]=useState(false);
  const [reviewEvidence,setReviewEvidence]=useState<string|null>(null);
  const [reviewReason,setReviewReason]=useState("");
+ const [profileEvidence,setProfileEvidence]=useState<string|null>(null);
+ const [profileFields,setProfileFields]=useState<string[]>([]);
+ const [profileReason,setProfileReason]=useState("");
+ const [profileArtist,setProfileArtist]=useState("");
  useEffect(()=>{
   if(!evidenceCase)return;
   let live=true;setEvidence(null);setEvidenceError(false);
@@ -171,6 +175,34 @@ export function RecordingResearchGrantsPanel(){
                  await admitResearchProviderLink(g.id,t.recordingId,e.evidenceId,reviewReason);
                  setReviewEvidence(null);setReviewReason("");
                 },"Registry provider link verified.")}>Confirm and admit link</WkButton>
+               </span>}
+              </>}
+              {d==="registry"&&g.state==="active"&&g.dimensions.includes("registry")&&e.registryTrackId&&
+               e.standing==="candidate"&&["apple_music","spotify","musicbrainz"].includes(e.provider)&&<>
+               <WkButton variant="soft" className="wk-button-sm" disabled={busy} onClick={()=>{
+                setProfileEvidence(profileEvidence===e.evidenceId?null:e.evidenceId);
+                setProfileFields([]);setProfileReason("");setProfileArtist("");
+               }}>Review Registry fields</WkButton>
+               {profileEvidence===e.evidenceId&&<span className="block space-y-2">
+                <span>Confirm the provider link first. Select only verified fields for Track {e.registryTrackId}.</span>
+                {([["durationMs","duration"],["releaseTitle","release"],["releaseDate","release"],
+                  ["releaseUpc","release"],["trackNumber","release"],["discNumber","release"],["primaryArtist","credits"]] as const)
+                 .filter(([field,dim])=>g.dimensions.includes(dim)&&(field==="primaryArtist"?"artist" in e.fields:field in e.fields))
+                 .map(([field])=><label key={field} className="block">
+                  <input type="checkbox" checked={profileFields.includes(field)} onChange={()=>setProfileFields(old=>
+                   old.includes(field)?old.filter(x=>x!==field):[...old,field])}/> {field} · {String(e.fields[field==="primaryArtist"?"artist":field])}
+                 </label>)}
+                {profileFields.includes("primaryArtist")&&<label className="block">Existing Registry Artist ID
+                 <input className={fieldClass} value={profileArtist} onChange={v=>setProfileArtist(v.target.value.trim())}/></label>}
+                <label className="block">Review reason<textarea className={fieldClass} value={profileReason}
+                 maxLength={1000} onChange={v=>setProfileReason(v.target.value)}/></label>
+                <WkButton disabled={busy||!profileFields.length||profileReason.trim().length<12||
+                 (profileFields.includes("primaryArtist")&&!/^[0-9a-f-]{36}$/i.test(profileArtist))}
+                 onClick={()=>void act(async()=>{
+                  await reviewResearchProfile(g.id,t.recordingId,e.evidenceId,profileFields,profileReason,
+                   profileFields.includes("primaryArtist")?profileArtist:null);
+                  setProfileEvidence(null);setProfileFields([]);setProfileReason("");setProfileArtist("");
+                 },"Reviewed Registry fields verified.")}>Confirm selected fields</WkButton>
                </span>}
               </>}</p>)}
            </div>;
