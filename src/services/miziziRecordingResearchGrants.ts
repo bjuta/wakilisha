@@ -5,8 +5,9 @@ export const RECORDING_DIMENSIONS = ["identity","isrc","registry","release","dur
 export type RecordingDimension = typeof RECORDING_DIMENSIONS[number];
 export type ResearchEdition = {editionId:string;date:string;rankingSha:string};
 export type ResearchTarget = {recordingId:string;determinationEventId:string;determinationRevision:number;title:string|null;artist:string|null};
-export type DimensionOutcome = {discovered:number;automaticallyApplied:number;awaitingReview:number;conflicting:number;unavailable:number};
-export type ResearchKnowledgeResult = {isrc:number;duration:number;enrichmentDecisions?:number;outcomes?:Partial<Record<RecordingDimension,DimensionOutcome>>};
+export type DimensionOutcome = {discovered:number;automaticallyApplied:number;awaitingReview:number;conflicting:number;unavailable:number;registrySatisfied?:number};
+export type RegistryReconciliation = {recordingId:string;determinationEventId:string;determinationRevision:number;lookupStatus:string;boundTrackId:string|null;matchedTrackId:string|null;candidateCount:number;collisionCount:number;dimensions:Partial<Record<RecordingDimension,{status:string;reason:string}>>};
+export type ResearchKnowledgeResult = {isrc:number;historicalIsrc?:number;duration:number;enrichmentDecisions?:number;registryReconciliation?:RegistryReconciliation[];outcomes?:Partial<Record<RecordingDimension,DimensionOutcome>>};
 export type ResearchGrant = {id:string;targetMode:"edition"|"selection";editionId:string|null;targets:ResearchTarget[];
  dimensions:RecordingDimension[];expiresAt:string;approvedAt:string;reason:string;state:"active"|"expired"|"revoked";
  requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;knowledgeResult:ResearchKnowledgeResult|null;

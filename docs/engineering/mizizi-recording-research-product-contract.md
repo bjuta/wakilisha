@@ -2,6 +2,8 @@
 
 Status: implementation requirements. Production acceptance requires the complete workflow below.
 
+See the [three-pass implementation plan and acceptance criteria](mizizi-recording-implementation-plan.md).
+
 ## Targets and authority
 
 The Admin research workspace supports a published chart edition, one Recording selected from an edition, and an explicitly selected group of Recordings. Selection resolves to immutable Recording IDs and current determination revisions. Show the exact set and policy before approval. Preserve historical editions and current determination checks. Never substitute the latest edition for the selected one.

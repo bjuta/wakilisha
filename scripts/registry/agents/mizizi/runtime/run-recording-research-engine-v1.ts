@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { summarizeRecordingResearchCoverageV1, hasReusableProviderEvidenceV1 } from "./recording-research-coverage-v1";
+import { summarizeRecordingResearchCoverageV1, hasReusableProviderEvidenceV1, registrySatisfiedDimensionsV1 } from "./recording-research-coverage-v1";
 import { createRegistryPool } from "../../../phase1-db";
 import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
 import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
@@ -52,6 +52,9 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    if(dimensions!==null&&(!Array.isArray(dimensions)||!dimensions.includes("identity")||
      dimensions.some(d=>typeof d!=="string"||!["identity","isrc","registry","release","duration","artwork","credits","preview","destination"].includes(d))))
      throw new Error("MIZIZI_RESEARCH_INVALID_GRANT_DIMENSIONS");
+   const reconciled=obj(r.registryKnowledge);
+   const satisfied=registrySatisfiedDimensionsV1(reconciled,r);
+   const internallyComplete=dimensions!==null&&dimensions.every(d=>satisfied.has(d as string));
    const permits=(field:string)=>dimensions===null||dimensions.includes(FIELD_DIMENSIONS[field]);
    const subject:ResearchSubject={title:String(r.title),artist:String(r.artist),
     ...(dimensions===null?{}:{dimensions:dimensions as string[]}),
@@ -85,6 +88,12 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     const allowed=policy.sources[provider];
     if(!allowed){await query(ATTEMPT,[job.jobId,workerId,provider,"not_authorized",0,0]);continue;}
     if(["observed","no_evidence","unavailable"].includes(String(statusOf(existing[provider]))))continue;
+    if(internallyComplete){
+     await query(ATTEMPT,[job.jobId,workerId,provider,"registry_satisfied",0,0]);continue;
+    }
+    // A prior internal satisfaction receipt is revalidated against today's
+    // Registry state before suppressing a request.
+
     // Retry reuses current persisted source evidence; a completed source with
     // no observations also stays completed, rather than repeating network I/O.
     if(hasReusableProviderEvidenceV1(provider,dimensions as string[]|null,retained)){
@@ -169,7 +178,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     }
    }
    if(failure)throw new Error("MIZIZI_RESEARCH_SOURCE_FAILED");
-   const admission=dimensions!==null&&!(dimensions as string[]).includes("isrc")?{status:"deferred" as const}:policy.isrcEvidenceRules
+   const admission=internallyComplete||dimensions!==null&&!(dimensions as string[]).includes("isrc")?{status:"deferred" as const}:policy.isrcEvidenceRules
     ? one(await query("select mizizi_private.admit_recording_isrc_knowledge_v2($1::uuid,$2::text,$3::text) as result",
       [job.jobId,workerId,JSON.stringify(policy)]))
     : one(await query("select mizizi_private.admit_recording_isrc_knowledge_v1($1::uuid,$2::text) as result",[job.jobId,workerId]));
@@ -235,9 +244,11 @@ export async function runAdmittedRecordingResearchBatch(input:BatchInput,cohort:
   for(const f of list(r.findings))if(f.standing==="candidate")for(const k of Object.keys(obj(f.fields)))known.add(k);
   const initial=Object.fromEntries(Object.entries(obj(r.initialKnowledge)).map(([k,v])=>[aliases[k]??k,v]));
   const dimensionCoverage=summarizeRecordingResearchCoverageV1({known:initial,activeRegistryLink:r.registryContext===undefined?null:r.registryContext!==null,
+    registryKnowledge:r.registryKnowledge,
     findings:list(r.findings).map(f=>({fields:obj(f.fields),standing:String(f.standing),
       ...(typeof f.evidenceId==="string"?{evidenceId:f.evidenceId}:{})}))});
-  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)),dimensionCoverage};
+  const satisfied=registrySatisfiedDimensionsV1(obj(r.registryKnowledge),r);
+  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)&&!satisfied.has(FIELD_DIMENSIONS[k])),dimensionCoverage};
  }),workerCycles};
 }
 

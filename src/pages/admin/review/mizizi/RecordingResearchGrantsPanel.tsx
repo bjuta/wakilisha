@@ -202,25 +202,32 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
      <p>{g.requestedAt?Object.entries(g.progress).map(([s,n])=>s+" "+n).join(" · ")||"Awaiting worker admission":"Not started"}</p>
      {g.knowledgeResult?.outcomes?<div className="overflow-x-auto">
+      {g.knowledgeResult.historicalIsrc!==undefined&&<p>Current ISRC decisions {g.knowledgeResult.isrc} · Historical ISRC matches {g.knowledgeResult.historicalIsrc}</p>}
       <table className="w-full text-left text-[13px]">
        <caption className="mb-2 text-left font-semibold">Research outcomes by dimension</caption>
        <thead><tr className="border-b border-wk-border">
-        {["Dimension","Discovered","Automatically applied","Awaiting review","Conflicting","Unavailable"].map(h=><th key={h} scope="col" className="px-2 py-2">{h}</th>)}
+        {["Dimension","Discovered","Automatically applied","Registry reused","Awaiting review","Conflicting","Unavailable"].map(h=><th key={h} scope="col" className="px-2 py-2">{h}</th>)}
        </tr></thead>
        <tbody>{g.dimensions.map(d=>{
         const o=g.knowledgeResult?.outcomes?.[d];return o?<tr key={d} className="border-b border-wk-border">
          <th scope="row" className="px-2 py-2">{d}</th>
-         {[o.discovered,o.automaticallyApplied,o.awaitingReview,o.conflicting,o.unavailable].map((n,i)=><td key={i} className="px-2 py-2">{n}</td>)}
+         {[o.discovered,o.automaticallyApplied,o.registrySatisfied??"—",o.awaitingReview,o.conflicting,o.unavailable].map((n,i)=><td key={i} className="px-2 py-2">{n}</td>)}
         </tr>:null;
        })}</tbody>
       </table>
-      <p className="text-wk-text-muted">Counts are recordings. Discovered may overlap the outcome columns. Applied means private governed Registry knowledge. Display and playback require separate authority.</p>
+      <p className="text-wk-text-muted">Counts are recordings. Discovered may overlap the outcome columns. Applied means private governed knowledge. Registry reuse identifies existing facts without new writes. Display and playback require separate authority.</p>
      </div>:g.knowledgeResult&&<p>Private knowledge decisions · ISRC {g.knowledgeResult.isrc??0} · Duration {g.knowledgeResult.duration??0}</p>}
      <WkDisclosure summary="Targets, evidence and job status" triggerClassName="font-semibold text-wk-text">
       {g.targets.map(t=>{
        const caseId=g.cohort?.find(c=>c.recordingId===t.recordingId)?.caseId;
+       const reconciliation=g.knowledgeResult?.registryReconciliation?.find(r=>r.recordingId===t.recordingId&&
+         r.determinationEventId===t.determinationEventId&&r.determinationRevision===t.determinationRevision);
        return <div key={t.recordingId} className="my-2 space-y-2 rounded-xl border border-wk-border p-2">
         <p>{label(scopeTargets?.find(row=>row.recordingId===t.recordingId)??t)} · rev {t.determinationRevision} · {g.jobs.find(j=>j.recordingId===t.recordingId)?.status??"not admitted"}</p>
+        {reconciliation&&<div className="space-y-1">
+         <p>Registry at reconciliation: {reconciliation.lookupStatus.replaceAll("_"," ")} · {reconciliation.candidateCount} candidates · {reconciliation.boundTrackId?"bound":"unlinked"}{reconciliation.collisionCount>0?" · cross-recording review required":""}</p>
+         {g.dimensions.map(d=>{const outcome=reconciliation.dimensions[d];return outcome?<p key={d}>{d} · {outcome.status.replaceAll("_"," ")} · {outcome.reason.replaceAll("_"," ")}</p>:null;})}
+        </div>}
         {caseId&&<WkButton variant="soft" className="wk-button-sm" onClick={()=>setEvidenceCase(evidenceCase===caseId?null:caseId)}>
          {evidenceCase===caseId?"Hide evidence":"View evidence"}</WkButton>}
         {caseId&&evidenceCase===caseId&&<div>
