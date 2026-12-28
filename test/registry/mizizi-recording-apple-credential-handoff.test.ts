@@ -30,6 +30,14 @@ describe("Recording Apple Music credential handoff",()=>{
     expect(String(fetch.mock.calls[0][0])).toContain(hasLead?"/songs/1846452662":"/search");
     expect(process.env.APPLE_MUSIC_PRIVATE_KEY).toBe("");
   });
+  it("uses a newly discovered candidate ISRC for an explicit Apple follow-up",async()=>{
+    const fetch=vi.fn(async (_url:string|URL)=>new Response(JSON.stringify({data:[],results:{songs:{data:[]}}}),{status:200}));
+    vi.stubGlobal("fetch",fetch);
+    await researchApple({...subject,researchIsrc:"US-AAA-12-34567"},async (_units,task)=>task(),credentials);
+    const url=new URL(String(fetch.mock.calls[0][0]));
+    expect(url.pathname).toBe("/v1/catalog/ke/search");
+    expect(url.searchParams.get("term")).toBe("USAAA1234567");
+  });
   it("fails closed when the supplied credentials are missing",async()=>{
     const fetch=vi.fn();
     vi.stubGlobal("fetch",fetch);

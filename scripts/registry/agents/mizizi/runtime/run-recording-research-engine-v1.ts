@@ -11,16 +11,29 @@ import { createRegistryPool } from "../../../phase1-db";
 import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
 import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
  type Candidate,type RecordingResearchPolicy,type ResearchSubject,type ResearchIO,type Provider } from "./recording-research-sources-v1";
+import { planRecordingResearchV2 } from "./recording-research-plan-v2";
+import { projectDiscographyResearchContextV2 } from "./recording-discography-reuse-v1";
 
 type Query=(sql:string,params:readonly unknown[])=>Promise<{rows:Record<string,unknown>[];rowCount:number|null}>;
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const statusOf=(x:unknown)=>obj(x).status;
 const list=(v:unknown)=>Array.isArray(v)?v.map(obj):[];
 const one=(x:Awaited<ReturnType<Query>>)=>{if(x.rowCount!==1||x.rows.length!==1)throw new Error("MIZIZI_RESEARCH_EXPECTED_RECEIPT");return obj(x.rows[0].result);};
 const scalar=(x:Awaited<ReturnType<Query>>)=>{if(x.rowCount!==1||x.rows.length!==1)throw new Error("MIZIZI_RESEARCH_EXPECTED_RECEIPT");return x.rows[0].result;};
+/** Mirror the SQL assessment's explicit dispositions. A direct authoritative
+ * source or reviewed lead may stand alone; ordinary corroboration needs two. */
+export function validateIsrcAdmissionV2(value:unknown){
+ const a=obj(value), disposition=a.disposition;
+ const minimum=disposition==="direct"||disposition==="reviewed"?1:disposition==="corroborated"?2:Infinity;
+ if(a.status!=="admitted"||typeof a.decisionId!=="string"||!UUID.test(a.decisionId)||
+    !Array.isArray(a.evidenceIds)||a.evidenceIds.length<minimum||a.evidenceIds.length>20||
+    a.evidenceIds.some(x=>typeof x!=="string"||!UUID.test(x)))
+   throw new Error("MIZIZI_ISRC_ADMISSION_UNCONFIRMED");
+ return {decisionId:a.decisionId,evidenceIds:a.evidenceIds as string[],disposition:disposition as "direct"|"reviewed"|"corroborated"};
+}
 const READ="select mizizi_private.read_recording_research_job_v1($1::uuid,$2::text) as result";
 const WRITE="select mizizi_private.record_recording_research_observation_v1($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::text,$7::jsonb,$8::text) as result";
-const ATTEMPT="select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)";
+const ATTEMPT="select mizizi_private.record_recording_research_source_attempt_v2($1::uuid,$2::text,$3::text,$4::text[],$5::text[],$6::text,$7::text,$8::int,$9::int)";
+const DECISION="select mizizi_private.record_recording_research_decision_v2($1::uuid,$2::text,$3::jsonb)";
 const RESERVE="select mizizi_private.reserve_recording_research_requests_v1($1::uuid,$2::text,$3::int) as result";
 const VERIFY="select mizizi_private.verify_recording_research_sources_v1($1::uuid,$2::text,$3::uuid[]) as result";
 const ADMIT="select mizizi_private.admit_chart_recording_research_batch_v1($1::int,$2::text) as result";
@@ -40,41 +53,66 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
  let musicbrainzUnavailable=false;
  const read=async(job:ResearchJobV1)=>{
   const r=one(await query(READ,[job.jobId,workerId]));
+  // Older accepted readers do not expose discography context. Treat its absence
+  // as no reusable snapshot; malformed supplied context still fails closed.
+  if(r.discographyContext==null)r.discographyContext={
+   contract:"mizizi.recording_discography_job_context.v2",status:"not_found",
+   jobId:r.jobId,caseId:r.caseId,workspaceId:r.workspaceId,recordingId:r.recordingId,
+   caseRevision:r.caseRevision,determinationEventId:r.determinationEventId,
+   determinationRevision:r.determinationRevision,policySha:r.policySha};
   if(r.jobId!==job.jobId||r.caseId!==job.caseId||r.workspaceId!==job.workspaceId||r.caseRevision!==job.expectedRevision||r.policySha!==policySha
-    ||typeof r.title!=="string"||typeof r.artist!=="string"||!Array.isArray(r.leads)||!Array.isArray(r.assertions)||!Array.isArray(r.retained))
+    ||typeof r.recordingId!=="string"||!UUID.test(r.recordingId)||typeof r.determinationEventId!=="string"||!UUID.test(r.determinationEventId)
+    ||!Number.isSafeInteger(r.determinationRevision)||Number(r.determinationRevision)<1
+    ||typeof r.title!=="string"||typeof r.artist!=="string"||!Array.isArray(r.leads)||!Array.isArray(r.assertions)||!Array.isArray(r.retained)
+    ||obj(r.discographyContext).contract!=="mizizi.recording_discography_job_context.v2")
    throw new Error("MIZIZI_RESEARCH_UNBOUND_SUBJECT");
   return r;
  };
  return {
   async research(job:ResearchJobV1){
-   const r=await read(job);
+   let r=await read(job);
    const dimensions=r.grantDimensions==null?null:r.grantDimensions;
    if(dimensions!==null&&(!Array.isArray(dimensions)||!dimensions.includes("identity")||
      dimensions.some(d=>typeof d!=="string"||!["identity","isrc","registry","release","duration","artwork","credits","preview","destination"].includes(d))))
      throw new Error("MIZIZI_RESEARCH_INVALID_GRANT_DIMENSIONS");
-   const reconciled=obj(r.registryKnowledge);
-   const satisfied=registrySatisfiedDimensionsV1(reconciled,r);
+   let reconciled=obj(r.registryKnowledge);
+   let satisfied=registrySatisfiedDimensionsV1(reconciled,r);
    const internallyComplete=dimensions!==null&&dimensions.every(d=>satisfied.has(d as string));
    const permits=(field:string)=>dimensions===null||dimensions.includes(FIELD_DIMENSIONS[field]);
-   const subject:ResearchSubject={title:String(r.title),artist:String(r.artist),
+   let subject:ResearchSubject={title:String(r.title),artist:String(r.artist),
     ...(dimensions===null?{}:{dimensions:dimensions as string[]}),
     leads:list(r.leads).map(x=>({provider:String(x.provider),objectId:String(x.objectId)})),
     assertions:list(r.assertions).map(x=>({field:String(x.field),value:x.value}))};
-   const known=new Set<string>(Object.keys(obj(r.registry)).filter(k=>obj(r.registry)[k]!=null));
+   const knownValues:Record<string,unknown>={...obj(r.registry)};
    const observed=new Map<string,Set<string>>();
    const remember=(k:string,v:unknown)=>{if(v==null)return;const values=observed.get(k)??new Set<string>();values.add(String(v).trim().toLowerCase());observed.set(k,values);};
    for(const [k,v] of Object.entries(obj(r.registry)))remember(k,v);
    const aliases:Record<string,string>={duration_ms:"durationMs",release_title:"releaseTitle",release_date:"releaseDate",credits:"credit",artist_display:"artist"};
-   for(const a of subject.assertions)if(a.value!=null){const k=aliases[a.field]??a.field;known.add(k);remember(k,a.value);}
-   const retained=list(r.retained),sourceRefs=new Set<string>();
+   for(const a of subject.assertions)if(a.value!=null){const k=aliases[a.field]??a.field;knownValues[k]=a.value;remember(k,a.value);}
+   let retained=list(r.retained);const sourceRefs=new Set<string>();
    let isrc=typeof obj(r.registry).isrc==="string"?String(obj(r.registry).isrc):undefined;
    for(const previous of retained){
     if(typeof previous.evidenceId!=="string"||!UUID.test(previous.evidenceId))throw new Error("MIZIZI_RESEARCH_BAD_RECEIPT");
     sourceRefs.add(previous.evidenceId);
     if(previous.standing==="candidate"){
-     for(const [k,v] of Object.entries(obj(previous.fields))){known.add(k);remember(k,v);}
+     for(const [k,v] of Object.entries(obj(previous.fields))){knownValues[k]=v;remember(k,v);}
      if(typeof obj(previous.fields).isrc==="string")isrc=String(obj(previous.fields).isrc);
     }
+   if(isrc)subject={...subject,researchIsrc:isrc};
+   }
+   const discography=projectDiscographyResearchContextV2(r.discographyContext,{jobId:job.jobId,caseId:job.caseId,
+    workspaceId:job.workspaceId,recordingId:String(r.recordingId),caseRevision:Number(r.caseRevision),
+    determinationEventId:String(r.determinationEventId),determinationRevision:Number(r.determinationRevision),policySha:String(r.policySha)});
+   let discographyFinding=discography.finding;
+   if(discographyFinding){
+     const normalize=(key:string,value:unknown)=>key==="isrc"?String(value).trim().replace(/[-\s]/g,"").toUpperCase():
+     key==="durationMs"?String(Number(value)):String(value).trim().toLowerCase();
+    const conflicts=Object.entries(discographyFinding.fields).some(([key,value])=>{
+     const current=knownValues[key];if(current==null)return false;
+     return key==="durationMs"?Math.abs(Number(current)-Number(value))>2000:normalize(key,current)!==normalize(key,value);
+    });
+    if(conflicts)discographyFinding={...discographyFinding,standing:"conflict"};
+    else for(const [key,value] of Object.entries(discographyFinding.fields)){knownValues[key]=value;remember(key,value);}
    }
    let reserved=typeof r.requestsReserved==="number"?r.requestsReserved:0;
    const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io,env),
@@ -82,35 +120,68 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
     musicbrainz:(s:ResearchSubject,io:ResearchIO)=>researchMusicBrainz(s,io,policy,isrc),
     web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved),env),
     ...input.adapters};
-   const existing=obj(r.sourceAttempts);
-   let failure=false;
+   let existing=obj(r.sourceAttempts);
    for(const provider of RESEARCH_PROVIDERS){
-    const allowed=policy.sources[provider];
-    if(!allowed){await query(ATTEMPT,[job.jobId,workerId,provider,"not_authorized",0,0]);continue;}
-    if(["observed","no_evidence","unavailable"].includes(String(statusOf(existing[provider]))))continue;
-    if(internallyComplete){
-     await query(ATTEMPT,[job.jobId,workerId,provider,"registry_satisfied",0,0]);continue;
+    if(!policy.sources[provider]){
+     await query("select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)",
+      [job.jobId,workerId,provider,"not_authorized",0,0]);
+     existing[provider]={status:"not_authorized",actualRequests:0,candidates:0};
     }
-    // A prior internal satisfaction receipt is revalidated against today's
-    // Registry state before suppressing a request.
-
-    // Retry reuses current persisted source evidence; a completed source with
-    // no observations also stays completed, rather than repeating network I/O.
+   }
+   const makePlan=()=>planRecordingResearchV2({job:{jobId:job.jobId,caseId:job.caseId,workspaceId:job.workspaceId,
+      expectedRevision:job.expectedRevision,attempt:job.attempt,leaseExpiresAt:job.leaseExpiresAt},
+    subject:{recordingId:String(r.recordingId),determinationEventId:String(r.determinationEventId),
+      determinationRevision:Number(r.determinationRevision),caseRevision:Number(r.caseRevision),policySha:String(r.policySha),territory:"KE"},
+    dimensions:dimensions as string[]|null,knownFields:knownValues,registryKnowledge:obj(r.registryKnowledge),
+    discography:{status:discography.status,...(discography.snapshotId?{snapshotId:discography.snapshotId}:{}),
+     ...(discography.fingerprint?{fingerprint:discography.fingerprint}:{})},
+    findings:[...retained.map(f=>({fields:obj(f.fields),standing:String(f.standing),...(typeof f.provider==="string"?{provider:f.provider}:{}),
+      ...(typeof f.evidenceId==="string"?{sourceId:f.evidenceId,fingerprint:sha([f.evidenceId,f.fields,f.standing])}:{})})),
+     ...(discographyFinding?[discographyFinding]:[])],
+    sourceAttempts:existing as Partial<Record<Provider,{status?:unknown;planFingerprint?:unknown}>>,
+    policy,requestsRemaining:Math.max(0,20-reserved),nowMs:Date.now()});
+   let failure=false;
+   for(let plannedStep=0;plannedStep<RESEARCH_PROVIDERS.length*2;plannedStep++){
+    const plan=makePlan();
+    if(internallyComplete){
+     // The accepted Registry facts already settle this scoped job. Preserve the
+     // per-source terminal reasons without creating an external-research plan.
+     for(const provider of RESEARCH_PROVIDERS)if(!existing[provider]){
+      await query("select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)",
+       [job.jobId,workerId,provider,"registry_satisfied",0,0]);
+      existing[provider]={status:"registry_satisfied",actualRequests:0,candidates:0};
+     }
+     break;
+    }
+    await query(DECISION,[job.jobId,workerId,JSON.stringify({contract:plan.contract,subjectFingerprint:plan.subjectFingerprint,
+     stopReason:plan.stopReason,questions:plan.questions,capabilities:plan.capabilities,nextAction:plan.nextAction})]);
+    if(!plan.nextAction)break;
+    const {provider,questions,expectedEvidence,inputFingerprint}=plan.nextAction;
+    const prior=obj(existing[provider]);
+    const allowed=policy.sources[provider];
+    if(!allowed)throw new Error("MIZIZI_RESEARCH_PLAN_SOURCE_NOT_AUTHORIZED");
+    await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"planned",0,0]);
+    existing[provider]={status:"planned",planFingerprint:inputFingerprint};
+    // A provider receipt is reusable only when its exact question fields were
+    // retained. Attempted conflicts still leave the question open for other sources.
     if(hasReusableProviderEvidenceV1(provider,dimensions as string[]|null,retained)){
-     await query(ATTEMPT,[job.jobId,workerId,provider,"observed",0,retained.filter(x=>x.provider===provider).length]);continue;
+     const count=retained.filter(x=>x.provider===provider).length;
+     await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"observed",0,count]);
+     existing[provider]={status:"observed",planFingerprint:inputFingerprint};continue;
     }
     // A previous attempted web investigation may have consumed the remainder
     // of its bounded budget. Close that source as unavailable without another
     // reservation, fabricated finding, or reset of its request journal.
-    const prior=obj(existing[provider]);
     if(provider==="web"&&prior.status==="failed"&&typeof prior.actualRequests==="number"
       &&Number.isInteger(prior.actualRequests)&&prior.actualRequests>0
       &&typeof reserved==="number"&&Number.isInteger(reserved)&&reserved>(policy.webMode==="direct_v1"||policy.webMode==="brave_v1"?19:13)&&reserved<=20){
      console.error("MIZIZI_RECORDING_WEB_BUDGET_EXHAUSTED");
-     await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",0,0]);continue;
+     await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"unavailable",0,0]);
+     existing[provider]={status:"unavailable",planFingerprint:inputFingerprint};continue;
     }
     if(provider==="musicbrainz"&&musicbrainzUnavailable){
-     await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",0,0]);continue;
+     await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"unavailable",0,0]);
+     existing[provider]={status:"unavailable",planFingerprint:inputFingerprint};continue;
     }
     let actual=0;
     const io:ResearchIO=async(units,task)=>{
@@ -131,11 +202,13 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
       // Do not downgrade budget, identity or evidence-write failures.
       if(provider==="musicbrainz"&&actual>0&&/^MIZIZI_SOURCE_HTTP_(429|503)$/.test(code)){
        musicbrainzUnavailable=true;
-       await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",actual,0]);
+       await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"unavailable",actual,0]);
+       existing[provider]={status:"unavailable",planFingerprint:inputFingerprint};
        continue;
       }
       if(provider==="web"&&code==="MIZIZI_WEB_SOURCE_UNAVAILABLE"){
-       await query(ATTEMPT,[job.jobId,workerId,provider,"unavailable",actual,0]);
+       await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"unavailable",actual,0]);
+       existing[provider]={status:"unavailable",planFingerprint:inputFingerprint};
        continue;
       }
       throw error;
@@ -160,12 +233,28 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
        if(typeof evidenceId!=="string"||!UUID.test(evidenceId))throw new Error("MIZIZI_RESEARCH_WRITE_UNCONFIRMED");
        sourceRefs.add(evidenceId);
        if(c.standing==="candidate"){
-        for(const [k,v] of Object.entries(c.fields)){known.add(k);remember(k,v);}
+        for(const [k,v] of Object.entries(c.fields)){knownValues[k]=v;remember(k,v);}
         if(typeof c.fields.isrc==="string")isrc=c.fields.isrc;
        }
       }
-      await query(ATTEMPT,[job.jobId,workerId,provider,candidates.length?"observed":"no_evidence",actual,candidates.length]);
+      await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,candidates.length?"observed":"no_evidence",actual,candidates.length]);
+      existing[provider]={status:candidates.length?"observed":"no_evidence",planFingerprint:inputFingerprint};
       await query("commit",[]);
+      if(candidates.some(c=>c.standing==="candidate"&&typeof c.fields.isrc==="string"&&c.fields.isrc.trim())){
+       // An admitted or newly observed code changes the candidate set. Re-read
+       // the exact subject and Registry snapshot before selecting another source.
+       r=await read(job);
+       reconciled=obj(r.registryKnowledge);
+       satisfied=registrySatisfiedDimensionsV1(reconciled,r);
+       retained=list(r.retained);
+       isrc=typeof obj(r.registry).isrc==="string"?String(obj(r.registry).isrc):isrc;
+       if(isrc)subject={...subject,researchIsrc:isrc};
+       for(const key of Object.keys(knownValues))delete knownValues[key];
+       Object.assign(knownValues,obj(r.registry));
+       for(const a of list(r.assertions))if(a.value!=null){const k=({duration_ms:"durationMs",release_title:"releaseTitle",release_date:"releaseDate",credits:"credit",artist_display:"artist"} as Record<string,string>)[String(a.field)]??String(a.field);knownValues[k]=a.value;}
+       for(const f of retained)if(f.standing==="candidate")Object.assign(knownValues,obj(f.fields));
+       existing=obj(r.sourceAttempts);
+      }
      }catch(error){await query("rollback",[]).catch(()=>{});throw error;}
     }catch(error){
      // Configuration errors are not fabricated source absence.
@@ -173,8 +262,10 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      // resumes from persisted source outcomes and consumed request budget.
      const code=error instanceof Error&&/^MIZIZI_[A-Z0-9_]+$/.test(error.message)?error.message:"UNCONFIRMED";
      console.error("MIZIZI_RECORDING_SOURCE_FAILURE "+provider+" "+code);
-     await query(ATTEMPT,[job.jobId,workerId,provider,"failed",actual,0]);
+     await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,"failed",actual,0]);
+     existing[provider]={status:"failed",planFingerprint:inputFingerprint};
      failure=true;
+     break;
     }
    }
    if(failure)throw new Error("MIZIZI_RESEARCH_SOURCE_FAILED");
@@ -185,11 +276,17 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    if(admission.status!=="admitted"&&admission.status!=="deferred")throw new Error("MIZIZI_ISRC_ADMISSION_UNCONFIRMED");
    let admissionDecisionId:string|undefined;
    if(admission.status==="admitted"){
-    if(typeof admission.decisionId!=="string"||!UUID.test(admission.decisionId)||!Array.isArray(admission.evidenceIds)
-      ||admission.evidenceIds.length<2||admission.evidenceIds.some(x=>typeof x!=="string"||!UUID.test(x)))
+    if(policy.isrcEvidenceRules){
+     const verified=validateIsrcAdmissionV2(admission);
+     admissionDecisionId=verified.decisionId;
+     for(const id of verified.evidenceIds)sourceRefs.add(id);
+    }else{
+     if(typeof admission.decisionId!=="string"||!UUID.test(admission.decisionId)||!Array.isArray(admission.evidenceIds)
+       ||admission.evidenceIds.length<2||admission.evidenceIds.some(x=>typeof x!=="string"||!UUID.test(x)))
       throw new Error("MIZIZI_ISRC_ADMISSION_UNCONFIRMED");
-    admissionDecisionId=admission.decisionId;
-    for(const id of admission.evidenceIds)sourceRefs.add(String(id));
+     admissionDecisionId=admission.decisionId;
+     for(const id of admission.evidenceIds)sourceRefs.add(String(id));
+    }
    }
 
    return {contract:"mizizi.read_only_research_result.v1" as const,caseId:job.caseId,
@@ -248,7 +345,9 @@ export async function runAdmittedRecordingResearchBatch(input:BatchInput,cohort:
     findings:list(r.findings).map(f=>({fields:obj(f.fields),standing:String(f.standing),
       ...(typeof f.evidenceId==="string"?{evidenceId:f.evidenceId}:{})}))});
   const satisfied=registrySatisfiedDimensionsV1(obj(r.registryKnowledge),r);
-  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)&&!satisfied.has(FIELD_DIMENSIONS[k])),dimensionCoverage};
+  const adaptiveDecision=obj(r.adaptiveDecision);
+  return {...r,status:r.status,unresolvedFields:QUESTIONS.filter(k=>!known.has(k)&&!satisfied.has(FIELD_DIMENSIONS[k])),dimensionCoverage,
+   adaptiveDecision,decisionReasons:Array.isArray(adaptiveDecision.questions)?adaptiveDecision.questions:[]};
  }),workerCycles};
 }
 

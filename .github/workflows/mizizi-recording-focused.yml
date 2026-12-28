@@ -135,6 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
+          ADAPTIVE_M="supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql"
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
           ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
           ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
@@ -158,6 +159,20 @@ jobs:
           test -f "$ADMIN_M"
           test -f "$POLICY_M"
           CAPTURE="$(mktemp -d)"
+          PASS1_REPLAY_HEAD="6dba0ca47c27b0180be6f0e58e5aaa5d3f3750a2"
+          git fetch --no-tags --depth=1 origin "$PASS1_REPLAY_HEAD"
+          test "$(git rev-parse "$PASS1_REPLAY_HEAD^{commit}")" = "$PASS1_REPLAY_HEAD"
+          PASS1_EVIDENCE_FILE="$RUNNER_TEMP/mizizi-recording-evidence-pass1.sql"
+          PASS1_GRANTS_FILE="$RUNNER_TEMP/mizizi-recording-grants-pass1.sql"
+          test "$(git rev-parse "$PASS1_REPLAY_HEAD:scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql")" = "8edf76f76629155c172a6d990cddaa60842d5407"
+          test "$(git rev-parse "$PASS1_REPLAY_HEAD:scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql")" = "504e1f70719c74518026f9136265eb2703915ec9"
+          git show "$PASS1_REPLAY_HEAD:scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql" > "$PASS1_EVIDENCE_FILE"
+          git show "$PASS1_REPLAY_HEAD:scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql" > "$PASS1_GRANTS_FILE"
+          test -s "$PASS1_EVIDENCE_FILE"
+          test -s "$PASS1_GRANTS_FILE"
+          echo "WK_RECORDING_PASS1_ACCEPTANCE=PINNED commit=$PASS1_REPLAY_HEAD"
+          test -f "$ADAPTIVE_M"
+          mv "$ADAPTIVE_M" "$CAPTURE/adaptive.sql"
           # Later independent migrations are verified by their own replay workflow.
           KNOWLEDGE_M="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_knowledge_resolution_v1.sql')"
           if test -n "$KNOWLEDGE_M"; then mv "$KNOWLEDGE_M" "$CAPTURE/knowledge.sql"; fi
@@ -179,7 +194,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/adaptive.sql" ]; then mv "$CAPTURE/adaptive.sql" "$ADAPTIVE_M"; fi; if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -348,9 +363,11 @@ jobs:
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_' || true)"
           test -n "$DB"
           test "$(echo "$DB" | wc -l | tr -d ' ')" = 1
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
+          test -s "$RUNNER_TEMP/mizizi-recording-evidence-pass1.sql"
+          test -s "$RUNNER_TEMP/mizizi-recording-grants-pass1.sql"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < "$RUNNER_TEMP/mizizi-recording-evidence-pass1.sql"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-discography-read-v1.sql
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < "$RUNNER_TEMP/mizizi-recording-grants-pass1.sql"
       - name: Retain generated grant schema for a manual replay capture
         if: github.event_name == 'workflow_dispatch' && inputs.capture_types == true
         uses: actions/upload-artifact@v4

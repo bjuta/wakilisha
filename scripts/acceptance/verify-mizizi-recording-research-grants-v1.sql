@@ -175,32 +175,56 @@ select public.admin_start_mizizi_recording_research_grant_v1(:'grant_two'::uuid)
 reset role;
 set session authorization mizizi_worker_a;
 select set_config('wk.grant_two',:'grant_two',true);
+select set_config('request.jwt.claims','{}',true),set_config('request.jwt.claim.role','',true);
 do $test$
-declare cohort jsonb; job uuid; eid uuid; completed jsonb; sid uuid; reconciled jsonb;
+declare cohort jsonb; job uuid; eid uuid; sid uuid; rid uuid; completion jsonb;
 begin
  select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
   current_setting('wk.grant_two')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
  job:=(cohort->0->>'jobId')::uuid;
+ rid:=(cohort->0->>'recordingId')::uuid;
  perform * from public.mizizi_claim_recording_research_jobs_v1(array[job],'fixture-worker-two',1,600);
  perform mizizi_private.reserve_recording_research_requests_v1(job,'fixture-worker-two',1);
  eid:=mizizi_private.record_recording_research_observation_v1(job,'fixture-worker-two','apple_music',
   '99999999999999','https://music.apple.com/ke/song/99999999999999',repeat('b',64),
   '{"title":"Grant fixture","artist":"Fixture Artist","releaseTitle":"Fixture Album","releaseDate":"2020-01-02","trackNumber":2,"artworkAvailable":true,"artworkRef":"https://is1-ssl.mzstatic.com/fixture.jpg"}'::jsonb,'candidate');
  sid:=(cohort->0->>'caseId')::uuid;
- completed:=public.mizizi_complete_recording_research_job_v1(job,'fixture-worker-two',
+ perform set_config('request.jwt.claims','{}',true);
+ perform set_config('request.jwt.claim.role','',true);
+ if coalesce(current_setting('request.jwt.claim.role',true),'')='service_role' then
+  raise exception 'Worker role resolved as service_role after explicit claim reset';
+ end if;
+ completion:=public.mizizi_complete_recording_research_job_v1(job,'fixture-worker-two',
   jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',sid,
    'status','evidence_recorded','sourceReferences',jsonb_build_array(eid)));
- select x into reconciled from mizizi_private.read_recording_research_batch_results_v1(array[job]) x;
- if reconciled ? 'registryKnowledge' and (
-   reconciled#>>'{registryKnowledge,lookupStatus}' is distinct from 'confirmed'
-   or jsonb_array_length(reconciled#>'{registryKnowledge,dimensions}') is distinct from 9
-   or reconciled#>>'{registryKnowledge,recordingId}' is distinct from cohort->0->>'recordingId')
- then raise exception 'Completed exact grant reconciliation missing'; end if;
+ if completion->>'job_status' is distinct from 'succeeded' then
+  raise exception 'Verified worker completion failed'; end if;
+ perform set_config('wk.grant_two_job',job::text,true);
+ perform set_config('wk.grant_two_case',sid::text,true);
+ perform set_config('wk.grant_two_recording',rid::text,true);
  perform set_config('wk.evidence_two',eid::text,true);
+end $test$;
+\echo RECORDING_WORKER_COMPLETION=PASS
+reset session authorization;
+select set_config('request.jwt.claims','{}',true),set_config('request.jwt.claim.role','',true);
+set session authorization mizizi_worker_a;
+do $test$
+declare reconciled jsonb;
+begin
+ select x into reconciled from mizizi_private.read_recording_research_batch_results_v1(
+  array[current_setting('wk.grant_two_job')::uuid]) x;
+ if reconciled is null
+  or not (reconciled ? 'registryContext')
+  or reconciled#>>'{registryContext,trackId}' is distinct from '8bc41000-0000-4000-8000-000000000008'
+  or reconciled#>>'{registryContext,trackStatus}' is distinct from 'active'
+  or jsonb_typeof(reconciled#>'{registryContext,releases}') is distinct from 'array'
+  or not (reconciled ? 'initialKnowledge')
+ then raise exception 'Completed exact Registry context reconciliation missing'; end if;
 end $test$;
 reset session authorization;
 set session authorization authenticator;
 set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"8bc41000-0000-4000-8000-000000000001","role":"authenticated","session_id":"8bc41000-0000-4000-8000-000000000002"}',true),set_config('request.jwt.claim.role','authenticated',true);
 select public.admin_admit_mizizi_recording_provider_link_v1(:'grant_two'::uuid,
  '8bc41000-0000-4000-8000-000000000003',current_setting('wk.evidence_two')::uuid,
  'Disposable independently reviewed provider match');
@@ -296,6 +320,7 @@ select public.admin_revoke_mizizi_recording_research_grant_v1(:'grant_three'::uu
 reset role;
 reset session authorization;
 set session authorization mizizi_worker_a;
+select set_config('request.jwt.claims','{}',true),set_config('request.jwt.claim.role','',true);
 select mizizi_private.retire_inactive_recording_grant_jobs_v1();
 reset session authorization;
 do $test$

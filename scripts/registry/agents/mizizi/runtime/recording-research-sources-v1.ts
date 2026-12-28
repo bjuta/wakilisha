@@ -14,7 +14,7 @@ export type IsrcEvidenceRule = Readonly<{
  sourceClass:"primary_authority"|"independent_reporting"|"lead";
 }>;
 export type RecordingResearchPolicy = Readonly<{ isrcEvidenceRules?:readonly IsrcEvidenceRule[]; sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
-export type ResearchSubject = Readonly<{ title:string; artist:string; dimensions?:readonly string[]; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[] }>;
+export type ResearchSubject = Readonly<{ title:string; artist:string; dimensions?:readonly string[]; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[]; researchIsrc?:string }>;
 export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict" }>;
 export type ResearchIO = (units:number, task:()=>Promise<unknown>)=>Promise<unknown>;
 export const sha = (x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -72,30 +72,35 @@ async function getJson(url:string|URL,init:RequestInit={},ms=12000):Promise<unkn
 }
 export async function researchApple(s:ResearchSubject,io:ResearchIO,env:NodeJS.ProcessEnv=process.env):Promise<Candidate[]>{
  const ids=leadIds(s,"apple_music").filter(x=>/^\d{4,24}$/.test(x));
+ const verifiedIsrc=s.assertions.find(x=>x.field==="isrc"&&typeof x.value==="string"&&/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/i.test(x.value));
+ const normalizedResearchIsrc=typeof s.researchIsrc==="string"?s.researchIsrc.trim().replace(/[-\s]/g,"").toUpperCase():undefined;
+ const researchIsrc=normalizedResearchIsrc&&/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(normalizedResearchIsrc)?normalizedResearchIsrc:undefined;
+ const isrc=researchIsrc??(verifiedIsrc?String(verifiedIsrc.value).trim().toUpperCase():undefined);
  const raw:unknown[]=[];
  if(ids.length){for(const id of ids)raw.push(await io(1,()=>appleMusicCatalogSong(id,env)));}
- else raw.push(await io(1,()=>appleMusicCatalogSearch(s.title,s.artist,env)));
+ else raw.push(await io(1,()=>appleMusicCatalogSearch(s.title,s.artist,env,isrc)));
  const found:Candidate[]=[];
  for(const body of raw){
   const root=obj(body);
   const songs=ids.length?rows(root.data):rows(obj(obj(root.results).songs).data);
   for(const song of songs){
    if(!safeId(song.id)||!/^\d{4,24}$/.test(String(song.id)))continue;
-   const parsed=parseAppleMusicSongV1({data:[song]},String(song.id));
+   const parsed=parseAppleMusicSongV1({data:[song],included:root.included},String(song.id));
    const attr=obj(song.attributes);
    const f=fields({title:parsed.title,artist:parsed.artist,isrc:parsed.isrc,releaseTitle:parsed.releaseTitle,
-    releaseDate:parsed.releaseDate,durationMs:parsed.durationMs,artworkAvailable:!!parsed.artworkUrl,
+    releaseDate:parsed.releaseDate,releaseType:parsed.releaseType,releaseUpc:parsed.releaseUpc,label:parsed.label,
+    durationMs:parsed.durationMs,artworkAvailable:!!parsed.artworkUrl,
     previewAvailable:!!parsed.previewUrl,destinationAvailable:!!parsed.providerUrl,
-    trackNumber:attr.trackNumber,discNumber:attr.discNumber,releaseType:attr.albumType,composer:attr.composerName,
+    trackNumber:parsed.trackNumber??attr.trackNumber,discNumber:parsed.discNumber??attr.discNumber,composer:parsed.composer,
     releaseDetailsChecked:true,creditsChecked:true});
    const artwork=mediaRef("apple_music","artworkRef",parsed.artworkUrl);
    const preview=mediaRef("apple_music","previewRef",parsed.previewUrl);
    if(artwork)f.artworkRef=artwork;
    if(preview)f.previewRef=preview;
    if(parsed.artist)f.credit="Artist: "+parsed.artist;
-   const matched=exact(s,f);
-   if(!matched&&!ids.includes(String(song.id)))continue;
-   const c=candidate("apple_music",song.id,parsed.providerUrl||"https://music.apple.com/ke/song/"+song.id,ids.length?body:song,f,matched?"candidate":"conflict");
+   const matched=exact(s,f),isrcMatched=!!isrc&&typeof f.isrc==="string"&&f.isrc.trim().toUpperCase()===isrc;
+   if(!matched&&!isrcMatched&&!ids.includes(String(song.id)))continue;
+   const c=candidate("apple_music",song.id,parsed.providerUrl||"https://music.apple.com/ke/song/"+song.id,ids.length?body:song,f,matched&&(!isrc||isrcMatched)?"candidate":"conflict");
    if(c)found.push(c);
   }
  }

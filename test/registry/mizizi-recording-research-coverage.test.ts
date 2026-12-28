@@ -1,10 +1,10 @@
 import {describe,it,expect} from "vitest";
-import {summarizeRecordingResearchCoverageV1 as summarize, hasReusableProviderEvidenceV1 as reusable} from "../../scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1";
+import {summarizeRecordingResearchCoverageV1 as summarize, hasReusableProviderEvidenceV1 as reusable, providerCanAddEvidenceV1} from "../../scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1";
 
 describe("Recording research coverage",()=>{
   it("reports all dimensions without treating availability as rights",()=>{
     const fields={title:"Song",artist:"Artist",isrc:"USAAA1234567",releaseTitle:"Album",
-      releaseDate:"2020-01-02",durationMs:192000,artworkAvailable:true,producer:"Producer",
+      releaseDate:"2020-01-02",durationMs:192000,artworkAvailable:true,producer:"Producer",lyricist:"Writer",
       composer:"Composer",previewAvailable:false,destinationAvailable:true};
     const rows=summarize({known:{},activeRegistryLink:true,findings:[
       {standing:"candidate",evidenceId:"e1",fields},
@@ -31,13 +31,15 @@ describe("Recording research coverage",()=>{
     expect(r.find(x=>x.dimension==="artwork")?.state).toBe("observed");
     expect(r.find(x=>x.dimension==="preview")?.state).toBe("observed");
     expect(r.find(x=>x.dimension==="registry")?.state).toBe("registry_absent");
-    expect(r.find(x=>x.dimension==="credits")?.missing).toEqual(["credit"]);
+    expect(r.find(x=>x.dimension==="credits")?.missing).toEqual(["composer","lyricist","producer","performer"]);
+  expect(r.find(x=>x.dimension==="credits")?.reason).toBe("no_verified_evidence");
   });
   it("surfaces conflicting evidence instead of treating it as resolved",()=>{
     const r=summarize({known:{isrc:"USAAA1234567"},activeRegistryLink:true,findings:[
       {standing:"candidate",evidenceId:"e1",fields:{isrc:"USAAA1234568"}}
     ]});
     expect(r.find(x=>x.dimension==="isrc")?.state).toBe("contested");
+  expect(r.find(x=>x.dimension==="isrc")?.reason).toBe("conflicting_evidence");
     expect(r.find(x=>x.dimension==="registry")?.state).toBe("registry_present");
   });
 });
@@ -54,6 +56,16 @@ it("reuses evidence only when it covers the requested dimensions",()=>{
  expect(reusable("web",["duration"],web)).toBe(false);
  expect(reusable("apple_music",["release"],[{provider:"apple_music",standing:"candidate",fields:{releaseTitle:"Album",releaseDate:"2026"}}])).toBe(false);
  expect(reusable("apple_music",["release","credits"],[{provider:"apple_music",standing:"candidate",fields:{releaseDetailsChecked:true,creditsChecked:true}}])).toBe(true);
+ expect(reusable("apple_music",["isrc"],[{provider:"apple_music",standing:"conflict",fields:{isrc:"USAAA1234567"}}])).toBe(false);
+});
+
+it("plans no provider call when every requested field is known or Registry-satisfied",()=>{
+ expect(providerCanAddEvidenceV1("apple_music",["identity","duration"],new Set(["title","artist","durationMs"]))).toBe(false);
+ expect(providerCanAddEvidenceV1("apple_music",["release"],new Set(["releaseDetailsChecked"]))).toBe(false);
+ expect(providerCanAddEvidenceV1("apple_music",["release"],new Set(),new Set(["release"]))).toBe(false);
+ expect(providerCanAddEvidenceV1("musicbrainz",["isrc"],new Set(["isrc"]))).toBe(false);
+ expect(providerCanAddEvidenceV1("apple_music",["preview"],new Set(["previewAvailable"]))).toBe(true);
+ expect(providerCanAddEvidenceV1("apple_music",["preview"],new Set())).toBe(true);
 });
 
 import {extractStructuredRecordingFactsV1} from "../../scripts/registry/agents/mizizi/runtime/recording-web-structured-v1";
