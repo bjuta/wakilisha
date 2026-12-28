@@ -64,6 +64,29 @@ import {
 describe(
   "migration replay contract",
   () => {
+    it("binds Pass 2 adaptive Recording to the exact paired CI replay and artifact", () => {
+      const migrationFile = "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql";
+      const proof = JSON.parse(readFileSync(
+        "docs/engineering/replay-proofs/20261227213037_mizizi_recording_adaptive_research_v1.sql.json",
+        "utf8",
+      ));
+      const args = {
+        proof,
+        migrationFile,
+        migrationSha256: proof.migration_sha256,
+        baseMainSha: proof.base_main_sha,
+      };
+      expect(isDisposableCiReplayProof(proof)).toBe(true);
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, workflow_artifact_digest: "sha256:" + "0".repeat(64) },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, schema_migration_count: 323 },
+      })).not.toEqual([]);
+    });
     it("binds Discography local provider/browser acceptance to the exact source and receipt", () => {
       const proof=JSON.parse(readFileSync("docs/engineering/replay-proofs/20261217090239_registry_discography_catalogue_batch_authority_v1.sql.json","utf8"));
       const args={proof,migrationFile:proof.migration_file,migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};

@@ -9,7 +9,7 @@ type Coverage = {dimension:RecordingResearchDimension; state:"unresolved"|"obser
 
 const required:Record<Exclude<RecordingResearchDimension,"registry">,readonly string[]> = {
   identity:["title","artist"], isrc:["isrc"], release:["releaseTitle","releaseDate"],
-  duration:["durationMs"], artwork:["artworkAvailable"], credits:["credit"],
+  duration:["durationMs"], artwork:["artworkAvailable"], credits:["composer","lyricist","producer","performer"],
   preview:["previewAvailable"], destination:["destinationAvailable"],
 };
 const present=(v:unknown)=>typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v)&&v>0||
@@ -19,7 +19,7 @@ const detailKeys:Record<Exclude<RecordingResearchDimension,"registry">,readonly 
  identity:["title","artist"],isrc:["isrc"],
  release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
  duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],
- credits:["credit","composer","lyricist","producer","performer"],
+ credits:["composer","lyricist","producer","performer"],
  preview:["previewAvailable","previewRef"],destination:["destinationAvailable"],
 };
 
@@ -60,14 +60,14 @@ export function summarizeRecordingResearchCoverageV1(input:{
       evidenceIds:[],missing:input.activeRegistryLink?[]:["activeRegistryLink"]};
     const keys=required[d];
     const facts=[{fields:input.known,standing:"existing"},...input.findings];
-    const missing=keys.filter(k=>!facts.some(f=>f.standing!=="conflict"&&
-      (present(f.fields[k])||(d==="credits"&&detailKeys.credits.some(key=>present(f.fields[key]))))));
+ const missing=keys.filter(k=>!facts.some(f=>f.standing!=="conflict"&&present(f.fields[k])));
     const contested=facts.some(f=>f.standing==="conflict"&&detailKeys[d].some(k=>present(f.fields[k]))) ||
       // Distinct credits can coexist. A conflict must be reported explicitly.
       (d!=="credits"&&keys.some(k=>new Set(facts.filter(f=>present(f.fields[k])).map(f=>normalize(f.fields[k]))).size>1));
     const evidenceIds=[...new Set(input.findings.filter(f=>detailKeys[d].some(k=>present(f.fields[k])))
       .flatMap(f=>f.evidenceId?[f.evidenceId]:[]))];
-    return {dimension:d,state:contested?"contested":missing.length?"unresolved":"observed",evidenceIds,missing};
+    return {dimension:d,state:contested?"contested":missing.length?"unresolved":"observed",evidenceIds,missing,
+      reason:contested?"conflicting_evidence":missing.length?"no_verified_evidence":"private_evidence_retained"};
   });
 }
 
@@ -77,25 +77,59 @@ export function hasReusableProviderEvidenceV1(
  provider:string, dimensions:readonly string[]|null, receipts:readonly Record<string,unknown>[]
 ):boolean {
  const relevant:Record<string,Record<string,readonly string[]>>={
-  apple_music:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate"],
-   duration:["durationMs"],artwork:["artworkAvailable"],credits:["credit"],preview:["previewAvailable"],destination:["destinationAvailable"]},
-  spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType"],
-   duration:["durationMs"],artwork:["artworkAvailable"],credits:["credit"],preview:["previewAvailable"],destination:["destinationAvailable"]},
-  musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate"],duration:["durationMs"],credits:["credit"]},
-  web:{isrc:["isrc"],release:["releaseTitle","releaseDate"],duration:["durationMs"],credits:["credit"]}
+ apple_music:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
+   duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],credits:["composer"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
+  spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
+   duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
+  musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc"],duration:["durationMs"]},
+  web:{isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc","label","distributor"],duration:["durationMs"],credits:["composer","lyricist","producer","performer"]}
  };
- const prior=receipts.filter(r=>r.provider===provider&&(r.standing==="candidate"||r.standing==="conflict"));
+ // Conflicts are retained and block admission, but they do not answer the
+ // question. The source-attempt journal separately prevents replaying a
+ // completed lookup; this predicate is only about reusable conclusions.
+ const prior=receipts.filter(r=>r.provider===provider&&r.standing==="candidate");
  if(!prior.length)return false;
- if(dimensions===null)return true;
+ if(dimensions===null)return false;
  const fields=relevant[provider];
  if(!fields)return false;
- const keys=dimensions.flatMap(d=>fields[d]??[]);
  const has=(k:string)=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
   Object.prototype.hasOwnProperty.call(r.fields,k));
  const checked=(k:string)=>prior.some(r=>r.fields!==null&&typeof r.fields==="object"&&
   (r.fields as Record<string,unknown>)[k]===true);
- if(dimensions.includes("release")&&!checked("releaseDetailsChecked"))return false;
- if(dimensions.includes("credits")&&!checked("creditsChecked"))return false;
- return keys.filter(k=>(k!=="credit"||!checked("creditsChecked")) &&
-  (!["releaseTitle","releaseDate","releaseType"].includes(k)||!checked("releaseDetailsChecked"))).every(k=>has(k));
+ const relevantDimensions=dimensions.filter(d=>(fields[d]?.length??0)>0);
+ if(!relevantDimensions.length)return false;
+ return relevantDimensions.every(d=>{
+  if(d==="release"&&checked("releaseDetailsChecked"))return true;
+  if(d==="credits"&&checked("creditsChecked"))return true;
+  if(d==="artwork")return prior.some(r=>{
+   const f=r.fields as Record<string,unknown>;
+   return f.artworkAvailable===false||f.artworkAvailable===true&&typeof f.artworkRef==="string";
+  });
+  if(d==="preview")return prior.some(r=>{
+   const f=r.fields as Record<string,unknown>;
+   return f.previewAvailable===false||f.previewAvailable===true&&typeof f.previewRef==="string";
+  });
+  return (fields[d]??[]).every(has);
+ });
+}
+
+const providerFields:Record<string,Record<string,readonly string[]>>={
+  apple_music:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor","releaseDetailsChecked"],duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],credits:["composer","creditsChecked"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
+  spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor","releaseDetailsChecked"],duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
+  musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc"],duration:["durationMs"]},
+  web:{isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc","label","distributor"],duration:["durationMs"],credits:["composer","lyricist","producer","performer"]},
+};
+/** A provider is useful only when at least one in-scope requested field is
+ * still unknown. A false availability value is known; it is not permission. */
+export function providerCanAddEvidenceV1(provider:string,dimensions:readonly string[]|null,known:ReadonlySet<string>,registrySatisfied:ReadonlySet<string>=new Set()):boolean{
+ const fields=providerFields[provider]; if(!fields)return false;
+ if(dimensions===null)return true;
+ return dimensions.some(d=>{
+  if(registrySatisfied.has(d))return false;
+  if((d==="release"&&known.has("releaseDetailsChecked"))||(d==="credits"&&known.has("creditsChecked")))return false;
+  const keys=fields[d]; if(!keys)return false;
+  // Check markers record an attempt; they never answer a field (for example,
+  // a release check does not prove a UPC, and a generic credit is not a role).
+  return keys.some(k=>!k.endsWith("Checked")&&!known.has(k));
+ });
 }

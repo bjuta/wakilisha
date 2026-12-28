@@ -1,0 +1,45 @@
+name: MIZIZI Recording Adaptive Research Focused Checks
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261227181456_mizizi_recording_knowledge_resolution_v1.sql'
+      - 'supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql'
+      - 'scripts/registry/agents/mizizi/runtime/recording-discography-reuse-v1.ts'
+      - 'scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1.ts'
+      - 'scripts/registry/agents/mizizi/runtime/recording-research-plan-v2.ts'
+      - 'scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts'
+      - 'test/registry/mizizi-recording-adaptive-research.test.ts'
+      - 'test/registry/mizizi-recording-knowledge-resolution.test.ts'
+      - 'test/registry/mizizi-recording-research-coverage.test.ts'
+      - '.github/workflows/mizizi-recording-adaptive-focused.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adaptive-contracts:
+    name: Adaptive Recording contracts and runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Run Recording contract regressions
+        run: >-
+          npx vitest run
+          test/registry/mizizi-recording-adaptive-research.test.ts
+          test/registry/mizizi-recording-knowledge-resolution.test.ts
+          test/registry/mizizi-recording-research-coverage.test.ts
+      - name: Check adaptive worker TypeScript
+        run: >-
+          npx tsc --noEmit --strict --skipLibCheck --target es2022
+          --module esnext --moduleResolution bundler --types node
+          scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
+          scripts/registry/agents/mizizi/runtime/recording-research-plan-v2.ts
+          scripts/registry/agents/mizizi/runtime/recording-discography-reuse-v1.ts
+          scripts/registry/agents/mizizi/runtime/recording-research-coverage-v1.ts

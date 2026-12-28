@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   parseAppleMusicSongV1, parseRecordingPilotArgumentsV1,
-  runRecordingAppleMusicPilotV1,
+  runRecordingAppleMusicPilotV1, appleMusicCatalogSearchTermV1,
 } from "../../scripts/registry/agents/mizizi/runtime/run-recording-apple-music-pilot-v1";
 
 const WORKSPACE="11111111-1111-4111-8111-111111111111";
@@ -10,6 +10,20 @@ const EVENT="33333333-3333-4333-8333-333333333333";
 const CASE="44444444-4444-4444-8444-444444444444";
 const EVIDENCE="55555555-5555-4555-8555-555555555555";
 const ID="1846452662";
+it("uses a verified ISRC for catalogue lookup and falls back to labels only when it is invalid",()=>{
+ expect(appleMusicCatalogSearchTermV1("Song","Artist","us-aaa-1234567")).toBe("USAAA1234567");
+ expect(appleMusicCatalogSearchTermV1("Song","Artist","unverified")).toBe("Song Artist");
+});
+it("retains only an album relation bound to the exact Apple song object",()=>{
+ const parsed=parseAppleMusicSongV1({data:[{...song.data[0],relationships:{albums:{data:[{id:"1723456789",type:"albums"}]}},
+  attributes:{...song.data[0].attributes,trackNumber:3,discNumber:2}}],included:[{id:"1723456789",type:"albums",
+   attributes:{name:"The Album",releaseDate:"2026-12-01",albumType:"single",upc:"123456789012",recordLabel:"Label"}}]},ID);
+ expect(parsed).toMatchObject({albumId:"1723456789",releaseTitle:"The Album",releaseDate:"2026-12-01",releaseType:"single",
+  releaseUpc:"123456789012",label:"Label",trackNumber:3,discNumber:2});
+ const ambiguous=parseAppleMusicSongV1({data:[{...song.data[0],relationships:{albums:{data:[
+  {id:"1723456789",type:"albums"},{id:"1723456790",type:"albums"}]}}}],included:[]},ID);
+ expect(ambiguous.albumId).toBeNull();
+});
 const input={
   mode:"inspect" as const, workspaceId:WORKSPACE,recordingId:RECORDING,
   determinationEventId:EVENT,determinationRevision:1,

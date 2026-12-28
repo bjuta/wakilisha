@@ -15,6 +15,10 @@ const CASE="22222222-2222-4222-8222-222222222222";
 const RECEIPT="33333333-3333-4333-8333-333333333333";
 const WORKSPACE="44444444-4444-4444-8444-444444444444";
 const EVENT="55555555-5555-4555-8555-555555555555";
+const notFoundDiscography=(value:Record<string,unknown>)=>({contract:"mizizi.recording_discography_job_context.v2",status:"not_found",
+ jobId:value.jobId,caseId:value.caseId,workspaceId:value.workspaceId,recordingId:value.recordingId,
+ caseRevision:value.caseRevision,determinationEventId:value.determinationEventId,
+ determinationRevision:value.determinationRevision,policySha:value.policySha});
 const NOW=Date.parse("2026-10-13T12:00:00Z");
 const row={
  job_id:JOB,command_receipt_id:RECEIPT,resource_id:CASE,
@@ -425,8 +429,12 @@ describe("Integrated Recording research execution",()=>{
   const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
    const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
    if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
-   if(sql.includes("read_recording_research_job"))return reply({...job,jobId:args[0],caseRevision:2,policySha:sha(admitted),
-    title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,retained:[],sourceAttempts:{}});
+   if(sql.includes("read_recording_research_job")){
+    const read={...job,jobId:args[0],caseRevision:2,policySha:sha(admitted),
+     recordingId:"66666666-6666-4666-8666-666666666666",determinationEventId:"77777777-7777-4777-8777-777777777777",
+     determinationRevision:1,title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,registryKnowledge:{},retained:[],sourceAttempts:{}};
+    return reply({...read,discographyContext:notFoundDiscography(read)});
+   }
    if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
    if(sql.includes("record_recording_research_source_attempt")){attempts.push([...args]);return reply(null);}
    return {rows:[],rowCount:0};
@@ -438,19 +446,23 @@ describe("Integrated Recording research execution",()=>{
   reserved=9;
   expect((await handler.research({...job,jobId:EVENT} as ResearchJobV1)).status).toBe("insufficient_evidence");
   expect(musicbrainz).toHaveBeenCalledTimes(1);expect(web).toHaveBeenCalledTimes(2);
-  expect(attempts).toContainEqual([JOB,"fixture-worker","musicbrainz","unavailable",1,0]);
-  expect(attempts).toContainEqual([EVENT,"fixture-worker","musicbrainz","unavailable",0,0]);
-  expect(attempts).toContainEqual([JOB,"fixture-worker","web","no_evidence",3,0]);
+  expect(attempts.some(a=>a[0]===JOB&&a[2]==="musicbrainz"&&a[6]==="unavailable"&&a[7]===1&&a[8]===0)).toBe(true);
+  expect(attempts.some(a=>a[0]===EVENT&&a[2]==="musicbrainz"&&a[6]==="unavailable"&&a[7]===0&&a[8]===0)).toBe(true);
+  expect(attempts.some(a=>a[0]===JOB&&a[2]==="web"&&a[6]==="no_evidence"&&a[7]===3&&a[8]===0)).toBe(true);
  });
  it("closes an exhausted attempted web source from the durable request journal without resetting its budget",async()=>{
   const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
    attempt:3,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
   const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
    if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
-   if(sql.includes("read_recording_research_job"))return {rows:[{result:{...job,caseRevision:2,policySha:sha(policy),
+  if(sql.includes("read_recording_research_job")){
+   const read={...job,caseRevision:2,policySha:sha(policy),
+    recordingId:"66666666-6666-4666-8666-666666666666",determinationEventId:"77777777-7777-4777-8777-777777777777",determinationRevision:1,
     title:"Finale",artist:"Example Artist",leads:[],assertions:[],registry:null,requestsReserved:16,
     retained:[{evidenceId:EVENT,provider:"apple_music",standing:"candidate",fields:{title:"Finale"}}],
-    sourceAttempts:{web:{status:"failed",actualRequests:4,candidates:0}}}}],rowCount:1};
+    sourceAttempts:{web:{status:"failed",actualRequests:4,candidates:0}}};
+   return {rows:[{result:{...read,discographyContext:notFoundDiscography(read)}}],rowCount:1};
+  }
    if(sql.includes("reserve_recording"))throw new Error("new reservation denied");
    return {rows:[],rowCount:0};
   });
@@ -458,8 +470,56 @@ describe("Integrated Recording research execution",()=>{
    env:{MIZIZI_RESEARCH_RETAINED_ONLY:"1"},adapters:{web}});
   expect(await handler.research(job as ResearchJobV1)).toMatchObject({status:"evidence_recorded",sourceReferences:[EVENT]});
   expect(web).not.toHaveBeenCalled();
-  expect(query.mock.calls.some(([sql,args])=>sql.includes("source_attempt")&&JSON.stringify(args)===JSON.stringify([JOB,"fixture-worker","web","unavailable",0,0]))).toBe(true);
+  expect(query.mock.calls.some(([sql,args])=>sql.includes("source_attempt")&&args[2]==="web"&&args[6]==="unavailable"&&args[7]===0&&args[8]===0)).toBe(true);
   expect(query.mock.calls.some(([sql])=>sql.includes("reserve_recording"))).toBe(false);
+ });
+ it("rechecks a non-Apple ISRC in Apple and journals the exact follow-up",async()=>{
+  const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+   attempt:1,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
+  const current={...job,caseRevision:2,recordingId:"66666666-6666-4666-8666-666666666666",
+   determinationEventId:"77777777-7777-4777-8777-777777777777",determinationRevision:1,policySha:"",title:"Finale",artist:"Example Artist",
+   leads:[],assertions:[],registry:null,registryKnowledge:{},requestsReserved:0};
+  const code="USAAA1234567", webId="88888888-8888-4888-8888-888888888888", appleId="99999999-9999-4999-8999-999999999999";
+  const webCandidate:Candidate={provider:"web",objectId:"fixture-web-recording",sourceRef:"https://example.test/finale",
+   payloadSha:"a".repeat(64),fields:{isrc:code},standing:"candidate"};
+  const appleCandidate:Candidate={provider:"apple_music",objectId:"1846452662",sourceRef:"https://music.apple.com/ke/song/1846452662",
+   payloadSha:"b".repeat(64),fields:{isrc:code,title:"Finale",artist:"Example Artist"},standing:"candidate"};
+  const policy=parsePolicy({sources:{apple_music:{},web:{allowedDomains:["example.test"]}},webModel:"claude-test",musicbrainzUserAgent:""});
+  current.policySha=sha(policy);
+  const attempts:Record<string,Record<string,unknown>>={},retained:Record<string,unknown>[]=[];
+  let reserved=0;
+  const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
+   const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
+   if(sql.includes("read_recording_research_job")){
+    const read={...current,sourceAttempts:{...attempts},retained:[...retained]};
+    return reply({...read,discographyContext:notFoundDiscography(read)});
+   }
+   if(sql.includes("admit_recording_isrc_knowledge_v1"))return reply({status:"deferred"});
+   if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
+   if(sql.includes("record_recording_research_observation")){
+    const evidenceId=args[2]==="web"?webId:appleId;
+    retained.push({evidenceId,provider:args[2],fields:JSON.parse(String(args[6])),standing:args[7]});
+    return reply(evidenceId);
+   }
+   if(sql.includes("record_recording_research_source_attempt_v2")){
+    attempts[String(args[2])]={status:args[6],planFingerprint:args[5],actualRequests:args[7],candidates:args[8]};
+    return reply(null);
+   }
+   return {rows:[],rowCount:0};
+  });
+  const apple=vi.fn(async(s,io)=>{
+   if(s.researchIsrc)return [appleCandidate];
+   return [];
+  });
+  const web=vi.fn(async(_s,io)=>{await io(1,async()=>({}));return [webCandidate];});
+  const h=createRecordingResearchHandler({query,workerId:"fixture-worker",policy,env:{},adapters:{apple_music:apple,web}});
+  const result=await h.research(job as ResearchJobV1);
+  expect(apple).toHaveBeenCalledTimes(2);
+  expect(apple.mock.calls[1][0]).toMatchObject({researchIsrc:code});
+  expect(web).toHaveBeenCalledTimes(1);
+  expect(result.sourceReferences).toEqual([webId,appleId]);
+  expect(query.mock.calls.some(([sql,args])=>sql.includes("recording_research_source_attempt_v2")
+   &&args[2]==="apple_music"&&args[3][0]==="isrc"&&args[4].includes("providerObjectId"))).toBe(true);
  });
  it("runs the exact existing worker lifecycle with scoped jobs, durable factual receipts and no requests when rerun",async()=>{
   const evidenceId=EVENT, job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
@@ -473,7 +533,10 @@ describe("Integrated Recording research execution",()=>{
    const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
    if(sql.includes("admit_chart_recording"))return reply({jobId:JOB,recordingId:current.recordingId,editionId:"edition",rankingSha256:"b".repeat(64),status:doneBatch?"succeeded":"queued"});
    if(sql.includes("admit_recording_isrc_knowledge_v1"))return {rows:[{result:{status:"deferred"}}],rowCount:1};
-   if(sql.includes("read_recording_research_job"))return reply({...current,retained:saved?[{evidenceId,provider:"web",fields:candidate.fields,standing:"candidate"}]:[]});
+   if(sql.includes("read_recording_research_job")){
+    const read={...current,retained:saved?[{evidenceId,provider:"web",fields:candidate.fields,standing:"candidate"}]:[]};
+    return reply({...read,discographyContext:notFoundDiscography(read)});
+   }
    if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
    if(sql.includes("record_recording_research_observation")){expect(args[2]).toBe("web");expect(JSON.parse(String(args[6]))).toEqual(candidate.fields);saved=true;return reply(evidenceId);}
    if(sql.includes("verify_recording_research_sources"))return reply({...verifiedSource,sourceId:evidenceId,sourceUseBasis:"research_observation",

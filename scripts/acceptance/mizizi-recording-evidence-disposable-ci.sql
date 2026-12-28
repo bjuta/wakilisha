@@ -378,6 +378,69 @@ and subject_id='8bc50000-0000-4000-8000-000000000001'::uuid
   select 1/0;
 \endif
 
+-- Verify explicit EXECUTE along the complete call graph, carrying the current
+-- effective role through invoker and SECURITY DEFINER function boundaries.
+with recursive roots(proc_oid,effective_role,path) as (
+ select p.oid,p.proowner,array[p.oid]::oid[]
+ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where p.prokind='f' and p.prosecdef
+  and n.nspname not in ('pg_catalog','information_schema')
+  and (strpos(p.prosrc,'mizizi_private.recording_research_')>0
+    or strpos(p.prosrc,'mizizi_private.record_recording_research_')>0
+    or strpos(p.prosrc,'mizizi_private.recording_knowledge_')>0
+    or strpos(p.prosrc,'mizizi_private.recording_isrc_')>0)
+), walk(proc_oid,effective_role,path) as (
+ select proc_oid,effective_role,path from roots
+ union all
+ select helper.oid,
+  case when helper.prosecdef then helper.proowner else w.effective_role end,
+  w.path||helper.oid
+ from walk w join pg_proc caller on caller.oid=w.proc_oid
+ join pg_proc helper on helper.pronamespace='mizizi_private'::regnamespace
+  and helper.prokind='f'
+ where strpos(caller.prosrc,'mizizi_private.'||helper.proname||'(')>0
+  and not helper.oid=any(w.path)
+), helper_counts as (
+ select proname,count(*) as overload_count
+ from pg_proc where pronamespace='mizizi_private'::regnamespace and prokind='f'
+ group by proname
+), edges as (
+ select distinct w.effective_role,helper.oid as helper_oid,helper.proowner as helper_owner,
+  counts.overload_count
+ from walk w join pg_proc caller on caller.oid=w.proc_oid
+ join pg_proc helper on helper.pronamespace='mizizi_private'::regnamespace
+  and helper.prokind='f'
+ join helper_counts counts on counts.proname=helper.proname
+ where strpos(caller.prosrc,'mizizi_private.'||helper.proname||'(')>0
+)
+select
+ not exists (
+  select 1 from walk w join pg_roles r on r.oid=w.effective_role
+  where r.rolname in ('anon','authenticated','service_role',
+   'mizizi_executor','mizizi_worker_a','mizizi_worker_b')
+ )
+ and not exists (select 1 from edges where overload_count>1)
+ and not exists (
+  select 1 from edges e join pg_proc helper on helper.oid=e.helper_oid
+  where e.effective_role<>e.helper_owner
+   and not exists (
+    select 1 from aclexplode(coalesce(helper.proacl,acldefault('f',helper.proowner))) acl
+    where acl.grantee=e.effective_role and acl.privilege_type='EXECUTE'
+   )
+ )
+ and not exists (
+  select 1 from edges e
+  where has_function_privilege('anon',e.helper_oid,'EXECUTE')
+   or has_function_privilege('authenticated',e.helper_oid,'EXECUTE')
+   or has_function_privilege('service_role',e.helper_oid,'EXECUTE')
+ ) as research_helper_owner_acl
+\gset
+\if :research_helper_owner_acl
+ \echo RECORDING_RESEARCH_HELPER_OWNER_ACL=PASS
+\else
+ select 1/0;
+\endif
+
 -- Integrated handler uses the same case/job bridge and a real scoped lease.
 -- This fixture does not claim a live provider call or a published cohort.
 select 'charts.recording.research:8bc50000-0000-4000-8000-000000000002:1:'||repeat('f',64) as engine_reason
@@ -453,6 +516,21 @@ end $engine_negative$;
 \echo WK_ENGINE_MEDIA_AND_WRONG_LEASE_REJECTED=PASS
 select mizizi_private.record_recording_research_source_attempt_v1(
   :'engine_job'::uuid,'disposable-recording-worker','web','observed',3,1);
+select mizizi_private.record_recording_research_source_attempt_v2(
+  :'engine_job'::uuid,'disposable-recording-worker','apple_music',array['isrc'],array['isrc','providerObjectId'],
+  repeat('d',64),'planned',0,0);
+select mizizi_private.record_recording_research_source_attempt_v2(
+  :'engine_job'::uuid,'disposable-recording-worker','apple_music',array['isrc'],array['isrc','providerObjectId'],
+  repeat('d',64),'no_evidence',1,0);
+select mizizi_private.record_recording_research_decision_v2(:'engine_job'::uuid,'disposable-recording-worker',jsonb_build_object(
+  'contract','mizizi.recording_adaptive_plan.v2','subjectFingerprint',repeat('e',64),'stopReason','missing_capability',
+  'questions',jsonb_build_array(jsonb_build_object('question','isrc','state','open','reason','missing_capability',
+    'missing',jsonb_build_array('isrc'),'evidenceIds','[]'::jsonb)),
+  'capabilities',jsonb_build_array(
+    jsonb_build_object('action','registry','status','not_connected','details','fixture'),
+    jsonb_build_object('action','retained_evidence','status','reconciled','details','fixture'),
+    jsonb_build_object('action','apple_music','status','available','details','fixture')),
+  'nextAction',null));
 reset session authorization;
 select public.mizizi_complete_recording_research_job_v1(:'engine_job'::uuid,'disposable-recording-worker',
   jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',:'research_case',
@@ -467,6 +545,19 @@ select (
 from platform_private.registry_evidence_assertions e cross join platform_private.jobs j
 where e.id=:'engine_evidence'::uuid and j.id=:'engine_job'::uuid
 \gset
+set session authorization mizizi_executor;
+select (r->'adaptiveDecision'->>'stopReason'='missing_capability'
+ and jsonb_array_length(r->'adaptiveDecisionHistory')=1
+ and r->'sourceAttempts'->'apple_music'->>'status'='no_evidence') as engine_decision_reported
+from mizizi_private.read_recording_research_batch_results_v1(array[:'engine_job'::uuid]) r
+\gset
+reset session authorization;
+\if :engine_decision_reported
+  \echo WK_ENGINE_ADAPTIVE_DECISION_REASON_RETAINED=PASS
+\else
+  \echo WK_ENGINE_ADAPTIVE_DECISION_REASON_RETAINED=FAIL
+  select 1/0;
+\endif
 \if :engine_retained_held
   \echo WK_ENGINE_RESEARCH_RETAINED_PUBLICATION_HELD=PASS
 \else
@@ -795,17 +886,25 @@ insert into mizizi_private.recording_admin_dispatches_v1
 select 'charts2-recording-'||repeat('d',64),repeat('d',64),repeat('d',64),
  '8bc60000-0000-4000-8000-000000000006'::uuid,'8bc60000-0000-4000-8000-000000000007'::uuid,now(),
  jsonb_agg(jsonb_build_object('jobId',:'job'::text)) from generate_series(1,100);
-select set_config('request.jwt.claim.role','',true);
+select set_config('wk.acceptance.worker_completion_job',:'job',true),
+       set_config('wk.acceptance.worker_completion_case',:'case_id',true),
+       set_config('wk.acceptance.worker_completion_admission',:'admitted',true),
+       set_config('request.jwt.claim.role','',true);
 set session authorization mizizi_worker_a;
-select (public.mizizi_complete_recording_research_job_v1(:'job'::uuid,'fixture-worker',
- jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',:'case_id',
-  'status','evidence_recorded','sourceReferences',:'admitted'::jsonb->'evidenceIds',
-  'admissionDecisionId',:'admitted'::jsonb->>'decisionId'))->>'job_status')='succeeded' as worker_completed
-\gset
-\if :worker_completed
-\else
- select 1/0;
-\endif
+do $worker_completion$
+declare completed jsonb;
+begin
+ completed:=public.mizizi_complete_recording_research_job_v1(
+  current_setting('wk.acceptance.worker_completion_job')::uuid,'fixture-worker',
+  jsonb_build_object('contract','mizizi.read_only_research_result.v1',
+   'caseId',current_setting('wk.acceptance.worker_completion_case'),
+   'status','evidence_recorded',
+   'sourceReferences',current_setting('wk.acceptance.worker_completion_admission')::jsonb->'evidenceIds',
+   'admissionDecisionId',current_setting('wk.acceptance.worker_completion_admission')::jsonb->>'decisionId'));
+ if completed->>'job_status' is distinct from 'succeeded' then
+  raise exception 'Verified worker completion failed'; end if;
+end $worker_completion$;
+\echo RECORDING_WORKER_COMPLETION=PASS
 reset session authorization;
 rollback to savepoint restricted_lifecycle;
 insert into mizizi_private.recording_admin_dispatches_v1
@@ -813,7 +912,7 @@ insert into mizizi_private.recording_admin_dispatches_v1
 select 'charts2-recording-'||repeat('d',64),repeat('d',64),repeat('d',64),
  '8bc60000-0000-4000-8000-000000000006'::uuid,'8bc60000-0000-4000-8000-000000000007'::uuid,now(),
  jsonb_agg(jsonb_build_object('jobId',:'job'::text)) from generate_series(1,100);
-select set_config('request.jwt.claim.role','',true);
+select set_config('request.jwt.claims','{}',true),set_config('request.jwt.claim.role','',true);
 set session authorization mizizi_worker_a;
 select (public.mizizi_fail_case_research_job_v1(:'job'::uuid,'fixture-worker','fixture retry',true,60)
  ->>'job_status')='retry_wait' as worker_retried
@@ -942,12 +1041,39 @@ select not pg_has_role('mizizi_worker_a','mizizi_executor','MEMBER')
    and not has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
    and not has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v1(uuid,text)','EXECUTE')
    and has_function_privilege('mizizi_worker_a','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE')
-   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE') as scoped_grants
+   and has_function_privilege('mizizi_worker_b','mizizi_private.admit_recording_isrc_knowledge_v2(uuid,text,text)','EXECUTE')
+   and has_function_privilege('mizizi_executor','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and has_function_privilege('mizizi_worker_a','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and has_function_privilege('mizizi_worker_b','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and not has_function_privilege('anon','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and not has_function_privilege('authenticated','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and not has_function_privilege('service_role','mizizi_private.is_recording_worker_login_v1()','EXECUTE')
+   and not exists (
+     select 1
+     from pg_proc p
+     join pg_namespace n on n.oid=p.pronamespace
+     where p.prosecdef
+       and n.nspname in ('mizizi_private','public')
+       and position('mizizi_private.is_recording_worker_login_v1()' in p.prosrc)>0
+       and not has_function_privilege(
+         p.proowner,
+         'mizizi_private.is_recording_worker_login_v1()',
+         'EXECUTE'
+       )
+   ) as scoped_grants
 \gset
 \if :scoped_grants
 \else
  select 1/0;
 \endif
+set session authorization mizizi_executor;
+do $executor_predicate$
+begin
+  if mizizi_private.is_recording_worker_login_v1() then
+    raise exception 'Executor login was misidentified as a restricted worker';
+  end if;
+end $executor_predicate$;
+reset session authorization;
 set session authorization mizizi_worker_a;
 do $test$
 begin

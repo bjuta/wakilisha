@@ -128,10 +128,23 @@ export function parseAppleMusicSongV1(raw: unknown, objectId: string) {
   const duration=typeof attr.durationInMillis === "number" &&
     Number.isSafeInteger(attr.durationInMillis) && attr.durationInMillis>0
     ? attr.durationInMillis:null;
+  const relationships=objOrNull(song.relationships)??{};
+  const albumRelationship=objOrNull(relationships.albums)??{};
+  const albumRows=Array.isArray(albumRelationship.data)?albumRelationship.data:[];
+  const albumId=albumRows.length===1?text(obj(albumRows[0]).id,24):null;
+  const included=Array.isArray(root.included)?root.included.map(obj):[];
+  const album=albumId?included.find(x=>x.type==="albums"&&x.id===albumId):undefined;
+  const albumAttr=album?obj(album.attributes):{};
+  const trackNumber=Number.isSafeInteger(attr.trackNumber)&&Number(attr.trackNumber)>0?Number(attr.trackNumber):null;
+  const discNumber=Number.isSafeInteger(attr.discNumber)&&Number(attr.discNumber)>0?Number(attr.discNumber):null;
   return Object.freeze({
-    title,artist,
-    releaseTitle:text(attr.albumName),
-    releaseDate:text(attr.releaseDate,32),
+    title,artist,albumId,
+    releaseTitle:text(albumAttr.name)||text(attr.albumName),
+    releaseDate:text(albumAttr.releaseDate,32)||text(attr.releaseDate,32),
+    releaseType:text(albumAttr.albumType,32),
+    releaseUpc:text(albumAttr.upc,24),
+    label:text(albumAttr.recordLabel,200)||text(albumAttr.recordLabelName,200),
+    trackNumber,discNumber,composer:text(attr.composerName),
     isrc:text(attr.isrc,24),
     durationMs:duration,
     artworkUrl,previewUrl,
@@ -268,9 +281,13 @@ export async function appleMusicCatalogSong(objectId:string,env:NodeJS.ProcessEn
   if(!response.ok) throw new Error("MIZIZI_APPLE_MUSIC_CATALOG_HTTP_"+response.status);
   return response.json();
 }
-export async function appleMusicCatalogSearch(title:string,artist:string,env:NodeJS.ProcessEnv=process.env):Promise<unknown> {
+export function appleMusicCatalogSearchTermV1(title:string,artist:string,verifiedIsrc?:string):string {
+  const code=verifiedIsrc?.trim().replace(/[-\s]/g,"").toUpperCase();
+  return code&&/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(code)?code:title+" "+artist;
+}
+export async function appleMusicCatalogSearch(title:string,artist:string,env:NodeJS.ProcessEnv=process.env,verifiedIsrc?:string):Promise<unknown> {
   const url=new URL("https://api.music.apple.com/v1/catalog/ke/search");
-  url.searchParams.set("term",title+" "+artist);
+  url.searchParams.set("term",appleMusicCatalogSearchTermV1(title,artist,verifiedIsrc));
   url.searchParams.set("types","songs");
   url.searchParams.set("limit","5");
   const response=await fetch(url,{headers:{Authorization:"Bearer "+appleMusicDeveloperToken(env),Accept:"application/json"},signal:AbortSignal.timeout(12000)});
