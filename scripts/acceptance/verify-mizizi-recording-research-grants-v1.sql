@@ -110,6 +110,18 @@ begin
  if subject->'grantDimensions' is distinct from '["identity","isrc","registry"]'::jsonb
    or subject->>'recordingId' is distinct from '8bc41000-0000-4000-8000-000000000003'
  then raise exception 'Worker subject differs from grant'; end if;
+ if subject ? 'registryKnowledge' then
+  if subject#>>'{registryKnowledge,lookupStatus}'<>'confirmed'
+    or jsonb_array_length(subject#>'{registryKnowledge,dimensions}')<>9
+    or not (subject#>'{registryKnowledge,satisfiedDimensions}') ? 'registry'
+    or subject#>>'{registryKnowledge,mutationAllowed}'<>'false'
+  then raise exception 'Bound Registry knowledge missing'; end if;
+  begin
+   perform mizizi_private.record_recording_research_source_attempt_v1(claimed,'fixture-worker','apple_music','registry_satisfied',0,0);
+   raise exception 'Incomplete grant incorrectly marked Registry satisfied';
+  exception when sqlstate '42501' then null;
+  end;
+ end if;
 end $test$;
 reset session authorization;
 set local role authenticated;
@@ -164,7 +176,7 @@ reset role;
 set session authorization mizizi_worker_a;
 select set_config('wk.grant_two',:'grant_two',true);
 do $test$
-declare cohort jsonb; job uuid; eid uuid; completed jsonb; sid uuid;
+declare cohort jsonb; job uuid; eid uuid; completed jsonb; sid uuid; reconciled jsonb;
 begin
  select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
   current_setting('wk.grant_two')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
@@ -178,6 +190,12 @@ begin
  completed:=public.mizizi_complete_recording_research_job_v1(job,'fixture-worker-two',
   jsonb_build_object('contract','mizizi.read_only_research_result.v1','caseId',sid,
    'status','evidence_recorded','sourceReferences',jsonb_build_array(eid)));
+ select x into reconciled from mizizi_private.read_recording_research_batch_results_v1(array[job]) x;
+ if reconciled ? 'registryKnowledge' and (
+   reconciled#>>'{registryKnowledge,lookupStatus}' is distinct from 'confirmed'
+   or jsonb_array_length(reconciled#>'{registryKnowledge,dimensions}') is distinct from 9
+   or reconciled#>>'{registryKnowledge,recordingId}' is distinct from cohort->0->>'recordingId')
+ then raise exception 'Completed exact grant reconciliation missing'; end if;
  perform set_config('wk.evidence_two',eid::text,true);
 end $test$;
 reset session authorization;

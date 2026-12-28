@@ -47,6 +47,8 @@ import {
   validateRecordingEnginePair,
   RECORDING_ADMIN_CI_REPLAY_PROOF_MODE,
   RECORDING_ADMIN_CI_MARKERS,
+  RECORDING_KNOWLEDGE_RESOLUTION_MODE,
+  RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -186,6 +188,42 @@ describe(
       expect(validateDisposableCiReplayProof({
         ...args,migrationSha256:"0".repeat(64),
       })).toContain("disposable CI migration digest mismatch");
+    });
+    it("seals Pass 1 to its exact disposable replay and focused Recording tests", () => {
+      const proof=JSON.parse(readFileSync(
+        "docs/engineering/replay-proofs/20261227181456_mizizi_recording_knowledge_resolution_v1.sql.json",
+        "utf8",
+      ));
+      const args={proof,migrationFile:proof.migration_file,
+        migrationSha256:proof.migration_sha256,baseMainSha:proof.base_main_sha};
+      expect(isDisposableCiReplayProof(proof)).toBe(true);
+      expect(proof.proof_mode).toBe(RECORDING_KNOWLEDGE_RESOLUTION_MODE);
+      expect(proof.ci_markers).toEqual(RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS);
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      for(const drift of [
+        {migration_file:"supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql"},
+        {migration_sha256:"0".repeat(64)},
+        {base_main_sha:"0".repeat(40)},
+        {replay_candidate_head_sha:"0".repeat(40)},
+        {workflow_run_id:1},
+        {baseline_migration_count:321},
+        {schema_migration_count:322},
+        {schema_migration_head:"20261222124949"},
+        {schema_types_sha256:"0".repeat(64)},
+        {workflow_git_blob_sha:"0".repeat(40)},
+        {verifier_git_blob_sha:"0".repeat(40)},
+        {focused_workflow_run_id:1},
+        {focused_replay_candidate_head_sha:"0".repeat(40)},
+        {focused_workflow_git_blob_sha:"0".repeat(40)},
+        {focused_test_count:123},
+        {focused_test_git_blob_sha:"0".repeat(40)},
+        {ci_markers:proof.ci_markers.slice(0,-1)},
+        {focused_workflow_conclusion:"failure"},
+      ])
+        expect(validateDisposableCiReplayProof({...args,proof:{...proof,...drift}}),JSON.stringify(drift)).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({...args,
+        migrationFile:"supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql"}))
+        .toContain("Recording knowledge resolution requires its exact migration replay proof");
     });
     it("requires migration-specific Terms Auth and SEO schema/SQL evidence without changing historical proof modes", () => {
       // Synthetic unit-test data only, never a replay receipt.
