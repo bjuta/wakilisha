@@ -322,7 +322,7 @@ const RECORDING_ENRICHMENT_WORKFLOW = ".github/workflows/mizizi-recording-enrich
 export const RECORDING_ENRICHMENT_MARKERS = Object.freeze([
   "MIZIZI_ENRICHMENT_BOUNDARIES=PASS","MIZIZI_ENRICHMENT_REPLAY=PASS","MIZIZI_ENRICHMENT_CLEANUP=PASS",
 ]);
-// Pass 2 replays both Pass 1 and adaptive research as one clean current-set receipt.
+// still replays the Pass 1 dependency before applying Pass 2.
 export const RECORDING_ADAPTIVE_MODE = "recording_adaptive_research_paired_disposable_ci_v1";
 export const RECORDING_ADAPTIVE_PAIR = Object.freeze({
   "supabase/migrations/20261227181456_mizizi_recording_knowledge_resolution_v1.sql": "deab373d265b4319a4fcfd269fc523e38476a3b9cfe2299029a7fb65c2ba01cd",
@@ -330,14 +330,14 @@ export const RECORDING_ADAPTIVE_PAIR = Object.freeze({
 });
 const RECORDING_ADAPTIVE_MIGRATION = "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql";
 const RECORDING_ADAPTIVE_SHA = RECORDING_ADAPTIVE_PAIR[RECORDING_ADAPTIVE_MIGRATION];
-const RECORDING_ADAPTIVE_BASE = "1a03c53ce6de053d267eddddcbc9800a71b9041a";
-const RECORDING_ADAPTIVE_REPLAY_HEAD = "22e6a050a66f157a423555c09dacce3d146dddd6";
+const RECORDING_ADAPTIVE_BASE = "fefc3bc6e5d4e0f31067e2d1919a0701840c95ed";
+const RECORDING_ADAPTIVE_REPLAY_HEAD = "d0e7d0251b72418198793b04217ffb96c656e472";
 const RECORDING_ADAPTIVE_TYPES = "239d9d17f8b3993e0949e91d6943f02ccd29741fc991d53454038faa99bf9ff2";
-const RECORDING_ADAPTIVE_WORKFLOW_RUN = 52363314252;
+const RECORDING_ADAPTIVE_WORKFLOW_RUN = 52368939833;
 const RECORDING_ADAPTIVE_WORKFLOW_BLOB = "1454a9e09c28d14229bebebd32d8fa106910bc5a";
 const RECORDING_ADAPTIVE_VERIFIER_BLOB = "a014c90d38a6b001dc7ad704a8f73dcf5567489a";
-const RECORDING_ADAPTIVE_ARTIFACT_ID = 18077539052;
-const RECORDING_ADAPTIVE_ARTIFACT_DIGEST = "sha256:ba038fa2f9ab8de769ab1b5d42aa75e0cf245d9fe6c788a4e8649fe2a4e08127";
+const RECORDING_ADAPTIVE_ARTIFACT_ID = 18081460897;
+const RECORDING_ADAPTIVE_ARTIFACT_DIGEST = "sha256:d607fefc3b75d2a3b707b6b44352ff79898747462d785c7d6c540f2467c4ba39";
 const RECORDING_ADAPTIVE_VERIFIER = "scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql";
 export const RECORDING_ADAPTIVE_MARKERS = Object.freeze([
   "MIZIZI_ENRICHMENT_BOUNDARIES=PASS",
@@ -839,7 +839,7 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingPermissionRemoval=proof.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE;
     if(mdundo || recordingEnrichment || recordingAdaptive || recordingKnowledgeResolution || recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingAdaptive ? Object.keys(RECORDING_ADAPTIVE_PAIR).map(file=>"A\t"+file).join("\n") : recordingEnrichment ? "A\t"+RECORDING_ENRICHMENT_MIGRATION : recordingKnowledgeResolution ? "A\t"+RECORDING_KNOWLEDGE_RESOLUTION_MIGRATION : mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingAdaptive ? "A\t"+RECORDING_ADAPTIVE_MIGRATION : recordingEnrichment ? "A\t"+RECORDING_ENRICHMENT_MIGRATION : recordingKnowledgeResolution ? "A\t"+RECORDING_KNOWLEDGE_RESOLUTION_MIGRATION : mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
