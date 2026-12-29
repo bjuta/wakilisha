@@ -17,5 +17,30 @@ BEGIN
      OR NOT has_function_privilege('service_role','public.charts2_commit_verified_original_v1(jsonb)','EXECUTE')
   THEN RAISE EXCEPTION 'Mdundo receipt contract failed'; END IF;
 END $proof$;
+DO $researcher_upload$
+DECLARE
+  context_def text:=pg_get_functiondef('public.charts2_get_mdundo_upload_method_context_v1()'::regprocedure);
+  collector_def text:=pg_get_functiondef('public.charts2_get_collector_method_v1(text)'::regprocedure);
+  receipt_def text:=pg_get_functiondef('public.charts2_commit_verified_original_v1(jsonb)'::regprocedure);
+BEGIN
+  IF NOT has_function_privilege('anon','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
+       = false
+     OR NOT has_function_privilege('authenticated','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
+       = false
+     OR NOT has_function_privilege('service_role','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
+  THEN RAISE EXCEPTION 'Mdundo method context RPC ACL failed'; END IF;
+  IF position('mdundo_ke' in context_def)=0
+     OR position('method_revision' in context_def)=0
+     OR position('review_state' in context_def)>0
+     OR position('authorization_expires_at' in context_def)>0
+  THEN RAISE EXCEPTION 'Mdundo method context RPC exposes the wrong contract'; END IF;
+  IF position('collector_admitted' in collector_def)=0
+     OR position('authorization_expires_at' in collector_def)=0
+     OR position('charts2_source_method_not_admitted' in receipt_def)=0
+     OR position('charts2_mdundo_upload_method_context_invalid' in receipt_def)=0
+  THEN RAISE EXCEPTION 'Mdundo manual upload and automated collection boundaries failed'; END IF;
+END $researcher_upload$;
 ROLLBACK;
+SELECT 'MDUNDO_RESEARCHER_RECEIPT_CONTEXT=PASS';
+SELECT 'MDUNDO_AUTOMATED_COLLECTION_STILL_ADMISSION_GATED=PASS';
 SELECT 'MDUNDO_RECEIPT_CONTRACT=PASS';
