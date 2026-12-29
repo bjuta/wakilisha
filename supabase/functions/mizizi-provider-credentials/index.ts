@@ -123,7 +123,7 @@ Deno.serve(async req => {
         } else {
           await tx`insert into public.admin_settings_secrets(setting_key,setting_value,updated_by,updated_at,metadata)
             values(${name},${(body.value as string).trim()},${actor},now(),
-              ${JSON.stringify({provider:key==="ANTHROPIC_API_KEY"?"anthropic":key.startsWith("APPLE_")?"apple_music":"spotify",env_var:key})}::jsonb)
+              ${JSON.stringify({provider:key==="ANTHROPIC_API_KEY"?"anthropic":key.startsWith("APPLE_")?"apple_music":key==="YOUTUBE_API_KEY"?"youtube":"spotify",env_var:key})}::jsonb)
             on conflict(setting_key) do update set setting_value=excluded.setting_value,
               updated_by=excluded.updated_by,updated_at=excluded.updated_at,metadata=excluded.metadata`;
         }

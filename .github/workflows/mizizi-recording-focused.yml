@@ -93,7 +93,8 @@ jobs:
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
             test/registry/mizizi-recording-registry-execution-worker.test.ts \
-            test/registry/mizizi-recording-apple-music-pilot.test.ts
+            test/registry/mizizi-recording-apple-music-pilot.test.ts \
+            test/registry/mizizi-youtube-lead-source.test.ts
       - name: Build Admin frontend
         env:
           VITE_PUBLIC_SUPABASE_URL: https://example.invalid
@@ -345,14 +346,20 @@ jobs:
             mkdir -p "$ARTIFACT"
             cp "$CAPTURE/grant.types.ts" "$ARTIFACT/database.types.ts"
             printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$(sha256sum "$GRANT_M" | cut -d' ' -f1)" "types_sha256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)" > "$ARTIFACT/replay.txt"
-          BASE_MAIN="$(git merge-base HEAD origin/main)"
-          git show "$BASE_MAIN:src/types/database.types.ts" > "$CAPTURE/main.types.ts"
-          if ! cmp -s "$CAPTURE/main.types.ts" "$CAPTURE/grant.types.ts"; then
-            diff -u "$CAPTURE/main.types.ts" "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
-            head -120 "$CAPTURE/types.diff"
-            echo "Pass 2 grant replay types differ from the protected main schema baseline"
-            exit 1
-          fi
+          else
+            if ! cmp -s src/types/database.types.ts "$CAPTURE/grant.types.ts"; then
+              diff -u src/types/database.types.ts "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
+              head -120 "$CAPTURE/types.diff"
+              python3 - "$CAPTURE/grant.types.ts" <<'PYT'
+          import sys
+          s=open(sys.argv[1]).read()
+          for name in ["admin_approve_mizizi_recording_research_grant_v1","admin_mizizi_recording_research_editions_v1","admin_mizizi_recording_research_grants_v1","admin_mizizi_recording_research_targets_v1","admin_revoke_mizizi_recording_research_grant_v1","admin_start_mizizi_recording_research_grant_v1"]:
+              i=s.index('"'+name+'":')
+              print(s[i:s.index('},',s.index('Returns:',i))+2])
+          PYT
+              echo "Generated types differ; capture exact schema before sealing"
+              exit 1
+            fi
           fi
           echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"

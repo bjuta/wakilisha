@@ -10,6 +10,66 @@ select pg_catalog.pg_advisory_xact_lock(
   pg_catalog.hashtextextended('mizizi-recording-registry-execution-v1',0)
 );
 
+-- YouTube is a transient lead source only. Permit its one-field ISRC attempt
+-- in the existing worker journal, while the observation writer continues to
+-- reject YouTube so API Data cannot become retained evidence.
+create or replace function mizizi_private.record_recording_research_source_attempt_v2(
+ p_job uuid,p_worker text,p_provider text,p_questions text[],p_expected_evidence text[],p_plan_fingerprint text,
+ p_status text,p_actual integer,p_candidates integer)
+returns void language plpgsql security definer set search_path=pg_catalog as $$
+declare s jsonb; payload jsonb; attempts jsonb; old jsonb; next_attempt jsonb; allowed_questions text[]:=array[
+ 'identity','isrc','registry','release','duration','artwork','credits','preview','destination'];
+ allowed_fields text[]:=array['providerObjectId','title','artist','isrc','releaseTitle','releaseDate','releaseType',
+ 'releaseUpc','trackNumber','discNumber','label','distributor','durationMs','artworkAvailable','artworkRef',
+ 'composer','lyricist','producer','performer','previewAvailable','previewRef','destinationAvailable'];
+begin
+ perform mizizi_private.assert_recording_research_executor_v1();
+ s:=mizizi_private.recording_research_job_subject_v1(p_job,p_worker);
+ if p_provider is null or p_provider not in ('apple_music','spotify','musicbrainz','web','youtube')
+  or (p_provider='youtube' and (p_questions is distinct from array['isrc']::text[]
+    or p_expected_evidence is distinct from array['isrc']::text[]))
+  or p_questions is null or cardinality(p_questions) not between 1 and 9
+  or p_expected_evidence is null or cardinality(p_expected_evidence) not between 1 and 32
+  or cardinality(p_questions)<>(select count(distinct x) from unnest(p_questions) x)
+  or cardinality(p_expected_evidence)<>(select count(distinct x) from unnest(p_expected_evidence) x)
+  or exists(select 1 from unnest(p_questions) q where q is null or q<>all(allowed_questions)
+    or (jsonb_typeof(s->'grantDimensions')='array' and not (s->'grantDimensions' ? q)))
+  or exists(select 1 from unnest(p_expected_evidence) f where f is null or f<>all(allowed_fields))
+  or p_plan_fingerprint is null or p_plan_fingerprint !~ '^[a-f0-9]{64}$'
+  or p_status is null or p_status not in ('planned','observed','no_evidence','unavailable','failed')
+  or p_actual is null or p_actual not between 0 and 20 or p_candidates is null or p_candidates not between 0 and 20
+  or (p_status='planned' and (p_actual<>0 or p_candidates<>0))
+ then raise exception 'Invalid adaptive Recording research attempt' using errcode='22023'; end if;
+
+ select coalesce(result_payload,'{}'::jsonb) into strict payload from platform_private.jobs where id=p_job for update;
+ attempts:=coalesce(payload->'sourceAttempts','{}'::jsonb);
+ old:=attempts->p_provider;
+ if old ? 'planFingerprint' and old->>'planFingerprint'<>p_plan_fingerprint
+    and old->>'status'='planned' then
+   raise exception 'Adaptive research attempt context changed before completion' using errcode='55000';
+ end if;
+ next_attempt:=jsonb_build_object(
+  'status',p_status,
+  'actualRequests',coalesce((old->>'actualRequests')::integer,0)+p_actual,
+  'candidates',p_candidates,
+  'questions',to_jsonb(p_questions),
+  'expectedEvidence',to_jsonb(p_expected_evidence),
+  'planFingerprint',p_plan_fingerprint);
+ update platform_private.jobs set result_payload=payload||jsonb_build_object('sourceAttempts',attempts||jsonb_build_object(p_provider,next_attempt))
+  where id=p_job;
+end $$;
+revoke all on function mizizi_private.record_recording_research_source_attempt_v2(uuid,text,text,text[],text[],text,text,integer,integer)
+ from public,anon,authenticated,service_role;
+do $grant_pass3_youtube_source_attempt$
+declare grantee text;
+begin
+ for grantee in select rolname from pg_roles where rolname in ('mizizi_executor','mizizi_worker_a','mizizi_worker_b') order by rolname
+ loop
+  execute format('grant execute on function %s to %I','mizizi_private.record_recording_research_source_attempt_v2(uuid,text,text,text[],text[],text,text,integer,integer)',grantee);
+ end loop;
+end
+$grant_pass3_youtube_source_attempt$;
+
 do $preflight$
 begin
  if to_regclass('mizizi_private.recording_research_grants_v1') is null
@@ -571,7 +631,7 @@ returns jsonb language plpgsql security definer
 set search_path=pg_catalog,public,platform_private,mizizi_private as $$
 declare op platform_private.registry_mutation_operations%rowtype; g platform_private.registry_execution_grants%rowtype;
  p jsonb; e platform_private.registry_evidence_assertions%rowtype; l public.registry_track_provider_links%rowtype;
- target uuid; events integer; valid_events integer; fail text;
+ target uuid; events integer; valid_events integer; fail text; s jsonb;
 begin
  if mizizi_private.is_recording_worker_login_v1() is not true then
   raise exception using errcode='42501',message='Restricted worker session required'; end if;
@@ -591,6 +651,8 @@ begin
   or g.operation_key<>op.operation_key or g.operation_version<>1 or g.max_rows<>1
   or g.required_user_capability_key is not null or op.plan_fingerprint is distinct from g.plan_fingerprint
   or g.plan_fingerprint is distinct from platform_private.registry_plan_fingerprint(p)
+  or p->>'policy_payload' is null
+  or encode(extensions.digest(p->>'policy_payload','sha256'),'hex') is distinct from p->>'policy_sha'
   or (select count(*) from platform_private.registry_execution_grant_targets target_row
        where target_row.execution_grant_id=g.id)<>1
   or not exists(select 1 from platform_private.registry_execution_grant_targets target_row
@@ -626,6 +688,14 @@ begin
   return jsonb_build_object('operationId',op.id,
    'status',case when fail='provider_identity_bound_to_other_track' then 'conflict' else 'failed' end,
    'reasonCode',fail);
+ end if;
+ if fail is null then
+  s:=mizizi_private.recording_enrichment_subject_v1((p->>'job_id')::uuid,p->>'policy_payload');
+  if s is null or s->>'recordingId' is distinct from p->>'recording_id'
+   or s->>'determinationEventId' is distinct from p->>'determination_event_id'
+   or s->>'determinationRevision' is distinct from p->>'determination_revision'
+   or s->>'policySha' is distinct from p->>'policy_sha'
+  then fail:='current_recording_or_policy_binding_mismatch'; end if;
  end if;
  if fail is null then
   select * into e from platform_private.registry_evidence_assertions where id=(p->>'evidence_assertion_id')::uuid
@@ -733,11 +803,11 @@ begin
     and not exists(select 1 from platform_private.registry_mutation_operations child
      where child.execution_grant_id=child_grant.id)) then dependent_media:=true; end if;
  if dependent_media then
-  update mizizi_private.recording_registry_execution_decisions_v1 set status='conflict',
+  update mizizi_private.recording_registry_execution_decisions_v1 set status='correction_required',
    reason_code='dependent_media_binding_requires_reverse_correction',
    reason='A machine media binding depends on this provider link. It must be corrected and read back first; the provider link was preserved.',updated_at=now()
   where operation_id=op.id;
-  return jsonb_build_object('operationId',op.id,'status','conflict',
+  return jsonb_build_object('operationId',op.id,'status','correction_required',
    'reasonCode','dependent_media_binding_requires_reverse_correction');
  end if;
  select count(*)::integer into event_count
@@ -1433,7 +1503,7 @@ begin
       'evidence_source_ref',c->>'evidence_source_ref','evidence_claim_payload',c->'evidence_claim_payload',
       'isrc_evidence_id',c->>'isrc_evidence_id','isrc_evidence_fingerprint',c->>'isrc_evidence_fingerprint',
       'expected_receipts',c->'expected_receipts','expected_track_state_fingerprint',expected_fp,
-      'policy_sha',c->>'policy_sha','effect_key',effect,'policy_ruleset_version','mizizi-recording-track-link-v1');
+      'policy_sha',c->>'policy_sha','policy_payload',p_policy,'effect_key',effect,'policy_ruleset_version','mizizi-recording-track-link-v1');
   elsif subject_type='track' then
     plan:=jsonb_build_object('operation_key',p_operation_key,'operation_version',1,
       'research_grant_id',c->>'research_grant_id','job_id',p_job,'recording_id',c->>'recording_id',
@@ -1442,7 +1512,7 @@ begin
       'track_id',target_id,'title',c->>'title','normalized_title',c->>'normalized_title','slug',c->>'slug','isrc',c->>'isrc',
       'identity_artist_id',c->>'identity_artist_id','collision_state_fingerprint',c->>'collision_state_fingerprint',
       'evidence_assertion_id',evidence_id,'evidence_assertion_fingerprint',evidence_fp,
-      'evidence_refs',c->'evidence_refs','policy_sha',c->>'policy_sha','effect_key',effect,
+      'evidence_refs',c->'evidence_refs','policy_sha',c->>'policy_sha','policy_payload',p_policy,'effect_key',effect,
       'trust_class','EXTERNAL_EVIDENCE','policy_ruleset_version','mizizi-recording-track-create-v1');
   else
     plan:=jsonb_build_object('operation_key',p_operation_key,'operation_version',1,
@@ -1452,7 +1522,7 @@ begin
       'release_id',target_id,'title',c->>'title','normalized_title',c->>'normalized_title','slug',c->>'slug','upc',c->>'upc',
       'identity_artist_id',c->>'identity_artist_id','collision_state_fingerprint',c->>'collision_state_fingerprint',
       'evidence_assertion_id',evidence_id,'evidence_assertion_fingerprint',evidence_fp,
-      'evidence_refs',c->'evidence_refs','policy_sha',c->>'policy_sha','effect_key',effect,
+      'evidence_refs',c->'evidence_refs','policy_sha',c->>'policy_sha','policy_payload',p_policy,'effect_key',effect,
       'trust_class','EXTERNAL_EVIDENCE','policy_ruleset_version','mizizi-recording-release-create-v1');
   end if;
   expected_fp:=case when p_operation_key='registry.track.recording_research_link' then expected_fp else null end;
@@ -1876,6 +1946,8 @@ begin
    or g.operation_key<>op.operation_key or g.operation_version<>1
    or op.plan_fingerprint<>g.plan_fingerprint
    or platform_private.registry_plan_fingerprint(p)<>g.plan_fingerprint
+    or p->>'policy_payload' is null
+    or encode(extensions.digest(p->>'policy_payload','sha256'),'hex') is distinct from p->>'policy_sha'
    or not mizizi_private.recording_research_grant_job_v1((p->>'job_id')::uuid,true)
    or not exists(select 1 from mizizi_private.recording_research_grant_jobs_v1 x
       join mizizi_private.recording_research_grants_v1 rg on rg.id=x.grant_id
@@ -1934,11 +2006,12 @@ begin
     fail:='draft_identity_evidence_mismatch';
   end if;
   if fail is null then
-    s:=mizizi_private.recording_enrichment_subject_v1((p->>'job_id')::uuid,p->>'policy_sha');
+    s:=mizizi_private.recording_enrichment_subject_v1((p->>'job_id')::uuid,p->>'policy_payload');
     if s is null or s->>'recordingId' is distinct from p->>'recording_id'
       or s->>'caseId' is distinct from p->>'case_id'
       or s->>'workspaceId' is distinct from p->>'workspace_id'
       or s->>'caseRevision' is distinct from p->>'case_revision'
+       or s->>'policySha' is distinct from p->>'policy_sha'
       or (g.operation_key<>'registry.track.recording_research_link'
         and (s->>'determinationEventId' is distinct from p->>'determination_event_id'
           or s->>'determinationRevision' is distinct from p->>'determination_revision')) then
@@ -2095,11 +2168,11 @@ begin
     and not exists(select 1 from platform_private.registry_mutation_operations existing_operation
      where existing_operation.execution_grant_id=dependent_grant.id));
   if dep_count>0 then
-   update mizizi_private.recording_registry_execution_decisions_v1 set status='conflict',
+   update mizizi_private.recording_registry_execution_decisions_v1 set status='correction_required',
     reason_code='dependent_registry_operations_require_reverse_correction',
     reason='Dependent Registry mutations must be corrected and read back first; this Charts link was preserved.',updated_at=now()
     where operation_id=op.id;
-   return jsonb_build_object('operationId',op.id,'status','conflict','reasonCode','dependent_registry_operations_require_reverse_correction');
+   return jsonb_build_object('operationId',op.id,'status','correction_required','reasonCode','dependent_registry_operations_require_reverse_correction');
   end if;
   select * into prior from platform_private.charts2_recording_determination_events_v1
    where id=d.previous_event_id;
@@ -2269,7 +2342,7 @@ begin
  if not mizizi_private.recording_research_grant_job_v1(p_job,true) then
   return jsonb_build_object('status','held','reason_code','stale_research_scope'); end if;
  -- Reconstruct the same bound job/case context as the Pass 2 assessment
- -- without trusting or requiring a policy document that Pass 2 does not store.
+ -- and validate the exact raw policy payload against the Pass 2 digest.
  select j.resource_id case_id,c.workspace_id,c.revision case_revision,c.subject_id recording_id,
   g.id grant_id,g.policy_sha,g.dimensions,j.input_payload
  into b from mizizi_private.recording_research_grant_jobs_v1 x
@@ -2284,7 +2357,8 @@ begin
    and w.status='active' and w.workspace_key='wakilisha-internal')
   and exists(select 1 from platform_private.command_receipts r where r.id=j.command_receipt_id
    and r.resource_id=c.id and r.status='succeeded' and r.command_type=j.command_type);
- if not found or p_policy is distinct from b.policy_sha then
+ if not found or p_policy is null
+   or encode(extensions.digest(p_policy,'sha256'),'hex') is distinct from b.policy_sha then
   return jsonb_build_object('status','held','reason_code','stale_research_policy_binding'); end if;
  select * into d from platform_private.charts2_current_determinations_v1()
   where recording_id=b.recording_id and state='confirmed';
@@ -2615,6 +2689,8 @@ begin
    or g.max_rows<>1 or g.required_user_capability_key is not null
    or op.plan_fingerprint is distinct from g.plan_fingerprint
    or g.plan_fingerprint is distinct from platform_private.registry_plan_fingerprint(p)
+    or p->>'policy_payload' is null
+    or encode(extensions.digest(p->>'policy_payload','sha256'),'hex') is distinct from p->>'policy_sha'
    or (select count(*) from platform_private.registry_execution_grant_targets target_row
        where target_row.execution_grant_id=g.id)<>1
    or not exists(select 1 from platform_private.registry_execution_grant_targets target_row
@@ -2671,13 +2747,14 @@ begin
    fail:='track_field_evidence_bundle_mismatch';
   end if;
   if fail is null then
-   s:=mizizi_private.recording_enrichment_subject_v1((p->>'job_id')::uuid,p->>'policy_sha');
+   s:=mizizi_private.recording_enrichment_subject_v1((p->>'job_id')::uuid,p->>'policy_payload');
    if s is null or s->>'recordingId' is distinct from p->>'recording_id'
     or s->>'caseId' is distinct from p->'assessment'->>'case_id'
     or s->>'workspaceId' is distinct from p->'assessment'->>'workspace_id'
     or s->>'caseRevision' is distinct from p->'assessment'->>'case_revision'
     or s->>'determinationEventId' is distinct from p->>'determination_event_id'
-    or s->>'determinationRevision' is distinct from p->>'determination_revision' then
+    or s->>'determinationRevision' is distinct from p->>'determination_revision'
+     or s->>'policySha' is distinct from p->>'policy_sha' then
     fail:='current_recording_or_determination_binding_mismatch';
    end if;
   end if;
@@ -2827,11 +2904,11 @@ begin
   dependents:=dependents+(select count(*)::integer from public.registry_track_provider_links l
    where l.track_id=(p->>'track_id')::uuid and l.match_status='matched');
   if dependents>0 then
-   update mizizi_private.recording_registry_execution_decisions_v1 set status='conflict',
+   update mizizi_private.recording_registry_execution_decisions_v1 set status='correction_required',
     reason_code='correction_preserves_dependent_provider_link',
     reason='The ISRC field has a dependent provider-link operation; reverse dependency verification is required before correction.',updated_at=now()
     where operation_id=op.id;
-   return jsonb_build_object('operationId',op.id,'status','conflict','reasonCode','correction_preserves_dependent_provider_link');
+   return jsonb_build_object('operationId',op.id,'status','correction_required','reasonCode','correction_preserves_dependent_provider_link');
   end if;
  end if;
  if t.status<>'active'
@@ -2895,6 +2972,7 @@ create function mizizi_private.plan_recording_grant_registry_track_fields_v1(p_g
 returns jsonb language plpgsql security definer
 set search_path=pg_catalog,platform_private,mizizi_private,extensions as $$
 declare b record; field text; dimension text; c jsonb; issued jsonb; result jsonb:='[]'::jsonb; effect text;
+ issued_track_ids uuid[]:='{}'::uuid[];
 begin
  if mizizi_private.is_recording_worker_login_v1() is not true
   or not mizizi_private.recording_research_grant_active_v1(p_grant) then
@@ -2906,6 +2984,12 @@ begin
    if not mizizi_private.recording_research_grant_dimension_v1(b.job_id,dimension) then continue; end if;
    c:=mizizi_private.recording_registry_track_field_candidate_v1(b.job_id,p_policy,field);
    if c->>'status'='eligible' then
+    -- Multiple fields can be eligible against one Track snapshot. Only issue the
+    -- first grant per target in this pass; the worker re-plans after its write
+    -- so every following field receives a current whole-Track fingerprint.
+    if c->>'track_id' is not null and (c->>'track_id')::uuid=any(issued_track_ids) then
+     continue;
+    end if;
     issued:=mizizi_private.issue_recording_registry_track_field_grant_v1(b.job_id,p_policy,field);
     effect:=issued->>'effect_key';
     if issued->>'status'='authorized' then
@@ -2933,6 +3017,12 @@ begin
        when issued->>'operation_status'='failed' then 'failed' else 'authorized' end,
       reason_code='exact_effect_replay',reason='The exact Track-field operation was read from its prior receipt.',updated_at=now()
      where d.research_grant_id=p_grant and d.job_id=b.job_id and d.action_key='track_field' and d.effect_key=effect;
+    end if;
+    if issued->>'track_id' is not null and (
+     issued->>'status'='authorized'
+     or (issued->>'status'='replay' and coalesce(issued->>'operation_status','') not in('failed','rejected','compensated'))
+    ) then
+     issued_track_ids:=array_append(issued_track_ids,(issued->>'track_id')::uuid);
     end if;
     result:=result||jsonb_build_array(issued);
    elsif c->>'status'='reused' then
@@ -3265,7 +3355,7 @@ begin
     'expected_track_state_fingerprint',c->>'track_state_fingerprint',
     'expected_media_asset_state_fingerprint',c->>'media_asset_state_fingerprint',
     'rights_status',c->>'rights_status','asset_purpose',c->>'asset_purpose','territory',c->>'territory',
-    'effect_key',effect,'policy_sha',p_policy,
+    'effect_key',effect,'policy_sha',c->>'policy_sha','policy_payload',p_policy,
     'policy_ruleset_version','mizizi-recording-media-binding-v1'
   );
   plan_fp:=platform_private.registry_plan_fingerprint(plan);
@@ -3385,12 +3475,14 @@ begin
        or target.expected_state_fingerprint is distinct from plan->>'expected_track_state_fingerprint'
        or plan->>'policy_ruleset_version'<>'mizizi-recording-media-binding-v1'
        or plan->>'operation_key'<>g.operation_key
+       or plan->>'policy_payload' is null
+       or encode(extensions.digest(plan->>'policy_payload','sha256'),'hex') is distinct from plan->>'policy_sha'
        or plan->>'source_url' is null or plan->>'media_asset_id' is null
     then
       raise exception using errcode='42501',message='Exact D/E target or plan is malformed';
     end if;
     c:=mizizi_private.recording_registry_de_candidate_v1(
-      (plan->>'job_id')::uuid,plan->>'policy_sha','media_asset_binding');
+      (plan->>'job_id')::uuid,plan->>'policy_payload','media_asset_binding');
     if c->>'status'<>'eligible'
        or c->>'track_id'<>plan->>'track_id'
        or c->>'media_asset_id'<>plan->>'media_asset_id'
@@ -3492,6 +3584,7 @@ declare
   events integer;
   valid_events integer;
   provider_links integer;
+  s jsonb;
   fail text;
 begin
   if mizizi_private.is_recording_worker_login_v1() is not true then
@@ -3519,6 +3612,8 @@ begin
     plan:=g.plan_payload;
     if g.id is distinct from op.execution_grant_id
        or g.plan_fingerprint is distinct from platform_private.registry_plan_fingerprint(plan)
+       or plan->>'policy_payload' is null
+       or encode(extensions.digest(plan->>'policy_payload','sha256'),'hex') is distinct from plan->>'policy_sha'
        or (select count(*) from platform_private.registry_execution_grant_targets target_row
            where target_row.execution_grant_id=g.id)<>1
        or not exists(
@@ -3553,6 +3648,14 @@ begin
     then fail:='execution_authority_mismatch'; end if;
   end if;
   if fail is null then
+     s:=mizizi_private.recording_enrichment_subject_v1((plan->>'job_id')::uuid,plan->>'policy_payload');
+     if s is null or s->>'recordingId' is distinct from plan->>'recording_id'
+        or s->>'determinationEventId' is distinct from plan->>'determination_event_id'
+        or s->>'determinationRevision' is distinct from plan->>'determination_revision'
+        or s->>'policySha' is distinct from plan->>'policy_sha'
+     then fail:='current_recording_or_policy_binding_mismatch'; end if;
+   end if;
+   if fail is null then
     select * into evidence from platform_private.registry_evidence_assertions e
     where e.id=(plan->>'evidence_assertion_id')::uuid
       and e.assertion_fingerprint=plan->>'evidence_assertion_fingerprint'
@@ -3791,6 +3894,7 @@ declare
   effect text;
   determination_event uuid;
   determination_revision integer;
+  issued_track_ids uuid[]:='{}'::uuid[];
 begin
   if mizizi_private.is_recording_worker_login_v1() is not true
      or not mizizi_private.recording_research_grant_active_v1(p_grant)
@@ -3846,6 +3950,11 @@ begin
 
     candidate:=mizizi_private.recording_registry_de_candidate_v1(b.job_id,p_policy,'media_asset_binding');
     if candidate->>'status'='eligible' then
+      -- This executor changes the whole Track row. Keep one exact Track snapshot
+      -- per planning pass and let the dispatcher re-plan after the first write.
+      if candidate->>'track_id' is not null and (candidate->>'track_id')::uuid=any(issued_track_ids) then
+        continue;
+      end if;
       issued:=mizizi_private.issue_recording_registry_de_execution_grant_v1(
         b.job_id,p_policy,'registry.track.recording_research_media_asset_bind',p_grant);
       if issued->>'status'='authorized' then
@@ -3879,6 +3988,12 @@ begin
         on conflict(research_grant_id,job_id,action_key,effect_key) do update set
           status='held',reason_code=excluded.reason_code,reason=excluded.reason,updated_at=now()
         where mizizi_private.recording_registry_execution_decisions_v1.status in ('held','reused');
+      end if;
+      if issued->>'track_id' is not null and (
+       issued->>'status'='authorized'
+       or (issued->>'status'='replay' and coalesce(issued->>'operation_status','') not in('failed','rejected','compensated'))
+      ) then
+        issued_track_ids:=array_append(issued_track_ids,(issued->>'track_id')::uuid);
       end if;
       out_rows:=out_rows||jsonb_build_array(issued);
     else

@@ -82,6 +82,7 @@ export function hasReusableProviderEvidenceV1(
   spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
    duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
   musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc"],duration:["durationMs"]},
+  // YouTube API results are deliberately never reusable retained evidence.
   web:{isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc","label","distributor"],duration:["durationMs"],credits:["composer","lyricist","producer","performer"]}
  };
  // Conflicts are retained and block admission, but they do not answer the
@@ -117,6 +118,7 @@ const providerFields:Record<string,Record<string,readonly string[]>>={
   apple_music:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor","releaseDetailsChecked"],duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],credits:["composer","creditsChecked"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
   spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor","releaseDetailsChecked"],duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
   musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc"],duration:["durationMs"]},
+  youtube:{isrc:["isrc"]},
   web:{isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc","label","distributor"],duration:["durationMs"],credits:["composer","lyricist","producer","performer"]},
 };
 /** A provider is useful only when at least one in-scope requested field is

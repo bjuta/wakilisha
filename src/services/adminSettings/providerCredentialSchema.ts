@@ -82,13 +82,13 @@ export const PROVIDER_CREDENTIAL_SCHEMAS: ProviderCredentialSchema[] = [
   {
     id: "youtube",
     title: "YouTube",
-    description: "oEmbed previews, fallback search, video IDs, and watch page metadata.",
+    description: "oEmbed previews, fallback search and watch metadata. MIZIZI may use the same API key for lead-only ISRC discovery after the exact API research method is reviewed and explicitly enabled.",
     requiredEnvVars: [],
     optionalEnvVars: ["YOUTUBE_API_KEY"],
     fields: [
       { key: "enableOembed", label: "Enable YouTube oEmbed", type: "toggle", defaultValue: true, helpText: "oEmbed can work without an API key." },
       { key: "enableFallbackSearch", label: "Enable YouTube Fallback Search", type: "toggle", defaultValue: false, helpText: "Requires a YouTube API key." },
-      { key: "apiKey", label: "YouTube API Key", type: "secret", secret: true, envVar: "YOUTUBE_API_KEY" },
+      { key: "apiKey", label: "YouTube API Key", type: "secret", secret: true, envVar: "YOUTUBE_API_KEY", helpText: "MIZIZI use remains off until the exact YouTube API research method is reviewed and authorized in its versioned source policy. This does not enable YouTube fallback search." },
       { key: "defaultEmbedBehavior", label: "Default Embed Behavior", type: "select", defaultValue: "oembed_first", options: [{ label: "Use oEmbed first", value: "oembed_first" }, { label: "Use API search first", value: "api_search_first" }, { label: "Only explicit links", value: "explicit_links_only" }] },
     ],
     envTemplate: "YOUTUBE_API_KEY=",

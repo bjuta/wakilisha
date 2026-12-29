@@ -1,4 +1,4 @@
-/** Brave is MIZIZI-owned. Anthropic, Apple Music and Spotify share the
+/** Brave is MIZIZI-owned. Anthropic, Apple Music, Spotify and YouTube share
  * existing platform provider settings, so rotation updates their authority. */
 export const MIZIZI_VAULT_CREDENTIALS = {
   MIZIZI_BRAVE_SEARCH_API_KEY: "mizizi_brave_search_api_key",
@@ -10,6 +10,9 @@ export const MIZIZI_SHARED_CREDENTIALS = {
   APPLE_MUSIC_PRIVATE_KEY: "apple_music_private_key",
   SPOTIFY_CLIENT_ID: "spotify_client_id",
   SPOTIFY_CLIENT_SECRET: "spotify_client_secret",
+  // Reuse the YouTube key already managed by Admin → Settings → Integrations.
+  // The worker still requires an explicit lead-only policy rule before use.
+  YOUTUBE_API_KEY: "youtube_api_key",
 } as const;
 export const MIZIZI_CREDENTIALS = {...MIZIZI_VAULT_CREDENTIALS,...MIZIZI_SHARED_CREDENTIALS} as const;
 export type MiziziCredential = keyof typeof MIZIZI_CREDENTIALS;

@@ -24,3 +24,11 @@ test("ambiguous and untrusted selectors are refused",()=>{
     [{sourceRef:"http://example.org/a",originGroup:"origin-a",sourceClass:"lead"}]])
     assert.throws(()=>parsePolicy({...policy,isrcEvidenceRules:rules}));
 });
+test("YouTube is authorized only as a lead when Apple is available to confirm the ISRC",()=>{
+  const youtube={provider:"youtube",originGroup:"youtube-data-api",sourceClass:"lead"};
+  assert.doesNotThrow(()=>parsePolicy({...policy,sources:{...policy.sources,apple_music:{},youtube:{}},isrcEvidenceRules:[youtube]}));
+  assert.throws(()=>parsePolicy({...policy,sources:{...policy.sources,apple_music:{},youtube:{}},
+    isrcEvidenceRules:[{...youtube,sourceClass:"primary_authority"}]}),/YOUTUBE_SOURCE_MUST_BE_LEAD/);
+  assert.throws(()=>parsePolicy({...policy,sources:{...policy.sources,youtube:{}},isrcEvidenceRules:[youtube]}),
+    /YOUTUBE_CONFIRMATION_SOURCE_REQUIRED/);
+});

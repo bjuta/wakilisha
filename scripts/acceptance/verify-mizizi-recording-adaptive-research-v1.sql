@@ -29,6 +29,8 @@ begin
   or position('corroborated' in assessment)=0 or position('count(*) from origins' in assessment)=0
   or position('disposition' in admission)=0 or position('evidenceIds' in admission)=0
   or position('expectedEvidence' in attempt)=0 or position('planFingerprint' in attempt)=0
+  or position('youtube' in attempt)=0 or position('isrc' in attempt)=0
+  or position('youtube' in observation)>0
   or position('providerObjectId' in attempt)=0 or position('releaseUpc' in observation)=0
   or position('composer' in observation)=0 or position('artworkRef' in observation)=0
   or position('playback_state' in observation)=0

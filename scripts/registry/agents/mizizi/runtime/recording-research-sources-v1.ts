@@ -5,17 +5,17 @@ import { researchBraveWeb } from "./recording-brave-web-v1";
 import { directUrl, researchDirectWeb } from "./recording-direct-web-v1";
 import { appleMusicCatalogSong, appleMusicCatalogSearch, parseAppleMusicSongV1 } from "./run-recording-apple-music-pilot-v1";
 
-export const RESEARCH_PROVIDERS = ["apple_music","spotify","musicbrainz","web"] as const;
+export const RESEARCH_PROVIDERS = ["apple_music","spotify","musicbrainz","youtube","web"] as const;
 export type Provider = typeof RESEARCH_PROVIDERS[number];
 export type Fields = Record<string,string|number|boolean>;
 export type SourcePolicy = Readonly<{ allowedDomains?:readonly string[]; discoveryUrls?:readonly string[] }>;
 export type IsrcEvidenceRule = Readonly<{
- sourceRef?:string; provider?:"apple_music"|"spotify"|"musicbrainz"; originGroup:string;
+ sourceRef?:string; provider?:"apple_music"|"spotify"|"musicbrainz"|"youtube"; originGroup:string;
  sourceClass:"primary_authority"|"independent_reporting"|"lead";
 }>;
 export type RecordingResearchPolicy = Readonly<{ isrcEvidenceRules?:readonly IsrcEvidenceRule[]; sources:Partial<Record<Provider,SourcePolicy>>; webModel?:string; webMode?:"direct_v1"|"brave_v1"; webUserAgent?:string; musicbrainzUserAgent:string }>;
 export type ResearchSubject = Readonly<{ title:string; artist:string; dimensions?:readonly string[]; leads:readonly {provider:string;objectId:string}[]; assertions:readonly {field:string;value:unknown}[]; researchIsrc?:string }>;
-export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict" }>;
+export type Candidate = Readonly<{ provider:Provider; objectId:string; sourceRef:string; payloadSha:string; fields:Fields; standing:"candidate"|"conflict"; sourceClass?:"lead" }>;
 export type ResearchIO = (units:number, task:()=>Promise<unknown>)=>Promise<unknown>;
 export const sha = (x:unknown)=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export function obj(x:unknown):Record<string,unknown>{
@@ -157,6 +157,47 @@ export async function researchMusicBrainz(s:ResearchSubject,io:ResearchIO,policy
  })).slice(0,3);
 }
 
+/** YouTube is a lead source only. Search results are held in memory for the
+ * current job, never written as YouTube API Data. Only an explicitly labelled
+ * ISRC is passed to Apple for an independent catalogue lookup. */
+export async function researchYouTube(s:ResearchSubject,io:ResearchIO,env:NodeJS.ProcessEnv=process.env):Promise<Candidate[]>{
+ const key=env.YOUTUBE_API_KEY;
+ if(!key)throw new Error("MIZIZI_YOUTUBE_NOT_CONFIGURED");
+ const url=new URL("https://youtube.googleapis.com/youtube/v3/search");
+ url.searchParams.set("part","snippet");url.searchParams.set("type","video");
+ url.searchParams.set("maxResults","5");url.searchParams.set("regionCode","KE");
+ url.searchParams.set("q",s.title+" "+s.artist);
+ url.searchParams.set("fields","items(id/videoId,snippet(description))");
+ url.searchParams.set("key",key);
+ const payload=obj(await io(1,async()=>{
+  const response=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(12000),headers:{Accept:"application/json"}});
+  const body=obj(await response.json().catch(()=>({})));
+  if(!response.ok){
+   const reasons=rows(obj(body.error).errors).map(x=>String(x.reason??""));
+   if(reasons.some(x=>["quotaExceeded","dailyLimitExceeded","rateLimitExceeded"].includes(x)))
+    throw new Error("MIZIZI_YOUTUBE_QUOTA_EXHAUSTED");
+   throw new Error("MIZIZI_YOUTUBE_HTTP_"+response.status);
+  }
+  return body;
+ }));
+ const found:Candidate[]=[];
+ for(const item of rows(payload.items)){
+  const id=obj(item.id).videoId;
+  if(typeof id!=="string"||! /^[A-Za-z0-9_-]{11}$/.test(id))continue;
+  const description=obj(item.snippet).description;
+  // Do not retain title, channel, description, statistics or the API payload.
+  // A code is only a lead until Apple or another classified source confirms it.
+  const match=typeof description==="string"?description.match(/\bISRC\s*[:#-]?\s*([A-Z]{2}[A-Z0-9]{3}[0-9]{7})\b/i):null;
+  if(!match)continue;
+  const raw={videoId:id,isrc:match[1].toUpperCase()};
+  found.push({provider:"youtube",objectId:id,sourceRef:"https://www.youtube.com/watch?v="+id,
+   payloadSha:sha(raw),fields:{isrc:raw.isrc},standing:"candidate",sourceClass:"lead"});
+ }
+ // One lead is enough to trigger an independent catalogue re-query. Avoid
+ // spending more quota or carrying multiple transient identifiers per job.
+ return found.slice(0,1);
+}
+
 /** Brave supplies discovery leads. Publisher pages supply evidence. */
 export async function researchWeb(s:ResearchSubject,io:ResearchIO,policy:RecordingResearchPolicy,maxRequests:number,env:NodeJS.ProcessEnv=process.env):Promise<Candidate[]>{
  if(!policy.webUserAgent)throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
@@ -182,6 +223,7 @@ export function parsePolicy(raw:unknown):RecordingResearchPolicy{
     ...(v.webMode==="direct_v1"?{discoveryUrls:[...new Set(discovery as string[])].sort()}: {})}: {})};
  }
  if(!result.web)throw new Error("MIZIZI_WEB_RESEARCH_DOMAINS_REQUIRED");
+ if(result.youtube&&!result.apple_music)throw new Error("MIZIZI_YOUTUBE_CONFIRMATION_SOURCE_REQUIRED");
  if(v.webMode==="direct_v1"||v.webMode==="brave_v1"){
   if(typeof v.webUserAgent!=="string"||!/^WAKILISHAResearch\/1\.0 \(https:\/\/wakilisha\.africa\)$/.test(v.webUserAgent))throw new Error("MIZIZI_WEB_USER_AGENT_REQUIRED");
  }else if(v.webMode!==undefined||typeof v.webModel!=="string"||!/^claude-[a-z0-9.-]+$/.test(v.webModel))throw new Error("MIZIZI_WEB_DIRECT_POLICY_REQUIRED");
@@ -192,7 +234,7 @@ export function parsePolicy(raw:unknown):RecordingResearchPolicy{
    throw new Error("MIZIZI_ISRC_SOURCE_RULES_INVALID");
   rules=v.isrcEvidenceRules.map(raw=>{
    const r=obj(raw), ref=sourceUrl(r.sourceRef);
-   const provider=typeof r.provider==="string"&&["apple_music","spotify","musicbrainz"].includes(r.provider)
+   const provider=typeof r.provider==="string"&&["apple_music","spotify","musicbrainz","youtube"].includes(r.provider)
     ? r.provider as IsrcEvidenceRule["provider"]:undefined;
    if((r.sourceRef!==undefined&&(!ref||ref!==r.sourceRef))||(r.provider!==undefined&&!provider)
     ||Boolean(ref)===Boolean(provider)||typeof r.originGroup!=="string"||!/^[A-Za-z0-9:_-]{4,128}$/.test(r.originGroup)
@@ -202,8 +244,12 @@ export function parsePolicy(raw:unknown):RecordingResearchPolicy{
   });
   const selector=(r:IsrcEvidenceRule)=>r.sourceRef?"url:"+r.sourceRef:"provider:"+r.provider;
   if(new Set(rules.map(selector)).size!==rules.length)throw new Error("MIZIZI_ISRC_SOURCE_RULES_INVALID");
+  if(rules.some(r=>r.provider==="youtube"&&r.sourceClass!=="lead"))
+   throw new Error("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
   rules.sort((a,b)=>selector(a)<selector(b)?-1:selector(a)>selector(b)?1:0);
  }
+ if(result.youtube&&!rules?.some(r=>r.provider==="youtube"&&r.sourceClass==="lead"))
+  throw new Error("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
  return {sources:Object.fromEntries(RESEARCH_PROVIDERS.filter(p=>result[p]).map(p=>[p,result[p]!])) as RecordingResearchPolicy["sources"],...(v.webMode==="direct_v1"?{webMode:"direct_v1" as const,webUserAgent:v.webUserAgent as string}:v.webMode==="brave_v1"?{webMode:"brave_v1" as const,webUserAgent:v.webUserAgent as string}:{webModel:v.webModel as string}),musicbrainzUserAgent:String(v.musicbrainzUserAgent??""),...(rules?{isrcEvidenceRules:rules}:{})};
 }
 

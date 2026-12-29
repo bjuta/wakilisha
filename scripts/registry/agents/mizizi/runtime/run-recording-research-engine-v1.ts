@@ -9,7 +9,7 @@ import pg from "pg";
 import { summarizeRecordingResearchCoverageV1, hasReusableProviderEvidenceV1, registrySatisfiedDimensionsV1 } from "./recording-research-coverage-v1";
 import { createRegistryPool } from "../../../phase1-db";
 import { runResearchWorkerCycleV1, type ResearchJobV1, type VerifiedRecordingResearchSourceV1, type WorkerRpc } from "./research-worker-cycle-v1";
-import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchWeb,
+import { obj, sha, parsePolicy, RESEARCH_PROVIDERS, researchApple,researchSpotify,researchMusicBrainz,researchYouTube,researchWeb,
  type Candidate,type RecordingResearchPolicy,type ResearchSubject,type ResearchIO,type Provider } from "./recording-research-sources-v1";
 import { planRecordingResearchV2 } from "./recording-research-plan-v2";
 import { projectDiscographyResearchContextV2 } from "./recording-discography-reuse-v1";
@@ -90,6 +90,9 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    const aliases:Record<string,string>={duration_ms:"durationMs",release_title:"releaseTitle",release_date:"releaseDate",credits:"credit",artist_display:"artist"};
    for(const a of subject.assertions)if(a.value!=null){const k=aliases[a.field]??a.field;knownValues[k]=a.value;remember(k,a.value);}
    let retained=list(r.retained);const sourceRefs=new Set<string>();
+   // Only the normalized ISRC survives this worker invocation. Never attach a
+   // YouTube video id, URL, title, channel or API payload to a retained record.
+   let youtubeLeadFindings:Array<{provider:"youtube";fields:{isrc:string};standing:"candidate"}> = [];
    let isrc=typeof obj(r.registry).isrc==="string"?String(obj(r.registry).isrc):undefined;
    for(const previous of retained){
     if(typeof previous.evidenceId!=="string"||!UUID.test(previous.evidenceId))throw new Error("MIZIZI_RESEARCH_BAD_RECEIPT");
@@ -118,11 +121,19 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
    const adapters={apple_music:(s:ResearchSubject,io:ResearchIO)=>researchApple(s,io,env),
     spotify:(s:ResearchSubject,io:ResearchIO)=>researchSpotify(s,io,env),
     musicbrainz:(s:ResearchSubject,io:ResearchIO)=>researchMusicBrainz(s,io,policy,isrc),
+    youtube:(s:ResearchSubject,io:ResearchIO)=>researchYouTube(s,io,env),
     web:async(s:ResearchSubject,io:ResearchIO)=>researchWeb(s,io,policy,Math.min(7,20-reserved),env),
     ...input.adapters};
    let existing=obj(r.sourceAttempts);
    for(const provider of RESEARCH_PROVIDERS){
     if(!policy.sources[provider]){
+     // The older v1 journal has a fixed provider allowlist. Do not try to
+     // record a not-authorized YouTube attempt there; policy omission already
+     // prevents the planner from selecting it.
+     if(provider==="youtube"){
+      existing[provider]={status:"not_authorized",actualRequests:0,candidates:0};
+      continue;
+     }
      await query("select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)",
       [job.jobId,workerId,provider,"not_authorized",0,0]);
      existing[provider]={status:"not_authorized",actualRequests:0,candidates:0};
@@ -137,7 +148,7 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      ...(discography.fingerprint?{fingerprint:discography.fingerprint}:{})},
     findings:[...retained.map(f=>({fields:obj(f.fields),standing:String(f.standing),...(typeof f.provider==="string"?{provider:f.provider}:{}),
       ...(typeof f.evidenceId==="string"?{sourceId:f.evidenceId,fingerprint:sha([f.evidenceId,f.fields,f.standing])}:{})})),
-     ...(discographyFinding?[discographyFinding]:[])],
+     ...(discographyFinding?[discographyFinding]:[]),...youtubeLeadFindings],
     sourceAttempts:existing as Partial<Record<Provider,{status?:unknown;planFingerprint?:unknown}>>,
     policy,requestsRemaining:Math.max(0,20-reserved),nowMs:Date.now()});
    let failure=false;
@@ -147,6 +158,10 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
      // The accepted Registry facts already settle this scoped job. Preserve the
      // per-source terminal reasons without creating an external-research plan.
      for(const provider of RESEARCH_PROVIDERS)if(!existing[provider]){
+      if(provider==="youtube"){
+       existing[provider]={status:"registry_satisfied",actualRequests:0,candidates:0};
+       continue;
+      }
       await query("select mizizi_private.record_recording_research_source_attempt_v1($1::uuid,$2::text,$3::text,$4::text,$5::int,$6::int)",
        [job.jobId,workerId,provider,"registry_satisfied",0,0]);
       existing[provider]={status:"registry_satisfied",actualRequests:0,candidates:0};
@@ -213,7 +228,34 @@ export function createRecordingResearchHandler(input:{query:Query;workerId:strin
       }
       throw error;
      }
-     if(candidates.length>12||sourceRefs.size+candidates.length>20)throw new Error("MIZIZI_RESEARCH_FINDINGS_LIMIT");
+     if(candidates.length>12||(provider!=="youtube"&&sourceRefs.size+candidates.length>20))throw new Error("MIZIZI_RESEARCH_FINDINGS_LIMIT");
+     if(provider==="youtube"){
+      if(!policy.isrcEvidenceRules?.some(rule=>rule.provider==="youtube"&&rule.sourceClass==="lead"))
+       throw new Error("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
+      const normalized=candidates.map(candidate=>{
+       if(candidate.provider!=="youtube"||candidate.sourceClass!=="lead"||candidate.standing!=="candidate"
+        ||Object.keys(candidate.fields).length!==1||typeof candidate.fields.isrc!=="string")
+        throw new Error("MIZIZI_YOUTUBE_LEAD_CONTRACT_INVALID");
+       const code=candidate.fields.isrc.trim().replace(/[-\s]/g,"").toUpperCase();
+       if(!/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(code))
+        throw new Error("MIZIZI_YOUTUBE_LEAD_CONTRACT_INVALID");
+       return {provider:"youtube" as const,fields:{isrc:code},standing:"candidate" as const};
+      }).slice(0,Math.max(0,21-retained.length-(discographyFinding?1:0)));
+      // Keep only an ISRC hint in memory. The video identifier, API response,
+      // title, channel, description and URL are discarded before the next step.
+      youtubeLeadFindings=normalized;
+      if(normalized[0]){
+       isrc=normalized[0].fields.isrc;
+       subject={...subject,researchIsrc:isrc};
+      }
+      // A lead is not retained evidence. The durable journal records only that
+      // this provider yielded no admissible evidence, with no result count.
+      const status="no_evidence";
+      await query(ATTEMPT,[job.jobId,workerId,provider,questions,expectedEvidence,inputFingerprint,status,actual,0]);
+      existing[provider]={status,planFingerprint:inputFingerprint};
+      candidates=[];
+      continue;
+     }
      await query("begin",[]);
      try{
       for(const candidate of candidates){

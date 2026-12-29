@@ -1,7 +1,7 @@
 const KEYS = [
   "MIZIZI_BRAVE_SEARCH_API_KEY",
   "APPLE_MUSIC_TEAM_ID", "APPLE_MUSIC_KEY_ID", "APPLE_MUSIC_PRIVATE_KEY",
-  "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET",
+  "SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "YOUTUBE_API_KEY",
 ] as const;
 
 export function recordingProviderCredentials(raw: unknown): Record<string,string> {
