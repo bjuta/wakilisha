@@ -1,8 +1,13 @@
 import {describe,expect,it} from "vitest";
+import {readFileSync} from "node:fs";
 import {collectQualifiedMdundo} from "../../supabase/functions/_shared/charts2-mdundo-server-collection.mjs";
 import {scoreCharts2DeterminedPreviewV2,CHARTS2_DETERMINATION_SNAPSHOT_V1} from "../../supabase/functions/_shared/charts2-private-scoring-v1.mjs";
 import {listCharts2SourceContracts} from "../../supabase/functions/_shared/charts2-original-candidate.mjs";
 import {MDUndo_MODE,MDUndo_PARSER} from "../../supabase/functions/_shared/charts2-mdundo-page-upload.mjs";
+
+const STUDIO=readFileSync("src/pages/admin/charts/studio/page.tsx","utf8");
+const CAPTURE=readFileSync("supabase/functions/charts2-capture/index.ts","utf8");
+const UPLOAD_MIGRATION=readFileSync("supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql","utf8");
 
 function page(depth:number) {
   return new TextEncoder().encode(Array.from({length:depth},(_,i)=>
@@ -52,5 +57,21 @@ describe("Mdundo server collection",()=>{
     expect(()=>score(r)).not.toThrow();
     m.parser_version="unrecognized";
     expect(()=>score(r)).toThrow("charts2_scoring_mdundo_upload_unqualified");
+  });
+});
+
+describe("Mdundo researcher-origin fallback",()=>{
+  it("keeps the private upload available without admitting unattended collection",()=>{
+    expect(STUDIO).toContain('disabled={!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}');
+    expect(STUDIO).toContain("This records private evidence only; it does not admit automated collection.");
+    expect(CAPTURE).toContain('server.rpc("charts2_get_mdundo_upload_method_context_v1")');
+    expect(CAPTURE).toContain('server.rpc("charts2_get_collector_method_v1",{p_source_key:key})');
+    expect(UPLOAD_MIGRATION).toContain("method_revision >= 0");
+    expect(UPLOAD_MIGRATION).toContain("charts2_mdundo_upload_method_context_invalid");
+    const manualBranch=UPLOAD_MIGRATION.split("elsif capture_mode = 'mdundo_page_upload' then")[1]
+      ?.split("elsif capture_mode = 'official_export_upload' then")[0]??"";
+    expect(manualBranch).toContain("charts2_mdundo_upload_method_context_invalid");
+    expect(manualBranch).not.toContain("authorization_expires_at");
+    expect(manualBranch).not.toContain("review_state");
   });
 });
