@@ -8427,6 +8427,11 @@ isOneToOne: false
               "exact_endpoint": string,"method_revision": number,"reviewed_method": string,"source_key": string
             }[]
                            },
+"charts2_get_mdundo_upload_method_context_v1":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "method_revision": number
+            }[]
+                           },
 "charts2_private_freeze_preflight_v1":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },

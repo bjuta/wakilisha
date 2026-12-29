@@ -754,10 +754,10 @@ async function handle(req:Request) {
       bytes=await bodyBytes(key,file,"text/html");
       try {validateMdundoUpload(new TextDecoder("utf-8",{fatal:true}).decode(bytes),at);}
       catch {throw new Reject(422,"charts2_mdundo_upload_unqualified");}
-      const decision=await server.rpc("charts2_get_collector_method_v1",{p_source_key:key});
+      const decision=await server.rpc("charts2_get_mdundo_upload_method_context_v1");
       const method=decision.data?.[0];
-      if(decision.error||!method||method.reviewed_method!=="GET"||method.exact_endpoint!==endpoint)
-        throw new Reject(409,"charts2_source_method_held");
+      if(decision.error||!method||!Number.isInteger(method.method_revision)||method.method_revision<0)
+        throw new Reject(409,"charts2_mdundo_upload_context_unavailable");
       methodRevision=method.method_revision;pageCapturedAt=at;
       contentType="text/html";captureMode=MDUndo_MODE;exportAcknowledgement=ack;declaredExportSha=sha;
     }else if(mode==="upload_official_youtube_export"){
