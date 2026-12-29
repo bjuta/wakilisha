@@ -123,6 +123,20 @@ begin
     raise exception 'charts2_capture_service_only_rpc_grant_invalid';
   end if;
 
+  if not has_function_privilege(
+      'service_role','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE'
+    ) or has_function_privilege(
+      'anon','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE'
+    ) or has_function_privilege(
+      'authenticated','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE'
+    ) then
+    raise exception 'charts2_mdundo_upload_context_rpc_grant_invalid';
+  end if;
+  if (select count(*) from public.charts2_get_mdundo_upload_method_context_v1()
+      where method_revision=0) <> 1 then
+    raise exception 'charts2_held_mdundo_upload_context_missing';
+  end if;
+
   if exists(select 1 from public.charts2_get_collector_method_v1('apple_ke')) then
     raise exception 'charts2_held_source_unexpectedly_collectable';
   end if;
