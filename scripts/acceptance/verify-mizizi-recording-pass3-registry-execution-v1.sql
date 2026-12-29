@@ -37,6 +37,26 @@ end
 $operation_contract$;
 \echo MIZIZI_PASS3_REGISTRY_EXECUTION_CONTRACT=PASS
 
+do $youtube_lead_boundary$
+declare attempt text; observation text;
+begin
+  select pg_get_functiondef(
+    'mizizi_private.record_recording_research_source_attempt_v2(uuid,text,text,text[],text[],text,text,integer,integer)'::regprocedure
+  ) into strict attempt;
+  select pg_get_functiondef(
+    'mizizi_private.record_recording_research_observation_v1(uuid,text,text,text,text,text,jsonb,text)'::regprocedure
+  ) into strict observation;
+
+  if position('p_provider=''youtube''' in attempt)=0
+     or position('p_questions is distinct from array' in attempt)=0
+     or position('p_expected_evidence is distinct from array' in attempt)=0
+     or position('array[''isrc'']::text[]' in attempt)=0
+     or position('youtube' in observation)>0
+  then raise exception 'Pass 3 YouTube lead boundary drifted'; end if;
+end
+$youtube_lead_boundary$;
+\echo MIZIZI_PASS3_YOUTUBE_LEAD_BOUNDARY=PASS
+
 do $operation_family_contract$
 declare expected record; actual platform_private.registry_operation_types%rowtype;
  admin_issue text;
@@ -73,6 +93,120 @@ begin
 end
 $operation_family_contract$;
 \echo MIZIZI_PASS3_OPERATION_FAMILIES=PASS
+
+do $policy_payload_binding$
+declare
+  provider_candidate text;
+  provider_issue text;
+  provider_verify text;
+  bf_candidate text;
+  bf_issue text;
+  bf_verify text;
+  field_candidate text;
+  field_issue text;
+  field_verify text;
+  media_issue text;
+  media_execute text;
+  media_verify text;
+begin
+  select pg_get_functiondef('mizizi_private.recording_registry_provider_link_candidate_v1(uuid,text,text)'::regprocedure)
+    into strict provider_candidate;
+  select pg_get_functiondef('mizizi_private.issue_recording_registry_provider_link_grant_v1(uuid,text,text)'::regprocedure)
+    into strict provider_issue;
+  select pg_get_functiondef('mizizi_private.verify_recording_registry_provider_link_v1(uuid)'::regprocedure)
+    into strict provider_verify;
+  select pg_get_functiondef('mizizi_private.recording_registry_identity_candidate_v1(uuid,text,text)'::regprocedure)
+    into strict bf_candidate;
+  select pg_get_functiondef('mizizi_private.issue_recording_registry_bf_grant_v1(uuid,text,text)'::regprocedure)
+    into strict bf_issue;
+  select pg_get_functiondef('mizizi_private.verify_recording_registry_bf_v1(uuid)'::regprocedure)
+    into strict bf_verify;
+  select pg_get_functiondef('mizizi_private.recording_registry_track_field_candidate_v1(uuid,text,text)'::regprocedure)
+    into strict field_candidate;
+  select pg_get_functiondef('mizizi_private.issue_recording_registry_track_field_grant_v1(uuid,text,text)'::regprocedure)
+    into strict field_issue;
+  select pg_get_functiondef('mizizi_private.verify_recording_registry_track_field_v1(uuid)'::regprocedure)
+    into strict field_verify;
+  select pg_get_functiondef('mizizi_private.issue_recording_registry_de_execution_grant_v1(uuid,text,text,uuid)'::regprocedure)
+    into strict media_issue;
+  select pg_get_functiondef('mizizi_private.execute_recording_registry_media_asset_bind_v1(uuid)'::regprocedure)
+    into strict media_execute;
+  select pg_get_functiondef('mizizi_private.verify_recording_registry_media_asset_bind_v1(uuid)'::regprocedure)
+    into strict media_verify;
+
+  if position('recording_enrichment_subject_v1(p_job,p_policy)' in provider_candidate)=0
+     or position('policy_payload',provider_issue)=0
+     or position('policy_sha',provider_issue)=0
+     or position('policy_payload',provider_verify)=0
+     or position('digest',provider_verify)=0
+     or position('recording_enrichment_subject_v1',provider_verify)=0
+     or position('recording_enrichment_subject_v1(p_job,p_policy)' in bf_candidate)=0
+     or position('policy_payload',bf_issue)=0
+     or position('policy_sha',bf_issue)=0
+     or position('policy_payload',bf_verify)=0
+     or position('digest',bf_verify)=0
+     or position('recording_enrichment_subject_v1',bf_verify)=0
+     or position('digest(p_policy' in field_candidate)=0
+     or position('b.policy_sha' in field_candidate)=0
+     or position('policy_payload',field_issue)=0
+     or position('policy_sha',field_issue)=0
+     or position('policy_payload',field_verify)=0
+     or position('digest',field_verify)=0
+     or position('recording_enrichment_subject_v1',field_verify)=0
+     or position('policy_payload',media_issue)=0
+     or position('policy_sha',media_issue)=0
+     or position('policy_payload',media_execute)=0
+     or position('digest',media_execute)=0
+     or position('recording_registry_de_candidate_v1',media_execute)=0
+     or position('policy_payload',media_verify)=0
+     or position('digest',media_verify)=0
+     or position('recording_enrichment_subject_v1',media_verify)=0
+  then
+    raise exception 'Pass 3 raw policy payload and SHA bindings drifted across planners, executors or verifiers';
+  end if;
+end
+$policy_payload_binding$;
+\echo MIZIZI_PASS3_POLICY_PAYLOAD_BINDING=PASS
+
+do $target_snapshot_replan$
+declare field_plan text; media_plan text;
+begin
+  select pg_get_functiondef('mizizi_private.plan_recording_grant_registry_track_fields_v1(uuid,text)'::regprocedure)
+    into strict field_plan;
+  select pg_get_functiondef('mizizi_private.plan_recording_grant_registry_de_actions_v1(uuid,text)'::regprocedure)
+    into strict media_plan;
+  if position('issued_track_ids' in field_plan)=0
+     or position('array_append(issued_track_ids' in field_plan)=0
+     or position('issued_track_ids' in media_plan)=0
+     or position('array_append(issued_track_ids' in media_plan)=0
+     or position('coalesce(issued->>''operation_status'','''') not in(''failed'',''rejected'',''compensated'')' in field_plan)=0
+     or position('coalesce(issued->>''operation_status'','''') not in(''failed'',''rejected'',''compensated'')' in media_plan)=0 then
+    raise exception 'Pass 3 whole-Track operations must re-plan before issuing a second grant for the same Track snapshot';
+  end if;
+end
+$target_snapshot_replan$;
+\echo MIZIZI_PASS3_TARGET_SNAPSHOT_REPLAN=PASS
+
+do $reverse_correction_contract$
+declare provider_correct text; field_correct text; bf_correct text;
+begin
+  select pg_get_functiondef('mizizi_private.correct_recording_registry_provider_link_v1(uuid)'::regprocedure)
+    into strict provider_correct;
+  select pg_get_functiondef('mizizi_private.correct_recording_registry_track_field_v1(uuid)'::regprocedure)
+    into strict field_correct;
+  select pg_get_functiondef('mizizi_private.correct_recording_registry_bf_v1(uuid)'::regprocedure)
+    into strict bf_correct;
+  if position('dependent_media_binding_requires_reverse_correction' in provider_correct)=0
+     or position($needle$'status','correction_required'$needle$ in provider_correct)=0
+     or position('dependent_registry_operations_require_reverse_correction' in bf_correct)=0
+     or position($needle$'status','correction_required'$needle$ in bf_correct)=0
+     or position('correction_preserves_dependent_provider_link' in field_correct)=0
+     or position($needle$'status','correction_required'$needle$ in field_correct)=0 then
+    raise exception 'Pass 3 dependency blockers must remain retryable until reverse corrections finish';
+  end if;
+end
+$reverse_correction_contract$;
+\echo MIZIZI_PASS3_REVERSE_CORRECTION_RETRY=PASS
 
 do $provider_partition_contract$
 declare candidate_def text; planner_def text;
