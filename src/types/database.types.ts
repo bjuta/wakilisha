@@ -7965,10 +7965,7 @@ isOneToOne: false
 { Args: { "p_expires_at": string,"p_reason": string }; Returns: string
                            },
 "admin_issue_mizizi_recording_registry_execution_capability_v1":
-{ Args: { "p_expires_at": string,"p_operation_keys": string[],"p_reason": string,"p_research_grant": string }; Returns: string
-                           },
-"admin_revoke_mizizi_recording_registry_execution_capability_v1":
-{ Args: { "p_grant": string,"p_reason": string }; Returns: boolean
+{ Args: { "p_expires_at": string,"p_operation_keys": (string)[],"p_reason": string,"p_research_grant": string }; Returns: string
                            },
 "admin_issue_mizizi_stewardship_capability_grant_v1":
 { Args: { "p_capability_key": string,"p_expires_at": string,"p_reason": string }; Returns: string
@@ -8125,6 +8122,9 @@ isOneToOne: false
                            },
 "admin_revoke_mizizi_artist_origin_capability_grant":
 { Args: { "p_grant_id": string,"p_reason": string }; Returns: boolean
+                           },
+"admin_revoke_mizizi_recording_registry_execution_capability_v1":
+{ Args: { "p_grant": string,"p_reason": string }; Returns: boolean
                            },
 "admin_revoke_mizizi_recording_research_grant_v1":
 { Args: { "p_grant": string,"p_reason": string }; Returns: undefined
