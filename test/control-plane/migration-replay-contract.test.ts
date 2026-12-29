@@ -52,6 +52,8 @@ import {
   RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS,
   RECORDING_PASS3_SCHEMA_MODE,
   RECORDING_PASS3_SCHEMA_CI_MARKERS,
+  MDUndo_RESEARCHER_UPLOAD_MODE,
+  MDUndo_RESEARCHER_UPLOAD_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -137,6 +139,60 @@ describe(
       expect(validateDisposableCiReplayProof({
         ...args,
         migrationFile: "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql",
+      })).not.toEqual([]);
+    });
+    it("pins Mdundo researcher-origin upload to the exact 325-to-326 replay", () => {
+      const migrationFile = "supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql";
+      const migrationSha256 = crypto.createHash("sha256").update(readFileSync(migrationFile)).digest("hex");
+      const baselineTypes = "7752a3d556183add994238e670c33f9e4e76ac3449e28afc5ce257c1af815329";
+      const candidateTypes = "4".repeat(64);
+      const proof = {
+        proof_mode: MDUndo_RESEARCHER_UPLOAD_MODE,
+        migration_file: migrationFile,
+        migration_version: "20261229211303",
+        migration_sha256: migrationSha256,
+        base_main_sha: "b".repeat(40),
+        replay_candidate_head_sha: "c".repeat(40),
+        replay_environment: "supabase-local-unlinked",
+        hosted_preview_used: false,
+        production_mutation: false,
+        workflow_name: "Charts Mdundo Page Intake Proof",
+        workflow_run_id: 123456789,
+        workflow_run_url: "https://github.com/bjuta/wakilisha/actions/runs/123456789",
+        workflow_conclusion: "success",
+        workflow_event: "pull_request",
+        workflow_artifact_id: 987654321,
+        workflow_artifact_digest: "sha256:" + "d".repeat(64),
+        baseline_migration_count: 325,
+        schema_migration_count: 326,
+        schema_migration_head: "20261229211303",
+        generated_baseline_types_sha256: baselineTypes,
+        generated_candidate_types_sha256: candidateTypes,
+        schema_types_sha256: candidateTypes,
+        verifier_file: "scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql",
+        verifier_git_blob_sha: "e".repeat(40),
+        workflow_git_blob_sha: "f".repeat(40),
+        supabase_cli_version: "2.121.0",
+        baseline_replay: "pass",
+        candidate_apply: "pass",
+        verifier: "pass",
+        cleanup: "pass",
+        ci_markers: MDUndo_RESEARCHER_UPLOAD_MARKERS,
+        verified_at: "2026-12-30T00:00:00.000Z",
+      };
+      const args = { proof, migrationFile, migrationSha256, baseMainSha: proof.base_main_sha };
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args, proof: { ...proof, baseline_migration_count: 324 },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args, proof: { ...proof, generated_candidate_types_sha256: baselineTypes },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args, proof: { ...proof, ci_markers: MDUndo_RESEARCHER_UPLOAD_MARKERS.slice(1) },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args, migrationFile: "supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql",
       })).not.toEqual([]);
     });
     it("keeps Pass 3 workflow and SQL marker emitters aligned to the validator contract", () => {
