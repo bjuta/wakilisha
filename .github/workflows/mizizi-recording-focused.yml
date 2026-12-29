@@ -92,6 +92,7 @@ jobs:
             test/registry/mizizi-provider-credentials.test.ts \
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
+            test/registry/mizizi-recording-registry-execution-worker.test.ts \
             test/registry/mizizi-recording-apple-music-pilot.test.ts
       - name: Build Admin frontend
         env:
@@ -112,6 +113,7 @@ jobs:
           scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-admin-dispatch-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-server-worker-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-grant-dispatch-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-server-poll-v1.ts
 
   recording-disposable-postgres:

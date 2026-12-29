@@ -1,6 +1,7 @@
 import {
   readFileSync,
 } from "node:fs";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   describe,
@@ -49,6 +50,8 @@ import {
   RECORDING_ADMIN_CI_MARKERS,
   RECORDING_KNOWLEDGE_RESOLUTION_MODE,
   RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS,
+  RECORDING_PASS3_SCHEMA_MODE,
+  RECORDING_PASS3_SCHEMA_CI_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
 import {
   isOfflineOperatorReplayProof,
@@ -64,6 +67,110 @@ import {
 describe(
   "migration replay contract",
   () => {
+    it("pins Pass 3 schema replay to the exact 324 to 325 migration delta", () => {
+      const migrationFile = "supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql";
+      const migrationSha256 = crypto.createHash("sha256").update(readFileSync(migrationFile)).digest("hex");
+      const candidateTypes = "4".repeat(64);
+      const proof = {
+        proof_mode: RECORDING_PASS3_SCHEMA_MODE,
+        migration_file: migrationFile,
+        migration_version: "20261228204756",
+        migration_sha256: migrationSha256,
+        base_main_sha: "b".repeat(40),
+        replay_candidate_head_sha: "c".repeat(40),
+        replay_environment: "supabase-local-unlinked",
+        hosted_preview_used: false,
+        production_mutation: false,
+        workflow_name: "MIZIZI Recording Enrichment Replay",
+        workflow_run_id: 123456789,
+        workflow_run_url: "https://github.com/bjuta/wakilisha/actions/runs/123456789",
+        workflow_conclusion: "success",
+        workflow_event: "pull_request",
+        workflow_artifact_id: 987654321,
+        workflow_artifact_digest: "sha256:" + "d".repeat(64),
+        baseline_migration_count: 324,
+        schema_migration_count: 325,
+        schema_migration_head: "20261228204756",
+        schema_types_sha256: candidateTypes,
+        generated_baseline_types_sha256: "3".repeat(64),
+        generated_candidate_types_sha256: candidateTypes,
+        verifier_file: "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql",
+        verifier_git_blob_sha: "e".repeat(40),
+        workflow_git_blob_sha: "f".repeat(40),
+        proof_scope: "schema_authority_and_admin_contract_only",
+        supabase_cli_version: "2.121.0",
+        baseline_replay: "pass",
+        candidate_apply: "pass",
+        verifier: "pass",
+        cleanup: "pass",
+        ci_markers: RECORDING_PASS3_SCHEMA_CI_MARKERS,
+        verified_at: "2026-12-28T23:00:00.000Z",
+      };
+      const args = {
+        proof,
+        migrationFile,
+        migrationSha256,
+        baseMainSha: proof.base_main_sha,
+      };
+
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, baseline_migration_count: 323 },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, schema_migration_count: 326 },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, migration_sha256: "0".repeat(64) },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, generated_candidate_types_sha256: proof.generated_baseline_types_sha256 },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        proof: { ...proof, ci_markers: RECORDING_PASS3_SCHEMA_CI_MARKERS.slice(1) },
+      })).not.toEqual([]);
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        migrationFile: "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql",
+      })).not.toEqual([]);
+    });
+    it("keeps Pass 3 workflow and SQL marker emitters aligned to the validator contract", () => {
+      const workflow = readFileSync(
+        ".github/workflows/mizizi-recording-enrichment.yml",
+        "utf8",
+      );
+      const verifier = readFileSync(
+        "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql",
+        "utf8",
+      );
+      for (const marker of RECORDING_PASS3_SCHEMA_CI_MARKERS) {
+        const emitter = marker.startsWith("MIZIZI_PASS3_") ? verifier : workflow;
+        expect(emitter, marker).toContain(marker);
+      }
+    });
+    it("writes Pass 3 evidence only from retained files and after Docker cleanup", () => {
+      const workflow = readFileSync(
+        ".github/workflows/mizizi-recording-enrichment.yml",
+        "utf8",
+      );
+      const pass3 = workflow.slice(workflow.indexOf("V=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql"));
+      expect(pass3).toContain('migration_sha=$(sha256sum "$T/candidate.sql"');
+      expect(pass3).not.toContain('migration_sha=$(sha256sum "$M"');
+      expect(pass3.indexOf("supabase stop --no-backup")).toBeLessThan(
+        pass3.indexOf("echo 'cleanup=pass' >> \"$RUNNER_TEMP/enrichment-proof/pass3-replay.txt\""),
+      );
+      expect(pass3).toContain("WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS");
+    });
+    it("runs the Pass 3 worker reconciliation test and strict type check in focused CI", () => {
+      const workflow = readFileSync(".github/workflows/mizizi-recording-focused.yml", "utf8");
+      expect(workflow).toContain("test/registry/mizizi-recording-registry-execution-worker.test.ts");
+      expect(workflow).toContain("scripts/registry/agents/mizizi/runtime/run-recording-grant-dispatch-v1.ts");
+    });
     it("binds Pass 2 adaptive Recording to the exact paired CI replay and artifact", () => {
       const migrationFile = "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql";
       const proof = JSON.parse(readFileSync(

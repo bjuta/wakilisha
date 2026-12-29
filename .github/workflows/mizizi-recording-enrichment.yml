@@ -5,11 +5,17 @@ on:
       - 'supabase/migrations/*_mizizi_recording_automatic_enrichment_v1.sql'
       - 'supabase/migrations/*_mizizi_recording_knowledge_resolution_v1.sql'
       - 'supabase/migrations/*_mizizi_recording_adaptive_research_v1.sql'
+      - 'supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql'
       - 'scripts/acceptance/verify-mizizi-recording-knowledge-resolution-v1.sql'
       - 'scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql'
       - 'scripts/acceptance/verify-mizizi-recording-automatic-enrichment-v1.sql'
       - 'scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql'
+      - 'scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql'
       - 'scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql'
+      - 'scripts/registry/agents/mizizi/runtime/run-recording-grant-dispatch-v1.ts'
+      - 'src/pages/admin/review/mizizi/RecordingResearchGrantsPanel.tsx'
+      - 'src/services/miziziRecordingResearchGrants.ts'
+      - 'src/types/database.types.ts'
       - '.github/workflows/mizizi-recording-enrichment.yml'
   workflow_dispatch:
 permissions:
@@ -17,7 +23,7 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,15 +39,19 @@ jobs:
           test ! -e supabase/.temp/project-ref
           test -z "${SUPABASE_PROJECT_REF:-}"
           test -z "${SUPABASE_ACCESS_TOKEN:-}"
+          echo 'WK_CI_NO_REMOTE_TARGET=PASS'
           M=supabase/migrations/20261222124949_mizizi_recording_automatic_enrichment_v1.sql
           T="$(mktemp -d)"
           K="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_knowledge_resolution_v1.sql')"
           A="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_adaptive_research_v1.sql')"
+          P=supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql
           test -f "$M"
           test -f "$K"
           test -f "$A"
+          test -f "$P"
           mv "$K" "$T/knowledge.sql"
           mv "$A" "$T/adaptive.sql"
+          mv "$P" "$T/pass3.sql"
           cp "$M" "$T/candidate.sql"
           rm "$M"
           restore_migrations() {
@@ -49,6 +59,7 @@ jobs:
             if [ -f "$T/candidate.sql" ] && [ ! -e "$M" ]; then mv "$T/candidate.sql" "$M"; fi
             if [ -f "$T/knowledge.sql" ] && [ ! -e "$K" ]; then mv "$T/knowledge.sql" "$K"; fi
             if [ -f "$T/adaptive.sql" ] && [ ! -e "$A" ]; then mv "$T/adaptive.sql" "$A"; fi
+            if [ -f "$T/pass3.sql" ] && [ ! -e "$P" ]; then mv "$T/pass3.sql" "$P"; fi
             rm -rf "$T"
           }
           trap restore_migrations EXIT
@@ -97,11 +108,65 @@ jobs:
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
           printf '%s\n' "head=$(git rev-parse HEAD)" "migration_sha=$(sha256sum "$A" | cut -d' ' -f1)" "types_sha=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" "baseline_count=$((COUNT+1))" "candidate_count=$PASS2_COUNT" > "$RUNNER_TEMP/enrichment-proof/adaptive-replay.txt"
           echo "MIZIZI_ADAPTIVE_REPLAY=PASS"
+
+          V=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql
+          test -f "$V"
+          cp "$T/pass3.sql" "$P"
+          supabase migration up --local
+          ledger
+          PASS3_COUNT="$(wc -l < "$T/actual" | tr -d ' ')"
+          test "$PASS2_COUNT" -eq '324'
+          test "$PASS3_COUNT" -eq '325'
+          test "$(tail -n 1 "$T/actual")" = '20261228204756'
+          supabase gen types typescript --local --schema public,editorial > "$T/pass3.types"
+          cmp "$T/adaptive.types" "$T/pass3.types" && { echo 'Pass 3 migration must change generated public schema types'; exit 1; }
+          cmp src/types/database.types.ts "$T/pass3.types"
+          echo 'WK_RECORDING_PASS3_BASELINE_LEDGER=324'
+          echo 'WK_RECORDING_PASS3_CANDIDATE_LEDGER=325'
+          echo 'WK_RECORDING_PASS3_TYPES_MATCH=PASS'
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < "$V" | tee "$T/pass3-verifier.log"
+          grep -E '^MIZIZI_PASS3_[A-Z_]+=PASS$' "$T/pass3-verifier.log" > "$T/pass3-markers"
+          printf '%s\n' \
+            'proof_mode=recording_registry_execution_schema_disposable_ci_v1' \
+            'workflow_name=MIZIZI Recording Enrichment Replay' \
+            "workflow_run_id=$GITHUB_RUN_ID" \
+            "workflow_run_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "workflow_event=$GITHUB_EVENT_NAME" \
+            'workflow_conclusion=success' \
+            'verifier_file=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql' \
+            'migration_version=20261228204756' \
+            'baseline_migration_count=324' \
+            'schema_migration_count=325' \
+            'schema_migration_head=20261228204756' \
+            "migration_sha256=$(sha256sum "$P" | cut -d' ' -f1)" \
+            "generated_baseline_types_sha256=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" \
+            "generated_candidate_types_sha256=$(sha256sum "$T/pass3.types" | cut -d' ' -f1)" \
+            "schema_types_sha256=$(sha256sum "$T/pass3.types" | cut -d' ' -f1)" \
+            "replay_candidate_head_sha=$(git rev-parse HEAD)" \
+            "base_main_sha=$(git merge-base HEAD origin/main)" \
+            "workflow_git_blob_sha=$(git hash-object .github/workflows/mizizi-recording-enrichment.yml)" \
+            "verifier_git_blob_sha=$(git hash-object "$V")" \
+            'replay_environment=supabase-local-unlinked' \
+            'supabase_cli_version=2.121.0' \
+            'proof_scope=schema_authority_and_admin_contract_only' \
+            'baseline_replay=pass' \
+            'candidate_apply=pass' \
+            'verifier=pass' \
+            'WK_CI_NO_REMOTE_TARGET=PASS' \
+            'WK_RECORDING_PASS3_BASELINE_LEDGER=324' \
+            'WK_RECORDING_PASS3_CANDIDATE_LEDGER=325' \
+            'WK_RECORDING_PASS3_TYPES_MATCH=PASS' > "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
+          cat "$T/pass3-markers" >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
+          echo 'WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
+          echo 'WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS'
           supabase stop --no-backup
           echo "MIZIZI_ENRICHMENT_CLEANUP=PASS"
+          echo 'cleanup=pass' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
+          echo 'WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS'
+          echo 'WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
           mkdir -p "$RUNNER_TEMP/enrichment-proof"
           printf '%s\n' "baseline_count=$BASE_COUNT" "candidate_count=$COUNT" \
-            "migration_sha=$(sha256sum "$M" | cut -d' ' -f1)" \
+            "migration_sha=$(sha256sum "$T/candidate.sql" | cut -d' ' -f1)" \
             "types_sha=$(sha256sum "$T/candidate.types" | cut -d' ' -f1)" \
             "base_types_sha=$(sha256sum "$T/base.types" | cut -d' ' -f1)" \
             "head=$(git rev-parse HEAD)" > "$RUNNER_TEMP/enrichment-proof/replay.txt"

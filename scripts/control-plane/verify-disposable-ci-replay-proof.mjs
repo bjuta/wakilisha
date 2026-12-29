@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -344,6 +345,29 @@ export const RECORDING_ADAPTIVE_MARKERS = Object.freeze([
   "MIZIZI_ADAPTIVE_REPLAY=PASS",
   "MIZIZI_ENRICHMENT_CLEANUP=PASS",
 ]);
+// Provisional schema/authority-only Pass 3 proof. Positive Registry execution
+// and canonical readback stay outside this receipt until the disposable
+// behavior fixture and final API markers are available.
+export const RECORDING_PASS3_SCHEMA_MODE = "recording_registry_execution_schema_disposable_ci_v1";
+const RECORDING_PASS3_MIGRATION = "supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql";
+const RECORDING_PASS3_VERSION = "20261228204756";
+const RECORDING_PASS3_WORKFLOW = "MIZIZI Recording Enrichment Replay";
+const RECORDING_PASS3_WORKFLOW_FILE = ".github/workflows/mizizi-recording-enrichment.yml";
+const RECORDING_PASS3_VERIFIER = "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql";
+export const RECORDING_PASS3_SCHEMA_CI_MARKERS = Object.freeze([
+  "WK_CI_NO_REMOTE_TARGET=PASS",
+  "WK_RECORDING_PASS3_BASELINE_LEDGER=324",
+  "WK_RECORDING_PASS3_CANDIDATE_LEDGER=325",
+  "WK_RECORDING_PASS3_TYPES_MATCH=PASS",
+  "MIZIZI_PASS3_REGISTRY_EXECUTION_CONTRACT=PASS",
+  "MIZIZI_PASS3_PROVIDER_CANDIDATE_PARTITION=PASS",
+  "MIZIZI_PASS3_WORKER_AUTH_BOUNDARY=PASS",
+  "MIZIZI_PASS3_NO_AUTHORITY_AT_REST=PASS",
+  "MIZIZI_PASS3_MUTATIONS_HELD_PENDING_BEHAVIOR_PROOF=PASS",
+  "MIZIZI_PASS3_ADMIN_RECONCILIATION=PASS",
+  "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS",
+  "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS",
+]);
 // Pass 1 is sealed by the clean full-ledger replay and the focused Recording
 // workflow that exercised its knowledge-resolution contract on the same head.
 export const RECORDING_KNOWLEDGE_RESOLUTION_MODE = "recording_knowledge_resolution_disposable_ci_v1";
@@ -435,7 +459,8 @@ function git(args,{allowFailure=false}={}) {
   return {status:r.status,stdout:r.stdout??""};
 }
 export function isDisposableCiReplayProof(proof){
-  return proof?.proof_mode===RECORDING_ENRICHMENT_MODE || proof?.proof_mode===RECORDING_ADAPTIVE_MODE ||
+  return proof?.proof_mode===RECORDING_PASS3_SCHEMA_MODE ||
+    proof?.proof_mode===RECORDING_ENRICHMENT_MODE || proof?.proof_mode===RECORDING_ADAPTIVE_MODE ||
     proof?.proof_mode===MDUndo_MODE || proof?.proof_mode===RECORDING_KNOWLEDGE_RESOLUTION_MODE ||
     proof?.proof_mode===RECORDING_GRANTS_MODE ||
     proof?.proof_mode===RECORDING_DISCOGRAPHY_MODE ||
@@ -674,6 +699,24 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADAPTIVE_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADAPTIVE_TYPES))
     e.push("Pass 2 exact full-ledger replay, schema and artifact binding missing");
+  const isRecordingPass3=proof?.proof_mode===RECORDING_PASS3_SCHEMA_MODE;
+  if(isRecordingPass3!==(migrationFile===RECORDING_PASS3_MIGRATION))
+    e.push("Pass 3 schema replay evidence is limited to its exact migration");
+  if(isRecordingPass3 && (proof?.migration_version!==RECORDING_PASS3_VERSION ||
+      proof?.baseline_migration_count!==324 || proof?.schema_migration_count!==325 ||
+      proof?.schema_migration_head!==RECORDING_PASS3_VERSION ||
+      proof?.verifier_file!==RECORDING_PASS3_VERIFIER ||
+      proof?.proof_scope!=="schema_authority_and_admin_contract_only" ||
+      proof?.supabase_cli_version!=="2.121.0" ||
+      !HEX64.test(proof?.generated_baseline_types_sha256??"") ||
+      !HEX64.test(proof?.generated_candidate_types_sha256??"") ||
+      !HEX40.test(proof?.verifier_git_blob_sha??"") ||
+      !HEX40.test(proof?.workflow_git_blob_sha??"") ||
+      proof?.generated_baseline_types_sha256===proof?.generated_candidate_types_sha256 ||
+      proof?.generated_candidate_types_sha256!==proof?.schema_types_sha256 ||
+      !Number.isInteger(proof?.workflow_artifact_id) || proof.workflow_artifact_id<1 ||
+      !/^sha256:[a-f0-9]{64}$/.test(proof?.workflow_artifact_digest??"")))
+    e.push("Pass 3 exact 324-to-325 schema, artifact and generated-types evidence missing");
   const isRecordingGrants=proof?.proof_mode===RECORDING_GRANTS_MODE;
   if(isRecordingGrants!==(migrationFile===RECORDING_GRANTS_MIGRATION))
     e.push("Recording grants require their exact migration replay proof");
@@ -760,8 +803,8 @@ export function validateDisposableCiReplayProof({proof,migrationFile,migrationSh
       proof?.generated_candidate_types_sha256!==RECORDING_ADMIN_TYPES ||
       proof?.schema_types_sha256!==RECORDING_ADMIN_TYPES))
     e.push("Recording source classes exact ledger, public type parity or verifier binding missing");
-  const expectedWorkflow = isRecordingEnrichment || isRecordingAdaptive ? "MIZIZI Recording Enrichment Replay" : isMdundo ? MDUndo_WORKFLOW : (isRecordingGrants || isRecordingDiscography || isRecordingDuration || isRecordingAnchor || isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement || isRecordingKnowledgeResolution ? CHARTS2_CI_WORKFLOW : WORKFLOW;
-  const expectedMarkers = isRecordingAdaptive ? RECORDING_ADAPTIVE_MARKERS : isRecordingEnrichment ? RECORDING_ENRICHMENT_MARKERS : isRecordingKnowledgeResolution ? RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS : isMdundo ? MDUndo_MARKERS : isRecordingGrants ? RECORDING_GRANTS_MARKERS : isRecordingDiscography ? RECORDING_DISCOGRAPHY_MARKERS : isRecordingDuration ? RECORDING_DURATION_MARKERS : isRecordingAnchor ? RECORDING_CHART_ANCHORED_MARKERS : isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
+  const expectedWorkflow = isRecordingPass3 ? RECORDING_PASS3_WORKFLOW : isRecordingEnrichment || isRecordingAdaptive ? "MIZIZI Recording Enrichment Replay" : isMdundo ? MDUndo_WORKFLOW : (isRecordingGrants || isRecordingDiscography || isRecordingDuration || isRecordingAnchor || isRecordingLifecycle || isRecordingPermissionRemoval || isRecordingClasses || isRecordingWorker || isRecordingResearch || isRecordingEngine || isRecordingAdmin || isRecordingIsrc || isRecordingServer) ? RECORDING_RESEARCH_WORKFLOW : isCharts2 || isTerms || isSeo || isRegistry || isSeoPublicRows || isStatement || isRecordingKnowledgeResolution ? CHARTS2_CI_WORKFLOW : WORKFLOW;
+  const expectedMarkers = isRecordingPass3 ? RECORDING_PASS3_SCHEMA_CI_MARKERS : isRecordingAdaptive ? RECORDING_ADAPTIVE_MARKERS : isRecordingEnrichment ? RECORDING_ENRICHMENT_MARKERS : isRecordingKnowledgeResolution ? RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS : isMdundo ? MDUndo_MARKERS : isRecordingGrants ? RECORDING_GRANTS_MARKERS : isRecordingDiscography ? RECORDING_DISCOGRAPHY_MARKERS : isRecordingDuration ? RECORDING_DURATION_MARKERS : isRecordingAnchor ? RECORDING_CHART_ANCHORED_MARKERS : isRecordingLifecycle ? RECORDING_WORKER_LIFECYCLE_MARKERS : isRecordingPermissionRemoval ? RECORDING_PERMISSION_REMOVAL_MARKERS : isRecordingClasses ? RECORDING_CLASSES_CI_MARKERS : isRecordingWorker ? RECORDING_WORKER_CI_MARKERS : isRecordingServer ? RECORDING_SERVER_CI_MARKERS : isRecordingIsrc ? RECORDING_ISRC_CI_MARKERS : isRecordingAdmin ? RECORDING_ADMIN_CI_MARKERS : isRecordingEngine ? RECORDING_ENGINE_CI_MARKERS : isRecordingResearch ? RECORDING_RESEARCH_CI_MARKERS : isStatement ? SEO_STATEMENT_CI_MARKERS : isSeoPublicRows ? SEO_PUBLIC_ROWS_CI_MARKERS : isRegistry ? REGISTRY_CI_MARKERS : isSeo ? SEO_CI_MARKERS : isTerms ? TERMS_CI_MARKERS : isCharts2 ? CHARTS2_CI_MARKERS : CI_MARKERS;
   if(proof?.workflow_name!==expectedWorkflow || !Number.isInteger(proof?.workflow_run_id)||
       proof.workflow_run_id<1 || proof?.workflow_run_url!==
       "https://github.com/bjuta/wakilisha/actions/runs/"+proof.workflow_run_id)
@@ -829,6 +872,7 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingWorker=proof.proof_mode===RECORDING_WORKER_CI_REPLAY_PROOF_MODE;
     const recordingClasses=proof.proof_mode===RECORDING_CLASSES_CI_REPLAY_PROOF_MODE;
     const mdundo=proof.proof_mode===MDUndo_MODE;
+    const recordingPass3=proof.proof_mode===RECORDING_PASS3_SCHEMA_MODE;
     const recordingEnrichment=proof.proof_mode===RECORDING_ENRICHMENT_MODE;
     const recordingAdaptive=proof.proof_mode===RECORDING_ADAPTIVE_MODE;
     const recordingGrants=proof.proof_mode===RECORDING_GRANTS_MODE;
@@ -837,16 +881,28 @@ export function validateDisposableCiReplayRepositoryState({
     const recordingAnchor=proof.proof_mode===RECORDING_CHART_ANCHORED_MODE;
     const recordingLifecycle=proof.proof_mode===RECORDING_WORKER_LIFECYCLE_MODE;
     const recordingPermissionRemoval=proof.proof_mode===RECORDING_PERMISSION_REMOVAL_MODE;
-    if(mdundo || recordingEnrichment || recordingAdaptive || recordingKnowledgeResolution || recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
+    if(mdundo || recordingPass3 || recordingEnrichment || recordingAdaptive || recordingKnowledgeResolution || recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle || recordingPermissionRemoval || recordingClasses || recordingEngine || recordingAdmin || recordingIsrc || recordingServer || recordingWorker || proof.proof_mode===RECORDING_RESEARCH_CI_REPLAY_PROOF_MODE){
       const delta=git(["diff","--name-status",mergeBase,replay,"--",MIGRATIONS_DIR],{allowFailure:true});
-      const expectedDelta=recordingAdaptive ? "A\t"+RECORDING_ADAPTIVE_MIGRATION : recordingEnrichment ? "A\t"+RECORDING_ENRICHMENT_MIGRATION : recordingKnowledgeResolution ? "A\t"+RECORDING_KNOWLEDGE_RESOLUTION_MIGRATION : mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
+      const expectedDelta=recordingPass3 ? "A\t"+RECORDING_PASS3_MIGRATION : recordingAdaptive ? "A\t"+RECORDING_ADAPTIVE_MIGRATION : recordingEnrichment ? "A\t"+RECORDING_ENRICHMENT_MIGRATION : recordingKnowledgeResolution ? "A\t"+RECORDING_KNOWLEDGE_RESOLUTION_MIGRATION : mdundo ? "A\t"+MDUndo_MIGRATION : recordingGrants ? "A\t"+RECORDING_GRANTS_MIGRATION : recordingDiscography ? "A\t"+RECORDING_DISCOGRAPHY_MIGRATION : recordingDuration ? "A\t"+RECORDING_DURATION_MIGRATION : recordingAnchor ? "A\t"+RECORDING_CHART_ANCHORED_MIGRATION : recordingLifecycle ? "A\t"+RECORDING_WORKER_LIFECYCLE_MIGRATION : recordingPermissionRemoval ? "A\t"+RECORDING_PERMISSION_REMOVAL_MIGRATION : recordingClasses ? "A\t"+RECORDING_CLASSES_MIGRATION : recordingWorker ? "A\t"+RECORDING_WORKER_MIGRATION : recordingServer ? "A\t"+RECORDING_SERVER_MIGRATION : recordingIsrc ? "A\t"+RECORDING_ISRC_MIGRATION : recordingEngine ? Object.keys(RECORDING_ENGINE_PAIR).map(file=>"A\t"+file).join("\n") : "A\t"+(recordingAdmin ? RECORDING_ADMIN_MIGRATION : RECORDING_RESEARCH_MIGRATION);
       if(delta.status!==0 || delta.stdout.trim()!==expectedDelta)
         errors.push("Recording research replay must add only its exact migration set to the accepted baseline");
       const baselineTypes=git(["rev-parse",mergeBase+":"+TYPE_FILE],{allowFailure:true});
-      if(baselineTypes.status!==0 || (mdundo ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingEngine || recordingAdmin || recordingKnowledgeResolution || recordingAdaptive) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : recordingPermissionRemoval ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : (recordingGrants || recordingDiscography || recordingDuration || recordingAnchor || recordingLifecycle) ? baselineTypes.stdout.trim()!==typesReplay.stdout.trim() : baselineTypes.stdout.trim()!==typesReplay.stdout.trim()))
+      if(recordingPass3){
+        const baselineTypesContent=git(["show",mergeBase+":"+TYPE_FILE],{allowFailure:true});
+        const candidateTypesContent=git(["show",replay+":"+TYPE_FILE],{allowFailure:true});
+        const sha256=value=>crypto.createHash("sha256").update(value).digest("hex");
+        if(baselineTypes.status!==0 || baselineTypesContent.status!==0 || candidateTypesContent.status!==0 ||
+           sha256(baselineTypesContent.stdout)!==proof.generated_baseline_types_sha256 ||
+           sha256(candidateTypesContent.stdout)!==proof.generated_candidate_types_sha256 ||
+           proof.generated_candidate_types_sha256!==proof.schema_types_sha256 ||
+           proof.generated_baseline_types_sha256===proof.generated_candidate_types_sha256)
+          errors.push("Pass 3 committed types must bind distinct generated baseline and candidate schemas");
+      }else if(baselineTypes.status!==0 || baselineTypes.stdout.trim()!==typesReplay.stdout.trim()){
         errors.push("Recording research committed public types do not match the required schema transition");
-      for(const [file,blob] of [[recordingEnrichment || recordingAdaptive ? RECORDING_ENRICHMENT_WORKFLOW : recordingKnowledgeResolution ? RECORDING_KNOWLEDGE_RESOLUTION_WORKFLOW : mdundo ? MDUndo_WORKFLOW_FILE : RECORDING_RESEARCH_WORKFLOW_FILE,proof.workflow_git_blob_sha],
-        [mdundo || recordingEnrichment || recordingAdaptive || recordingGrants || recordingKnowledgeResolution ? proof.verifier_file : RECORDING_RESEARCH_VERIFIER,proof.verifier_git_blob_sha]]){
+      }
+      const workflowFile=recordingPass3 ? RECORDING_PASS3_WORKFLOW_FILE : recordingEnrichment || recordingAdaptive ? RECORDING_ENRICHMENT_WORKFLOW : recordingKnowledgeResolution ? RECORDING_KNOWLEDGE_RESOLUTION_WORKFLOW : mdundo ? MDUndo_WORKFLOW_FILE : RECORDING_RESEARCH_WORKFLOW_FILE;
+      const verifierFile=recordingPass3 || mdundo || recordingEnrichment || recordingAdaptive || recordingGrants || recordingKnowledgeResolution ? proof.verifier_file : RECORDING_RESEARCH_VERIFIER;
+      for(const [file,blob] of [[workflowFile,proof.workflow_git_blob_sha],[verifierFile,proof.verifier_git_blob_sha]]){
         const then=git(["rev-parse",replay+":"+file],{allowFailure:true});
         const now=git(["hash-object",file],{allowFailure:true});
         if(then.status!==0 || now.status!==0 || then.stdout.trim()!==blob || now.stdout.trim()!==blob)

@@ -12,6 +12,16 @@ export type ResearchGrant = {id:string;targetMode:"edition"|"selection";editionI
  dimensions:RecordingDimension[];expiresAt:string;approvedAt:string;reason:string;state:"active"|"expired"|"revoked";
  requestedAt:string|null;revokeReason:string|null;progress:Record<string,number>;knowledgeResult:ResearchKnowledgeResult|null;
  cohort:{recordingId:string;caseId:string;jobId:string}[]|null;jobs:{recordingId:string;jobId:string;status:string}[]};
+export type RegistryExecutionDecision={id:string;jobId:string;recordingId:string;determinationEventId:string;
+ determinationRevision:number;action:string;provider:string|null;providerTrackId:string|null;trackId:string|null;
+ evidenceId:string|null;evidenceFingerprint:string|null;effectKey:string;status:string;reasonCode:string;reason:string;
+ before:unknown;current:unknown;proposed:unknown;operationId:string|null;executionGrantId:string|null;executionAttempt:number;
+ operationStatus:string|null;affectedRows:number|null;verifierStatus:string|null;canonicalWriteEventId:string|null;
+ correctionWriteEventId:string|null;correction:unknown;createdAt:string;updatedAt:string};
+export type RegistryExecutionAuthority={id:string;status:string;scope:Record<string,unknown>;expiresAt:string;
+ grantedAt:string;reason:string;revokedAt:string|null;revokeReason:string|null};
+export type RegistryExecutionOperation={operationKey:string;version:number;label:string;description:string;
+ subjectTypes:string[];maxRows:number;enabled:boolean};
 
 async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
  const {data,error}=await supabase.rpc(name,args);
@@ -31,6 +41,17 @@ export function approveResearchGrant(input:{edition:ResearchEdition|null;ids:str
 }
 export const startResearchGrant=(id:string)=>rpc<void>("admin_start_mizizi_recording_research_grant_v1",{p_grant:id});
 export const revokeResearchGrant=(id:string,reason:string)=>rpc<void>("admin_revoke_mizizi_recording_research_grant_v1",{p_grant:id,p_reason:reason});
+export const loadRegistryExecutionDecisions=(id:string)=>rpc<RegistryExecutionDecision[]>(
+ "admin_mizizi_recording_registry_execution_v1",{p_research_grant:id});
+export const loadRegistryExecutionAuthority=()=>rpc<RegistryExecutionAuthority[]>(
+ "admin_mizizi_recording_registry_execution_authority_v1");
+export const loadRegistryExecutionOperations=()=>rpc<RegistryExecutionOperation[]>(
+ "admin_mizizi_recording_registry_execution_operations_v1");
+export const issueRegistryExecutionAuthority=(researchGrant:string,operationKeys:string[],expiresAt:string,reason:string)=>rpc<string>(
+ "admin_issue_mizizi_recording_registry_execution_capability_v1",
+ {p_research_grant:researchGrant,p_operation_keys:operationKeys,p_expires_at:expiresAt,p_reason:reason.trim()});
+export const revokeRegistryExecutionAuthority=(id:string,reason:string)=>rpc<boolean>(
+ "admin_revoke_mizizi_recording_registry_execution_capability_v1",{p_grant:id,p_reason:reason.trim()});
 
 export const admitResearchProviderLink=(grant:string,recording:string,evidence:string,reason:string)=>
  rpc<unknown>("admin_admit_mizizi_recording_provider_link_v1",{
