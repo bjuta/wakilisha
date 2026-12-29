@@ -353,6 +353,7 @@ jobs:
             echo "Pass 2 grant replay types differ from the protected main schema baseline"
             exit 1
           fi
+          fi
           echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
