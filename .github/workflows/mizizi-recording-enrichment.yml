@@ -80,8 +80,10 @@ jobs:
           COUNT="$(wc -l < "$T/actual" | tr -d ' ')"
           test "$COUNT" -eq "$((BASE_COUNT+1))"
           supabase gen types typescript --local --schema public,editorial > "$T/candidate.types"
+          # This predecessor migration is expected to be schema-neutral. The
+          # committed types describe the final Pass 3 schema, so compare each
+          # intermediate stage with its immediately preceding generated types.
           cmp "$T/base.types" "$T/candidate.types"
-          cmp src/types/database.types.ts "$T/candidate.types"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-automatic-enrichment-v1.sql
           echo "MIZIZI_ENRICHMENT_REPLAY=PASS"
           mv "$T/knowledge.sql" "$K"
@@ -90,7 +92,6 @@ jobs:
           test "$(wc -l < "$T/actual" | tr -d ' ')" -eq "$((COUNT+1))"
           supabase gen types typescript --local --schema public,editorial > "$T/knowledge.types"
           cmp "$T/candidate.types" "$T/knowledge.types"
-          cmp src/types/database.types.ts "$T/knowledge.types"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-knowledge-resolution-v1.sql
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
           mkdir -p "$RUNNER_TEMP/enrichment-proof"
@@ -103,7 +104,6 @@ jobs:
           test "$PASS2_COUNT" -eq "$((COUNT+2))"
           supabase gen types typescript --local --schema public,editorial > "$T/adaptive.types"
           cmp "$T/knowledge.types" "$T/adaptive.types"
-          cmp src/types/database.types.ts "$T/adaptive.types"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
           printf '%s\n' "head=$(git rev-parse HEAD)" "migration_sha=$(sha256sum "$A" | cut -d' ' -f1)" "types_sha=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" "baseline_count=$((COUNT+1))" "candidate_count=$PASS2_COUNT" > "$RUNNER_TEMP/enrichment-proof/adaptive-replay.txt"
