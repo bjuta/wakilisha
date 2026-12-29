@@ -9,13 +9,14 @@ import {
 
 describe("MIZIZI provider credential boundary", () => {
   it("only permits provider keys and keeps shared provider ownership", () => {
-    expect(Object.keys(MIZIZI_CREDENTIALS)).toHaveLength(7);
+    expect(Object.keys(MIZIZI_CREDENTIALS)).toHaveLength(8);
     expect(MIZIZI_PROVIDER_SETTINGS.flatMap(group=>group.fields.map(field=>field.key)).sort())
-      .toEqual(Object.keys(MIZIZI_CREDENTIALS).sort());
+      .toEqual(Object.keys(MIZIZI_CREDENTIALS).filter(key=>key!=="YOUTUBE_API_KEY").sort());
     expect(isMiziziCredential("MIZIZI_BRAVE_SEARCH_API_KEY")).toBe(true);
     expect(isMiziziCredential("ANTHROPIC_API_KEY")).toBe(true);
     expect(isSharedMiziziCredential("APPLE_MUSIC_PRIVATE_KEY")).toBe(true);
     expect(isSharedMiziziCredential("SPOTIFY_CLIENT_SECRET")).toBe(true);
+    expect(isSharedMiziziCredential("YOUTUBE_API_KEY")).toBe(true);
     for (const key of ["SUPABASE_ACCESS_TOKEN","MIZIZI_WORKER_SERVICE_ROLE_KEY","__proto__","constructor"])
       expect(isMiziziCredential(key)).toBe(false);
     expect(validMiziziCredentialValue(" ")).toBe(false);
@@ -25,12 +26,12 @@ describe("MIZIZI provider credential boundary", () => {
   });
   it("does not accept bootstrap credentials or fall back to removed provider keys", async () => {
     const parsed=recordingProviderCredentials({credentials:{
-      MIZIZI_BRAVE_SEARCH_API_KEY:"new", SUPABASE_ACCESS_TOKEN:"forbidden", PATH:"forbidden",
+      MIZIZI_BRAVE_SEARCH_API_KEY:"new", YOUTUBE_API_KEY:"youtube-key", SUPABASE_ACCESS_TOKEN:"forbidden", PATH:"forbidden",
     }});
-    expect(parsed).toEqual({MIZIZI_BRAVE_SEARCH_API_KEY:"new"});
+    expect(parsed).toEqual({MIZIZI_BRAVE_SEARCH_API_KEY:"new",YOUTUBE_API_KEY:"youtube-key"});
     expect(applyRecordingProviderCredentials({
       MIZIZI_BRAVE_SEARCH_API_KEY:"old",SPOTIFY_CLIENT_SECRET:"old",SUPABASE_ACCESS_TOKEN:"bootstrap",
-    },parsed)).toEqual({MIZIZI_BRAVE_SEARCH_API_KEY:"new"});
+    },parsed)).toEqual({MIZIZI_BRAVE_SEARCH_API_KEY:"new",YOUTUBE_API_KEY:"youtube-key"});
     expect(()=>recordingProviderCredentials({credentials:null})).toThrow("CREDENTIALS_UNAVAILABLE");
     const fetchMock=vi.fn().mockResolvedValue(new Response("unavailable",{status:503}));
     vi.stubGlobal("fetch",fetchMock);

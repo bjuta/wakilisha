@@ -40,9 +40,13 @@ const FIELDS:Readonly<Record<Provider,Partial<Record<Exclude<RecordingResearchQu
   spotify:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseType","releaseUpc","trackNumber","discNumber","label","distributor"],
     duration:["durationMs"],artwork:["artworkAvailable","artworkRef"],preview:["previewAvailable","previewRef"],destination:["destinationAvailable"]},
   musicbrainz:{identity:["title","artist"],isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc"],duration:["durationMs"]},
+  // YouTube API Data is a transient lead only. It may offer an explicitly
+  // labelled ISRC for an independent Apple catalogue re-query; it cannot
+  // establish a retained fact or answer any other research dimension.
+  youtube:{isrc:["isrc"]},
   web:{isrc:["isrc"],release:["releaseTitle","releaseDate","releaseUpc","label","distributor"],duration:["durationMs"],credits:["composer","lyricist","producer","performer"]},
 };
-const ORDER:readonly Provider[]=["apple_music","spotify","musicbrainz","web"];
+const ORDER:readonly Provider[]=["apple_music","spotify","musicbrainz","youtube","web"];
 
 export type RecordingResearchPlanInputV2 = Readonly<{
   job:Readonly<{jobId:string;caseId:string;workspaceId:string;expectedRevision:number;attempt:number;leaseExpiresAt:string}>;
@@ -144,6 +148,8 @@ export function planRecordingResearchV2(x:RecordingResearchPlanInputV2):Recordin
   });
   const open=qrows.filter(q=>q.state==="open"||q.state==="contested"||q.state==="stale");
   const usableProviders=ORDER.filter(p=>Object.hasOwn(policy.sources,p));
+  if(policy.sources.youtube && !policy.isrcEvidenceRules?.some(r=>r.provider==="youtube"&&r.sourceClass==="lead"))
+    throw new TypeError("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
   let selected:Provider|undefined, selectedQuestions:RecordingResearchQuestionV2[]=[]; let expected:string[]=[];
   let selectedFingerprint=""; let plannedCeiling=0;
   const capableQuestions=new Set<RecordingResearchQuestionV2>(),budgetQuestions=new Set<RecordingResearchQuestionV2>(),

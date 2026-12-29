@@ -230,7 +230,7 @@ export const DEFAULT_INTEGRATION_SETTINGS: IntegrationSettings = {
     { name: "Spotify", key: "spotify", envVar: "SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET", connected: false, lastTested: null, health: "unknown", description: "Web API for track metadata, previews, and artwork." },
     { name: "Apple Music", key: "apple_music", envVar: "APPLE_MUSIC_KEY, APPLE_MUSIC_TEAM_ID, APPLE_MUSIC_KEY_ID", connected: false, lastTested: null, health: "unknown", description: "JWT-based previews and catalog metadata." },
     { name: "ACRCloud", key: "acrcloud", envVar: "ACR_HOST, ACR_ACCESS_KEY, ACR_ACCESS_SECRET", connected: false, lastTested: null, health: "unknown", description: "Audio fingerprinting and preview recovery." },
-    { name: "YouTube", key: "youtube", envVar: "YOUTUBE_API_KEY", connected: false, lastTested: null, health: "unknown", description: "oEmbed previews and watch page metadata." },
+    { name: "YouTube", key: "youtube", envVar: "YOUTUBE_API_KEY", connected: false, lastTested: null, health: "unknown", description: "oEmbed previews and watch page metadata; MIZIZI lead-only ISRC discovery requires exact-method review and explicit source-policy authorization." },
     { name: "Airplay", key: "airplay", envVar: "AIRPLAY_API_KEY, AIRPLAY_API_BASE", connected: false, lastTested: null, health: "unknown", description: "Airplay provider for radio monitoring and detections." },
   ],
   // Former chartsIngestion runtime constant; value preserved.

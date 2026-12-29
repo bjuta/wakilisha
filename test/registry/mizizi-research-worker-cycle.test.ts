@@ -521,6 +521,62 @@ describe("Integrated Recording research execution",()=>{
   expect(query.mock.calls.some(([sql,args])=>sql.includes("recording_research_source_attempt_v2")
    &&args[2]==="apple_music"&&args[3][0]==="isrc"&&args[4].includes("providerObjectId"))).toBe(true);
  });
+ it("uses a YouTube ISRC only as an ephemeral lead before Apple confirmation",async()=>{
+  const job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
+   attempt:1,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};
+  const code="USAAA1234567",appleId="99999999-9999-4999-8999-999999999999";
+  const youtubeCandidate:Candidate={provider:"youtube",sourceClass:"lead",objectId:"abcdefghijk",
+   sourceRef:"https://www.youtube.com/watch?v=abcdefghijk",payloadSha:"a".repeat(64),fields:{isrc:code},standing:"candidate"};
+  const appleCandidate:Candidate={provider:"apple_music",objectId:"1846452662",
+   sourceRef:"https://music.apple.com/ke/song/1846452662",payloadSha:"b".repeat(64),
+   fields:{isrc:code,title:"Finale",artist:"Example Artist"},standing:"candidate"};
+  const policy=parsePolicy({sources:{apple_music:{},youtube:{},web:{allowedDomains:["example.test"]}},
+   webModel:"claude-test",musicbrainzUserAgent:"",isrcEvidenceRules:[
+    {provider:"youtube",originGroup:"youtube-data-api",sourceClass:"lead"}]});
+  const current={...job,caseRevision:2,recordingId:"66666666-6666-4666-8666-666666666666",
+   determinationEventId:"77777777-7777-4777-8777-777777777777",determinationRevision:1,policySha:sha(policy),
+   title:"Finale",artist:"Example Artist",grantDimensions:["identity","isrc"],leads:[],assertions:[],registry:null,
+   registryKnowledge:{contract:"mizizi.recording_knowledge.v1",lookupStatus:"confirmed",mutationAllowed:false,playbackAllowed:false,
+    recordingId:"66666666-6666-4666-8666-666666666666",determinationEventId:"77777777-7777-4777-8777-777777777777",
+    determinationRevision:1,policySha:sha(policy),satisfiedDimensions:["identity"],
+    dimensions:[{dimension:"identity",status:"registry_satisfied",facts:[{verified:true,registryRef:"registry.track:fixture"}]}]},
+   requestsReserved:0};
+  const attempts:Record<string,Record<string,unknown>>={},retained:Record<string,unknown>[]=[];
+  let reserved=0;
+  const query=vi.fn(async(sql:string,args:readonly unknown[])=>{
+   const reply=(result:unknown)=>({rows:[{result}],rowCount:1});
+   if(sql.includes("read_recording_research_job")){
+    const read={...current,sourceAttempts:{...attempts},retained:[...retained]};
+    return reply({...read,discographyContext:notFoundDiscography(read)});
+   }
+   if(sql.includes("admit_recording_isrc_knowledge_v2"))return reply({status:"deferred"});
+   if(sql.includes("reserve_recording")){reserved+=Number(args[2]);return reply(reserved);}
+   if(sql.includes("record_recording_research_observation")){
+    expect(args[2]).toBe("apple_music");
+    retained.push({evidenceId:appleId,provider:args[2],fields:JSON.parse(String(args[6])),standing:args[7]});
+    return reply(appleId);
+   }
+   if(sql.includes("record_recording_research_source_attempt_v2")){
+    attempts[String(args[2])]={status:args[6],planFingerprint:args[5],actualRequests:args[7],candidates:args[8]};
+    return reply(null);
+   }
+   return {rows:[],rowCount:0};
+  });
+  const apple=vi.fn(async(s,io)=>s.researchIsrc?[appleCandidate]:[]);
+  const youtube=vi.fn(async(_s,io)=>{await io(1,async()=>({}));return [youtubeCandidate];});
+  const web=vi.fn();
+  const handler=createRecordingResearchHandler({query,workerId:"fixture-worker",policy,env:{},adapters:{apple_music:apple,youtube,web}});
+  const result=await handler.research(job as ResearchJobV1);
+  expect(youtube).toHaveBeenCalledTimes(1);
+  expect(apple).toHaveBeenCalledTimes(2);
+  expect(apple.mock.calls[1][0]).toMatchObject({researchIsrc:code});
+  expect(web).not.toHaveBeenCalled();
+  expect(retained.map(x=>x.provider)).toEqual(["apple_music"]);
+  expect(result.sourceReferences).toEqual([appleId]);
+  expect(attempts.youtube).toMatchObject({status:"no_evidence",actualRequests:1,candidates:0});
+  expect(query.mock.calls.filter(([sql])=>sql.includes("record_recording_research_observation"))
+   .every(([,args])=>args[2]==="apple_music")).toBe(true);
+ });
  it("runs the exact existing worker lifecycle with scoped jobs, durable factual receipts and no requests when rerun",async()=>{
   const evidenceId=EVENT, job={jobId:JOB,receiptId:RECEIPT,caseId:CASE,workspaceId:WORKSPACE,expectedRevision:2,
    attempt:1,maxAttempts:3,leaseExpiresAt:new Date(now+600000).toISOString()};

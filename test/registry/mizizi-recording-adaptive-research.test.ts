@@ -88,6 +88,32 @@ describe("adaptive Recording source planning",()=>{
   expect(alreadyChecked.stopReason).toBe("established");
  });
 
+ it("accepts YouTube only as a lead and requires Apple for independent confirmation",()=>{
+  const youtube={provider:"youtube",originGroup:"youtube-data-api",sourceClass:"lead"};
+  const valid=parsePolicy({sources:{apple_music:{},youtube:{},web:{allowedDomains:["example.test"]}},
+   webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact",isrcEvidenceRules:[youtube]});
+  expect(valid.isrcEvidenceRules).toEqual([youtube]);
+  expect(()=>parsePolicy({sources:{apple_music:{},youtube:{},web:{allowedDomains:["example.test"]}},
+   webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact",
+   isrcEvidenceRules:[{...youtube,sourceClass:"primary_authority"}]})).toThrow("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
+  expect(()=>parsePolicy({sources:{youtube:{},web:{allowedDomains:["example.test"]}},
+   webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact",isrcEvidenceRules:[youtube]}))
+   .toThrow("MIZIZI_YOUTUBE_CONFIRMATION_SOURCE_REQUIRED");
+  expect(()=>parsePolicy({sources:{apple_music:{},youtube:{},web:{allowedDomains:["example.test"]}},
+   webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact"}))
+   .toThrow("MIZIZI_YOUTUBE_SOURCE_MUST_BE_LEAD");
+ });
+
+ it("plans YouTube last as an ISRC-only lead source",()=>{
+  const youtubePolicy=parsePolicy({sources:{apple_music:{},spotify:{},musicbrainz:{},youtube:{},
+    web:{allowedDomains:["example.test"]}},webModel:"claude-test",musicbrainzUserAgent:"Research fixture contact",
+    isrcEvidenceRules:[{provider:"youtube",originGroup:"youtube-data-api",sourceClass:"lead"}]});
+  const plan=planRecordingResearchV2(input({policy:youtubePolicy,subject:{...subject,policySha:sha(youtubePolicy)},
+   dimensions:["isrc"],knownFields:{title:"Song",artist:"Artist"},
+   sourceAttempts:{apple_music:{status:"no_evidence"},spotify:{status:"no_evidence"},musicbrainz:{status:"no_evidence"}}}));
+  expect(plan.nextAction).toMatchObject({provider:"youtube",questions:["isrc"],expectedEvidence:["isrc"],requestCeiling:1});
+ });
+
  it("does not treat release inspection flags or generic credits as answers",()=>{
   const scopedPolicy=parsePolicy({sources:{apple_music:{},web:{allowedDomains:["example.test"]}},webModel:"claude-test"});
   const scopedSubject={...subject,policySha:sha(scopedPolicy)};

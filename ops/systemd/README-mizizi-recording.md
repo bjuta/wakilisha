@@ -22,8 +22,10 @@ Apply the reviewed migration through the normal SQL promotion process first.
 It creates two restricted logins without passwords. The worker requires
 neither a Supabase management token nor a service-role key. Provider
 credentials remain in Admin → Settings → Integrations. Brave is stored in
-Vault; Apple Music and Spotify use the shared provider settings. Anthropic is
-not used by the Recording worker.
+Vault; Apple Music, Spotify and YouTube use their existing shared provider
+settings. The YouTube key is read from the existing YouTube card; its fallback
+search toggle does not authorize MIZIZI research. Anthropic is not used by the
+Recording worker.
 
 The policy uses `brave_v1` for discovery and an updateable list of allowed
 publisher domains for original-source reading. Robots rules are checked at

@@ -92,7 +92,9 @@ jobs:
             test/registry/mizizi-provider-credentials.test.ts \
             test/registry/mizizi-recording-case-evidence-binding.test.ts \
             test/registry/mizizi-recording-evidence-authority-reader.test.ts \
-            test/registry/mizizi-recording-apple-music-pilot.test.ts
+            test/registry/mizizi-recording-registry-execution-worker.test.ts \
+            test/registry/mizizi-recording-apple-music-pilot.test.ts \
+            test/registry/mizizi-youtube-lead-source.test.ts
       - name: Build Admin frontend
         env:
           VITE_PUBLIC_SUPABASE_URL: https://example.invalid
@@ -112,6 +114,7 @@ jobs:
           scripts/registry/agents/mizizi/runtime/run-recording-research-engine-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-admin-dispatch-v1.ts
           scripts/registry/agents/mizizi/runtime/run-recording-server-worker-v1.ts
+          scripts/registry/agents/mizizi/runtime/run-recording-grant-dispatch-v1.ts
           scripts/registry/agents/mizizi/runtime/recording-server-poll-v1.ts
 
   recording-disposable-postgres:
@@ -136,6 +139,7 @@ jobs:
           set -euo pipefail
           M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
           ADAPTIVE_M="supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql"
+          PASS3_M="supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql"
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
           ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
           ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
@@ -173,6 +177,10 @@ jobs:
           echo "WK_RECORDING_PASS1_ACCEPTANCE=PINNED commit=$PASS1_REPLAY_HEAD"
           test -f "$ADAPTIVE_M"
           mv "$ADAPTIVE_M" "$CAPTURE/adaptive.sql"
+          # Pass 3 has its own exact 324-to-325 replay workflow. Keep it out of
+          # this older partial-baseline Recording replay.
+          test -f "$PASS3_M"
+          mv "$PASS3_M" "$CAPTURE/pass3.sql"
           # Later independent migrations are verified by their own replay workflow.
           KNOWLEDGE_M="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_knowledge_resolution_v1.sql')"
           if test -n "$KNOWLEDGE_M"; then mv "$KNOWLEDGE_M" "$CAPTURE/knowledge.sql"; fi
@@ -194,7 +202,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/adaptive.sql" ]; then mv "$CAPTURE/adaptive.sql" "$ADAPTIVE_M"; fi; if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/pass3.sql" ]; then mv "$CAPTURE/pass3.sql" "$PASS3_M"; fi; if [ -f "$CAPTURE/adaptive.sql" ]; then mv "$CAPTURE/adaptive.sql" "$ADAPTIVE_M"; fi; if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -339,19 +347,49 @@ jobs:
             cp "$CAPTURE/grant.types.ts" "$ARTIFACT/database.types.ts"
             printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$(sha256sum "$GRANT_M" | cut -d' ' -f1)" "types_sha256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)" > "$ARTIFACT/replay.txt"
           else
-            if ! cmp -s src/types/database.types.ts "$CAPTURE/grant.types.ts"; then
-              diff -u src/types/database.types.ts "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
-              head -120 "$CAPTURE/types.diff"
-              python3 - "$CAPTURE/grant.types.ts" <<'PYT'
+            python3 - "$CAPTURE/grant.types.ts" src/types/database.types.ts <<'PYT'
+          import pathlib
           import sys
-          s=open(sys.argv[1]).read()
-          for name in ["admin_approve_mizizi_recording_research_grant_v1","admin_mizizi_recording_research_editions_v1","admin_mizizi_recording_research_grants_v1","admin_mizizi_recording_research_targets_v1","admin_revoke_mizizi_recording_research_grant_v1","admin_start_mizizi_recording_research_grant_v1"]:
-              i=s.index('"'+name+'":')
-              print(s[i:s.index('},',s.index('Returns:',i))+2])
+
+          names = [
+              "admin_approve_mizizi_recording_research_grant_v1",
+              "admin_mizizi_recording_research_editions_v1",
+              "admin_mizizi_recording_research_grants_v1",
+              "admin_mizizi_recording_research_targets_v1",
+              "admin_revoke_mizizi_recording_research_grant_v1",
+              "admin_start_mizizi_recording_research_grant_v1",
+          ]
+
+          def signature(source, name):
+              marker = '"' + name + '":'
+              marker_at = source.find(marker)
+              if marker_at < 0:
+                  return None
+              start = source.find("{", marker_at + len(marker))
+              if start < 0:
+                  return None
+              depth = 0
+              for i in range(start, len(source)):
+                  if source[i] == "{":
+                      depth += 1
+                  elif source[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          return " ".join(source[start:i + 1].split())
+              return None
+
+          generated = pathlib.Path(sys.argv[1]).read_text()
+          committed = pathlib.Path(sys.argv[2]).read_text()
+          for name in names:
+              actual = signature(generated, name)
+              expected = signature(committed, name)
+              if actual is None or expected is None:
+                  raise SystemExit(f"Required Recording grants RPC type is missing: {name}")
+              if actual != expected:
+                  raise SystemExit(f"Recording grants RPC type differs from generated replay: {name}")
+
+          print("WK_RECORDING_GRANT_RPC_TYPES_MATCH=PASS")
           PYT
-              echo "Generated types differ; capture exact schema before sealing"
-              exit 1
-            fi
           fi
           echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"

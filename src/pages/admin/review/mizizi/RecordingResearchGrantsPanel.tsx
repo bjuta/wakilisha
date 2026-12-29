@@ -8,8 +8,12 @@ import {WkSelect} from "@/components/design-system/primitives/Select";
 import {WkCheckbox} from "@/components/design-system/primitives/Checkbox";
 import {WkDisclosure} from "@/components/design-system/primitives/Disclosure";
 import {
- RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,searchResearchTargets,
- startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,findResearchArtwork,reviewResearchArtwork,type ResearchArtworkAsset,type ResearchArtistMatch,type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget
+ RECORDING_DIMENSIONS,approveResearchGrant,loadResearchEditions,loadResearchGrants,loadRegistryExecutionAuthority,
+ loadRegistryExecutionDecisions,loadRegistryExecutionOperations,issueRegistryExecutionAuthority,revokeRegistryExecutionAuthority,searchResearchTargets,
+ startResearchGrant,revokeResearchGrant,admitResearchProviderLink,reviewResearchProfile,searchResearchArtists,
+ findResearchArtwork,reviewResearchArtwork,type ResearchArtworkAsset,type ResearchArtistMatch,
+ type RecordingDimension,type ResearchEdition,type ResearchGrant,type ResearchTarget,
+ type RegistryExecutionAuthority,type RegistryExecutionDecision,type RegistryExecutionOperation
 } from "@/services/miziziRecordingResearchGrants";
 
 const fieldClass="wk-input rounded-xl border-wk-border bg-wk-surface p-2 text-wk-text";
@@ -24,6 +28,12 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
  const chartEditionId=chartScope?.editionId;
  const [editions,setEditions]=useState<ResearchEdition[]>([]);
  const [grants,setGrants]=useState<ResearchGrant[]>([]);
+ const [registryAuthority,setRegistryAuthority]=useState<RegistryExecutionAuthority[]>([]);
+ const [registryOperations,setRegistryOperations]=useState<RegistryExecutionOperation[]>([]);
+ const [registryExecution,setRegistryExecution]=useState<Record<string,RegistryExecutionDecision[]>>({});
+ const [authorityGrant,setAuthorityGrant]=useState<string|null>(null);
+ const [authorityReason,setAuthorityReason]=useState("");
+ const [authorityOperationKeys,setAuthorityOperationKeys]=useState<string[]>([]);
  const [targets,setTargets]=useState<ResearchTarget[]>([]);
  const [selected,setSelected]=useState<Record<string,ResearchTarget>>({});
  const [mode,setMode]=useState<"edition"|"selection">("edition");
@@ -94,6 +104,20 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
   },()=>{if(live){setLoaded(false);setNotice("Research grants could not be loaded for this account.");}});
   return ()=>{live=false;};
  },[refresh,chartEditionId]);
+ useEffect(()=>{
+  let live=true;
+  void Promise.all([loadRegistryExecutionAuthority(),loadRegistryExecutionOperations()]).then(([rows,operations])=>{
+   if(live){setRegistryAuthority(rows);setRegistryOperations(operations);}
+  },()=>{if(live){setRegistryAuthority([]);setRegistryOperations([]);}});
+  return ()=>{live=false;};
+ },[refresh]);
+ useEffect(()=>{
+  let live=true;
+  void Promise.all(grants.map(async g=>[g.id,await loadRegistryExecutionDecisions(g.id).catch(()=>[])] as const)).then(rows=>{
+   if(live)setRegistryExecution(Object.fromEntries(rows));
+  });
+  return ()=>{live=false;};
+ },[grants,refresh]);
  useEffect(()=>{
   if(!chartEditionId)return;
   let live=true;setScopeTargets(null);setScopeError(false);
@@ -200,6 +224,61 @@ export function RecordingResearchGrantsPanel({chartScope,disabled=false}:{chartS
      <p className="font-semibold">{g.state} · {g.targetMode} · {g.targets.length} recordings</p>
      <p>{g.id} · Expires {new Date(g.expiresAt).toLocaleString()}</p>
      <p>{g.dimensions.join(", ")} · {g.reason}</p>
+     {(()=>{
+      const rows=registryExecution[g.id]??[];
+      const count=(status:string)=>rows.filter(r=>r.status===status).length;
+      const changed=rows.filter(r=>r.status==="verified"&&r.operationStatus==="succeeded"&&(r.affectedRows??0)>0);
+      const pending=rows.filter(r=>r.status==="authorized"||r.status==="succeeded").length;
+      const linked=rows.filter(r=>r.status==="verified"&&r.action==="registry.track.recording_research_link").length;
+      const newlyAdmitted=rows.filter(r=>r.status==="verified"&&
+       (r.action==="registry.track.recording_research_create"||r.action==="registry.release.recording_research_create")).length;
+      const changedTracks=new Set(changed.filter(r=>r.trackId&&r.action!=="registry.release.recording_research_create")
+       .map(r=>r.trackId).filter((v):v is string=>!!v)).size;
+      const changedFields=changed.filter(r=>r.action==="track_field").length;
+      const failed=count("failed"),conflicts=count("conflict"),needsCorrection=count("correction_required");
+      const auth=registryAuthority.find(a=>a.status==="active"&&a.scope.research_grant_id===g.id);
+      return <div className="space-y-1 rounded-lg bg-wk-surface-raised p-2">
+       <p className="font-semibold">Registry execution · {pending} pending · {count("held")} held · {count("reused")} reused · {newlyAdmitted} newly admitted · {linked} linked · {count("verified")} verified · {changedTracks} Tracks changed · {changedFields} fields changed · {count("corrected")} corrected · {failed} failed · {conflicts} conflicts · {needsCorrection} need correction</p>
+       <p className="text-wk-text-muted">Registry writes require separate scoped authority. Research completion does not mean a Registry change was made.</p>
+       {auth?<div><p>Machine authority active until {new Date(auth.expiresAt).toLocaleString()} · {auth.reason}</p>
+        <p>Authorized operations: {Array.isArray(auth.scope.operation_keys)?(auth.scope.operation_keys as string[]).join(", "):"none"}</p>
+        <ReasonInput label="Revoke authority reason" value={authorityGrant===auth.id?authorityReason:""} onChange={setAuthorityReason}/>
+        <WkButton variant="soft" disabled={busy||authorityGrant===auth.id&&authorityReason.trim().length<12} onClick={()=>{
+         if(authorityGrant!==auth.id){setAuthorityGrant(auth.id);setAuthorityReason("");return;}
+         void act(()=>revokeRegistryExecutionAuthority(auth.id,authorityReason),"Registry execution authority revoked.").then(()=>{setAuthorityGrant(null);setAuthorityReason("");});
+        }}>{authorityGrant===auth.id?"Confirm revoke":"Revoke machine authority"}</WkButton>
+       </div>:g.state==="active"&&<div className="space-y-2">
+        {authorityGrant===g.id&&<>
+         <p className="font-semibold">Choose the exact Registry operations to authorize</p>
+         {registryOperations.filter(operation=>operation.enabled).map(operation=><WkCheckbox key={operation.operationKey}
+          checked={authorityOperationKeys.includes(operation.operationKey)} disabled={busy}
+          onChange={checked=>setAuthorityOperationKeys(old=>checked?[...new Set([...old,operation.operationKey])]:old.filter(key=>key!==operation.operationKey))}
+          className="block text-[13px]">
+          {operation.operationKey} · {operation.label}
+         </WkCheckbox>)}
+         {registryOperations.every(operation=>!operation.enabled)&&<p className="text-wk-text-muted">No operation has passed its isolated replay and is enabled yet.</p>}
+         <ReasonInput label="Registry execution authority reason" value={authorityReason} onChange={setAuthorityReason}/>
+        </>}
+        <WkButton variant="soft" disabled={busy||authorityGrant===g.id&&(
+         authorityReason.trim().length<12||authorityOperationKeys.length<1||!authorityOperationKeys.every(key=>registryOperations.some(op=>op.operationKey===key&&op.enabled)))} onClick={()=>{
+         if(authorityGrant!==g.id){setAuthorityGrant(g.id);setAuthorityOperationKeys([]);setAuthorityReason("");return;}
+         void act(()=>issueRegistryExecutionAuthority(g.id,authorityOperationKeys,new Date(Date.now()+60*60*1000).toISOString(),authorityReason),
+          "One hour of Registry execution authority issued for the selected operations.").then(()=>{setAuthorityGrant(null);setAuthorityReason("");setAuthorityOperationKeys([]);});
+        }}>{authorityGrant===g.id?"Confirm selected operations":"Issue Registry authority"}</WkButton>
+       </div>}
+       {rows.length>0&&<WkDisclosure summary="Registry decisions and receipts" triggerClassName="font-semibold text-wk-text">
+        {rows.map(row=><div key={row.id} className="my-2 rounded border border-wk-border p-2">
+         <p>{row.action} · {row.status} · {row.reasonCode}</p>
+         <p>{row.recordingId} · {row.trackId??"no Track target"} · {row.provider??"—"} {row.providerTrackId??""}</p>
+         <p>{row.reason}</p>
+         <p>Before {JSON.stringify(row.before??null)} · current canonical {JSON.stringify(row.current??null)} · proposed {JSON.stringify(row.proposed??null)}</p>
+         <p>Evidence {row.evidenceId??"—"} · operation {row.operationId??"—"} · attempt {row.executionAttempt} · verifier {row.verifierStatus??"pending"}</p>
+         <p>Write receipt {row.canonicalWriteEventId??"—"} · correction receipt {row.correctionWriteEventId??"—"}</p>
+         {row.correction!=null&&<p>Correction history {JSON.stringify(row.correction)}</p>}
+        </div>)}
+       </WkDisclosure>}
+      </div>;
+     })()}
      <p>{g.requestedAt?Object.entries(g.progress).map(([s,n])=>s+" "+n).join(" · ")||"Awaiting worker admission":"Not started"}</p>
      {g.knowledgeResult?.outcomes?<div className="overflow-x-auto">
       {g.knowledgeResult.historicalIsrc!==undefined&&<p>Current ISRC decisions {g.knowledgeResult.isrc} · Historical ISRC matches {g.knowledgeResult.historicalIsrc}</p>}
