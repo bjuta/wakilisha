@@ -23,10 +23,8 @@ DECLARE
   collector_def text:=pg_get_functiondef('public.charts2_get_collector_method_v1(text)'::regprocedure);
   receipt_def text:=pg_get_functiondef('public.charts2_commit_verified_original_v1(jsonb)'::regprocedure);
 BEGIN
-  IF NOT has_function_privilege('anon','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
-       = false
-     OR NOT has_function_privilege('authenticated','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
-       = false
+  IF has_function_privilege('anon','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
+     OR has_function_privilege('authenticated','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
      OR NOT has_function_privilege('service_role','public.charts2_get_mdundo_upload_method_context_v1()','EXECUTE')
   THEN RAISE EXCEPTION 'Mdundo method context RPC ACL failed'; END IF;
   IF position('mdundo_ke' in context_def)=0
