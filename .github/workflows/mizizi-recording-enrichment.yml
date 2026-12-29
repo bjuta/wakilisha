@@ -120,7 +120,12 @@ jobs:
           test "$(tail -n 1 "$T/actual")" = '20261228204756'
           supabase gen types typescript --local --schema public,editorial > "$T/pass3.types"
           cmp "$T/adaptive.types" "$T/pass3.types" && { echo 'Pass 3 migration must change generated public schema types'; exit 1; }
-          cmp src/types/database.types.ts "$T/pass3.types"
+          if ! cmp -s src/types/database.types.ts "$T/pass3.types"; then
+            diff -u src/types/database.types.ts "$T/pass3.types" > "$T/pass3.types.diff" || true
+            head -160 "$T/pass3.types.diff"
+            echo 'Committed Pass 3 generated types do not match the exact disposable replay'
+            exit 1
+          fi
           echo 'WK_RECORDING_PASS3_BASELINE_LEDGER=324'
           echo 'WK_RECORDING_PASS3_CANDIDATE_LEDGER=325'
           echo 'WK_RECORDING_PASS3_TYPES_MATCH=PASS'
