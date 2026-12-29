@@ -1,7 +1,7 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-29T09:03:32Z",
+  "generatedAt": "2026-12-29T12:29:54Z",
   "typesSha256": "7752a3d556183add994238e670c33f9e4e76ac3449e28afc5ce257c1af815329",
   "authoritativeMigrationDirectory": "supabase/migrations",
   "migrationCount": 325,
@@ -10,8 +10,8 @@
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
     "baseMainSha": "f68b3ab1b67d1c406147e43b76ecb7ac8896fef2",
-    "replayCandidateHeadSha": "2ae2ddef90a2fa6c6d690da8b480f0c9162632c8",
-    "workflowRunId": 52486917760,
+    "replayCandidateHeadSha": "5bebc37a7a2b95b4721a1d5db5e73e9e9e01d340",
+    "workflowRunId": 52520417182,
     "migrationHead": "20261228204756"
   }
 }
