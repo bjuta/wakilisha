@@ -2167,3 +2167,24 @@ it("retires Music in the sealed runtime policy while retaining exact historical 
     expect(()=>routing.auditRoutingArtifacts(dir)).toThrow();
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+it("keeps Registry fallback descriptions factual and public-facing", () => {
+  const registryProjection = seoEdge.slice(
+    seoEdge.indexOf('if (sourceTable === "registry_artists")'),
+    seoEdge.indexOf('if (sourceTable === "registry_genres")'),
+  );
+  const registryFallbacks = prerender.slice(
+    prerender.indexOf('if (section === "artists"'),
+    prerender.indexOf('if (section === "playlists"'),
+  );
+  for (const text of [registryProjection, registryFallbacks]) {
+    expect(text).toContain("Explore the music of");
+    expect(text).toContain("on WAKILISHA.");
+    expect(text).not.toMatch(/chart context|cultural signals|music metadata|release context/i);
+  }
+  expect(registryProjection).toContain('Explore “${releaseTitle}” by ${artistName} on WAKILISHA.');
+  expect(registryProjection).toContain('Explore “${releaseTitle}” on WAKILISHA.');
+  expect(registryProjection).toContain('Explore “${trackTitle}” by ${artistName} on WAKILISHA.');
+  expect(registryFallbacks).toContain('Explore “${track}” by ${artist} on WAKILISHA.');
+  expect(registryFallbacks).toContain('Explore “${release}” by ${artist} on WAKILISHA.');
+});

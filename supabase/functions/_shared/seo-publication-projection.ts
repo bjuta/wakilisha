@@ -1519,7 +1519,7 @@ function buildSeoMetadataEntry(
     return {
       title,
       entityName: title,
-      description: descriptionValue(row, `Explore ${title} on WAKILISHA, including music, releases, chart context, and cultural signals.`),
+      description: descriptionValue(row, `Explore the music of ${title} on WAKILISHA.`),
       robots: "index, follow",
       ogType: "profile",
       kind: "artist",
@@ -1537,7 +1537,9 @@ function buildSeoMetadataEntry(
     return {
       title,
       entityName: releaseTitle,
-      description: descriptionValue(row, `Explore ${title} on WAKILISHA, including release context, tracks, credits, and music metadata.`),
+      description: descriptionValue(row, artistName
+        ? `Explore “${releaseTitle}” by ${artistName} on WAKILISHA.`
+        : `Explore “${releaseTitle}” on WAKILISHA.`),
       robots: "index, follow",
       ogType: "music.album",
       kind: "release",
@@ -1556,7 +1558,9 @@ function buildSeoMetadataEntry(
     return {
       title,
       entityName: trackTitle,
-      description: descriptionValue(row, `Explore ${title} on WAKILISHA, including chart context, credits, and music metadata.`),
+      description: descriptionValue(row, artistName
+        ? `Explore “${trackTitle}” by ${artistName} on WAKILISHA.`
+        : `Explore “${trackTitle}” on WAKILISHA.`),
       robots: "index, follow",
       ogType: "music.song",
       kind: "track",
