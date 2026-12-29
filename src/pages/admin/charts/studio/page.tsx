@@ -895,18 +895,18 @@ export default function ChartsStudioPage() {
                   onClick={()=>void sourceAction(source.key,"collect")}>Collect / retry</WkButton>
               </div>}
               {source.key==="mdundo_ke" && <div className="space-y-3">
-                <p className="text-[12px] text-wk-text-muted">If collection returns fewer than 98 positions, upload the unmodified HTML response from the Mdundo Kenya Top Songs page. The capture must be less than 24 hours old.</p>
+                <p className="text-[12px] text-wk-text-muted">If automatic collection returns fewer than 98 positions, upload the unmodified Mdundo Kenya Top Songs HTML captured within 24 hours. This records private evidence only; it does not admit automated collection.</p>
                 <label htmlFor="charts2-mdundo-time" className="text-[11px] font-bold text-wk-text">Actual capture time (UTC ISO format)</label>
                 <input id="charts2-mdundo-time" type="text" placeholder="2026-12-22T10:00:00.000Z" value={mdundoTime}
                   onChange={e=>{setMdundoTime(e.target.value);setMdundoConsent(false);}} className={fieldClass}/>
                 <WkUploadField id="charts2-mdundo-page" accept=".html,.htm,text/html"
                   label="Choose Mdundo HTML" ariaLabel="Choose original Mdundo Kenya HTML"
                   description={mdundoFile?mdundoFile.name:"Original first-party page response"}
-                  disabled={!!busy||loading||draftActive||!!pendingBatch||!admitted||!admin.can("manage_charts")}
+                  disabled={!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}
                   onSelect={files=>{setMdundoFile(files?.[0]??null);setMdundoConsent(false);}}/>
                 <WkCheckbox checked={mdundoConsent} onChange={setMdundoConsent}>{MDUndo_ACK}</WkCheckbox>
                 <WkButton type="button" className="wk-button-sm"
-                  disabled={!mdundoFile||!mdundoTime||!mdundoConsent||!admitted||!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}
+                  disabled={!mdundoFile||!mdundoTime||!mdundoConsent||!!busy||loading||draftActive||!!pendingBatch||!admin.can("manage_charts")}
                   onClick={()=>void uploadMdundo()}>Upload Mdundo page</WkButton>
               </div>}
               {probe && <div className="space-y-3 rounded-xl border border-wk-border bg-wk-surface-raised p-3">
