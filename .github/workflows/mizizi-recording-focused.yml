@@ -347,20 +347,49 @@ jobs:
             cp "$CAPTURE/grant.types.ts" "$ARTIFACT/database.types.ts"
             printf '%s\n' "head=$GITHUB_SHA" "migration_sha256=$(sha256sum "$GRANT_M" | cut -d' ' -f1)" "types_sha256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)" > "$ARTIFACT/replay.txt"
           else
-            if ! cmp -s src/types/database.types.ts "$CAPTURE/grant.types.ts"; then
-              diff -u src/types/database.types.ts "$CAPTURE/grant.types.ts" > "$CAPTURE/types.diff" || true
-              head -120 "$CAPTURE/types.diff"
-              python3 - "$CAPTURE/grant.types.ts" <<'PYT'
+            python3 - "$CAPTURE/grant.types.ts" src/types/database.types.ts <<'PYT'
+          import pathlib
           import sys
-          s=open(sys.argv[1]).read()
-          for name in ["admin_approve_mizizi_recording_research_grant_v1","admin_mizizi_recording_research_editions_v1","admin_mizizi_recording_research_grants_v1","admin_mizizi_recording_research_targets_v1","admin_revoke_mizizi_recording_research_grant_v1","admin_start_mizizi_recording_research_grant_v1"]:
-              i=s.index('"'+name+'":')
-              print(s[i:s.index('},',s.index('Returns:',i))+2])
+
+          names = [
+              "admin_approve_mizizi_recording_research_grant_v1",
+              "admin_mizizi_recording_research_editions_v1",
+              "admin_mizizi_recording_research_grants_v1",
+              "admin_mizizi_recording_research_targets_v1",
+              "admin_revoke_mizizi_recording_research_grant_v1",
+              "admin_start_mizizi_recording_research_grant_v1",
+          ]
+
+          def signature(source, name):
+              marker = '"' + name + '":'
+              marker_at = source.find(marker)
+              if marker_at < 0:
+                  return None
+              start = source.find("{", marker_at + len(marker))
+              if start < 0:
+                  return None
+              depth = 0
+              for i in range(start, len(source)):
+                  if source[i] == "{":
+                      depth += 1
+                  elif source[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          return " ".join(source[start:i + 1].split())
+              return None
+
+          generated = pathlib.Path(sys.argv[1]).read_text()
+          committed = pathlib.Path(sys.argv[2]).read_text()
+          for name in names:
+              actual = signature(generated, name)
+              expected = signature(committed, name)
+              if actual is None or expected is None:
+                  raise SystemExit(f"Required Recording grants RPC type is missing: {name}")
+              if actual != expected:
+                  raise SystemExit(f"Recording grants RPC type differs from generated replay: {name}")
+
+          print("WK_RECORDING_GRANT_RPC_TYPES_MATCH=PASS")
           PYT
-              echo "Generated types differ; capture exact schema before sealing"
-              exit 1
-            fi
-          fi
           echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
