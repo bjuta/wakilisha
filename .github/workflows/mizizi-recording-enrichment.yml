@@ -131,6 +131,12 @@ jobs:
           echo 'WK_RECORDING_PASS3_TYPES_MATCH=PASS'
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < "$V" | tee "$T/pass3-verifier.log"
           grep -E '^MIZIZI_PASS3_[A-Z_]+=PASS$' "$T/pass3-verifier.log" > "$T/pass3-markers"
+          REPLAY_CANDIDATE_HEAD="$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            REPLAY_CANDIDATE_HEAD="$(git rev-parse "origin/$GITHUB_HEAD_REF^{commit}")"
+            git merge-base --is-ancestor "$REPLAY_CANDIDATE_HEAD" HEAD
+            test "$(git merge-base "$REPLAY_CANDIDATE_HEAD" origin/main)" = "$(git merge-base HEAD origin/main)"
+          fi
           printf '%s\n' \
             'proof_mode=recording_registry_execution_schema_disposable_ci_v1' \
             'workflow_name=MIZIZI Recording Enrichment Replay' \
@@ -147,7 +153,7 @@ jobs:
             "generated_baseline_types_sha256=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" \
             "generated_candidate_types_sha256=$(sha256sum "$T/pass3.types" | cut -d' ' -f1)" \
             "schema_types_sha256=$(sha256sum "$T/pass3.types" | cut -d' ' -f1)" \
-            "replay_candidate_head_sha=$(git rev-parse HEAD)" \
+            "replay_candidate_head_sha=$REPLAY_CANDIDATE_HEAD" \
             "base_main_sha=$(git merge-base HEAD origin/main)" \
             "workflow_git_blob_sha=$(git hash-object .github/workflows/mizizi-recording-enrichment.yml)" \
             "verifier_git_blob_sha=$(git hash-object "$V")" \
