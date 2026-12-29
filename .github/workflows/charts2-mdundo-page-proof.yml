@@ -94,10 +94,10 @@ jobs:
           git hash-object scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql
           echo "MIGRATION_HEAD_SHA=$(git rev-parse HEAD)"
       - name: Retain generated Mdundo replay types
-        if: always() && hashFiles(runner.temp + '/charts2-mdundo-researcher-replay/*.ts') != ''
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: charts2-mdundo-researcher-replay-${{ github.run_id }}
           path: ${{ runner.temp }}/charts2-mdundo-researcher-replay/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 14
