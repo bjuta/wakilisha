@@ -1795,7 +1795,7 @@ function modelFromPath(pagePath) {
     const title = titleCase(parts[1]);
     return {
       title,
-      description: firstSentence(`Explore ${title} on WAKILISHA, including music, releases, chart context, and cultural signals.`),
+      description: firstSentence(`Explore the music of ${title} on WAKILISHA.`),
       canonicalPath: page,
       robots: "index, follow",
       ogType: "profile",
@@ -1808,7 +1808,7 @@ function modelFromPath(pagePath) {
     const track = titleCase(parts[2]);
     return {
       title: `${track} by ${artist}`,
-      description: firstSentence(`Explore ${track} by ${artist} on WAKILISHA, including chart context, credits, and music metadata.`),
+      description: firstSentence(`Explore “${track}” by ${artist} on WAKILISHA.`),
       canonicalPath: page,
       robots: "index, follow",
       ogType: "music.song",
@@ -1821,7 +1821,7 @@ function modelFromPath(pagePath) {
     const track = titleCase(parts[3]);
     return {
       title: `${track} by ${artist}`,
-      description: firstSentence(`Explore ${track} by ${artist} on WAKILISHA, including release context, credits, chart context, and music metadata.`),
+      description: firstSentence(`Explore “${track}” by ${artist} on WAKILISHA.`),
       canonicalPath: page,
       robots: "index, follow",
       ogType: "music.song",
@@ -1834,7 +1834,7 @@ function modelFromPath(pagePath) {
     const release = titleCase(parts[2]);
     return {
       title: `${release} by ${artist}`,
-      description: firstSentence(`Explore ${release} by ${artist} on WAKILISHA, including release context, tracks, credits, and music metadata.`),
+      description: firstSentence(`Explore “${release}” by ${artist} on WAKILISHA.`),
       canonicalPath: page,
       robots: "index, follow",
       ogType: "music.album",
