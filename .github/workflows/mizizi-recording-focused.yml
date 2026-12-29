@@ -390,6 +390,7 @@ jobs:
 
           print("WK_RECORDING_GRANT_RPC_TYPES_MATCH=PASS")
           PYT
+          fi
           echo "WK_RECORDING_GRANT_TYPES_SHA256=$(sha256sum "$CAPTURE/grant.types.ts" | cut -d' ' -f1)"
           echo "WK_RECORDING_DISCOGRAPHY_MIGRATION_SHA256=$(sha256sum "$DISCO_M" | cut -d' ' -f1)"
           echo "WK_RECORDING_ISRC_MIGRATION_SHA256=$(sha256sum "$ISRC_M" | cut -d' ' -f1)"
