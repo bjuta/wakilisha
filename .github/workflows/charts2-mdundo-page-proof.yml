@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - "supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql"
+      - "supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql"
       - "supabase/functions/charts2-capture/**"
       - "supabase/functions/_shared/charts2-mdundo-page-upload.*"
       - "src/pages/admin/charts/studio/**"
       - "scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql"
-      - "docs/engineering/replay-proofs/20261222103419_charts2_mdundo_page_upload_v1.sql.json"
+      - "docs/engineering/replay-proofs/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql.json"
+      - "test/registry/charts2-mdundo-server-collection.test.ts"
       - ".github/workflows/charts2-mdundo-page-proof.yml"
 permissions:
   contents: read
@@ -29,7 +31,7 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - name: Focused Mdundo tests
         run: |
-          npx vitest run test/registry/charts2-mdundo-page-upload.test.ts test/registry/charts2-mdundo-depth-capture.test.ts
+          npx vitest run test/registry/charts2-mdundo-page-upload.test.ts test/registry/charts2-mdundo-depth-capture.test.ts test/registry/charts2-mdundo-server-collection.test.ts
           echo MDUNDO_FOCUSED_TESTS=PASS
       - uses: supabase/setup-cli@v1
         with:
@@ -39,23 +41,25 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e supabase/.temp/project-ref
-          test -z "${SUPABASE_PROJECT_REF:-}"
-          test -z "${SUPABASE_ACCESS_TOKEN:-}"
-          echo MDUNDO_NO_REMOTE_TARGET=PASS
-          M=supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql
-          P=docs/engineering/replay-proofs/20261222103419_charts2_mdundo_page_upload_v1.sql.json
+          test -z "$(printenv SUPABASE_PROJECT_REF || true)"
+          test -z "$(printenv SUPABASE_ACCESS_TOKEN || true)"
+          echo MDUNDO_RESEARCHER_NO_REMOTE_TARGET=PASS
+          M=supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql
+          P=docs/engineering/replay-proofs/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql.json
+          E="$RUNNER_TEMP/charts2-mdundo-researcher-replay"
           if test -f "$P"; then
-            node -e 'const fs=require("fs"),c=require("crypto"),p=JSON.parse(fs.readFileSync(process.argv[1])),h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("hex");if(p.migration_sha256!==h)process.exit(1)' "$P" "$M"
-            echo "Previously replayed migration digest verified"
+            node -e 'const fs=require("fs"),c=require("crypto"),p=JSON.parse(fs.readFileSync(process.argv[1])),h=c.createHash("sha256").update(fs.readFileSync(process.argv[2])).digest("hex");if(p.migration_sha256!==h||p.baseline_replay!=="pass"||p.candidate_apply!=="pass"||p.verifier!=="pass"||p.cleanup!=="pass")process.exit(1)' "$P" "$M"
+            echo MDUNDO_RESEARCHER_REPLAY_RECEIPT=PASS
             exit 0
           fi
           D="$(mktemp -d)"
+          mkdir -p "$E"
           mv "$M" "$D/candidate.sql"
           cleanup() {
             rc=$?
             if test -f "$D/candidate.sql"; then mv "$D/candidate.sql" "$M"; fi
             supabase stop --no-backup >/dev/null 2>&1 || rc=1
-            if test "$rc" -eq 0; then echo MDUNDO_LOCAL_CLEANUP=PASS; fi
+            if test "$rc" -eq 0; then echo MDUNDO_RESEARCHER_LOCAL_CLEANUP=PASS; fi
             exit "$rc"
           }
           trap cleanup EXIT
@@ -67,17 +71,33 @@ jobs:
             docker exec "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -qAt -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version' > "$D/actual"
             diff -u "$D/expected" "$D/actual"
             test "$(wc -l < "$D/actual")" -eq "$1"
-            echo "MDUNDO_${2}_LEDGER=$1"
+            echo "MDUNDO_RESEARCHER_$2_LEDGER=$1"
           }
-          ledger 320 BASELINE
-          supabase gen types typescript --local --schema public,editorial > "$D/baseline.ts"
+          ledger 325 BASELINE
+          supabase gen types typescript --local --schema public,editorial > "$E/baseline.ts"
+          BASELINE_EXPECTED="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("docs/engineering/live-schema-baseline.json","utf8")).typesSha256)')"
+          test "$(sha256sum "$E/baseline.ts" | cut -d' ' -f1)" = "$BASELINE_EXPECTED"
           mv "$D/candidate.sql" "$M"
           supabase migration up --local
-          ledger 321 CANDIDATE
-          supabase gen types typescript --local --schema public,editorial > "$D/candidate.ts"
-          cmp "$D/baseline.ts" "$D/candidate.ts"
-          test "$(sha256sum "$D/candidate.ts" | cut -d' ' -f1)" = "239d9d17f8b3993e0949e91d6943f02ccd29741fc991d53454038faa99bf9ff2"
-          echo MDUNDO_TYPES_UNCHANGED=PASS
+          ledger 326 CANDIDATE
+          supabase gen types typescript --local --schema public,editorial > "$E/candidate.ts"
+          cmp "$E/candidate.ts" src/types/database.types.ts
+          BASELINE_TYPES_SHA="$(sha256sum "$E/baseline.ts" | cut -d' ' -f1)"
+          CANDIDATE_TYPES_SHA="$(sha256sum "$E/candidate.ts" | cut -d' ' -f1)"
+          test "$BASELINE_TYPES_SHA" != "$CANDIDATE_TYPES_SHA"
+          echo MDUNDO_RESEARCHER_TYPES_MATCH=PASS
+          echo "MDUNDO_RESEARCHER_BASELINE_TYPES_SHA256=$BASELINE_TYPES_SHA"
+          echo "MDUNDO_RESEARCHER_CANDIDATE_TYPES_SHA256=$CANDIDATE_TYPES_SHA"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql
-          echo "MDUNDO_BASELINE_TYPES_SHA256=$(sha256sum "$D/baseline.ts" | cut -d' ' -f1)"
-          echo "MDUNDO_CANDIDATE_TYPES_SHA256=$(sha256sum "$D/candidate.ts" | cut -d' ' -f1)"
+          sha256sum "$M"
+          git hash-object .github/workflows/charts2-mdundo-page-proof.yml
+          git hash-object scripts/acceptance/verify-charts2-mdundo-page-upload-v1.sql
+          echo "MIGRATION_HEAD_SHA=$(git rev-parse HEAD)"
+      - name: Retain generated Mdundo replay types
+        if: always() && hashFiles(runner.temp + '/charts2-mdundo-researcher-replay/*.ts') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: charts2-mdundo-researcher-replay-${{ github.run_id }}
+          path: ${{ runner.temp }}/charts2-mdundo-researcher-replay/
+          if-no-files-found: error
+          retention-days: 14
