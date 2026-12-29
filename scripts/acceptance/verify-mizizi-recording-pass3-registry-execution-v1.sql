@@ -135,32 +135,32 @@ begin
     into strict media_verify;
 
   if position('recording_enrichment_subject_v1(p_job,p_policy)' in provider_candidate)=0
-     or position('policy_payload',provider_issue)=0
-     or position('policy_sha',provider_issue)=0
-     or position('policy_payload',provider_verify)=0
-     or position('digest',provider_verify)=0
-     or position('recording_enrichment_subject_v1',provider_verify)=0
+     or position('policy_payload' in provider_issue)=0
+     or position('policy_sha' in provider_issue)=0
+     or position('policy_payload' in provider_verify)=0
+     or position('digest' in provider_verify)=0
+     or position('recording_enrichment_subject_v1' in provider_verify)=0
      or position('recording_enrichment_subject_v1(p_job,p_policy)' in bf_candidate)=0
-     or position('policy_payload',bf_issue)=0
-     or position('policy_sha',bf_issue)=0
-     or position('policy_payload',bf_verify)=0
-     or position('digest',bf_verify)=0
-     or position('recording_enrichment_subject_v1',bf_verify)=0
+     or position('policy_payload' in bf_issue)=0
+     or position('policy_sha' in bf_issue)=0
+     or position('policy_payload' in bf_verify)=0
+     or position('digest' in bf_verify)=0
+     or position('recording_enrichment_subject_v1' in bf_verify)=0
      or position('digest(p_policy' in field_candidate)=0
      or position('b.policy_sha' in field_candidate)=0
-     or position('policy_payload',field_issue)=0
-     or position('policy_sha',field_issue)=0
-     or position('policy_payload',field_verify)=0
-     or position('digest',field_verify)=0
-     or position('recording_enrichment_subject_v1',field_verify)=0
-     or position('policy_payload',media_issue)=0
-     or position('policy_sha',media_issue)=0
-     or position('policy_payload',media_execute)=0
-     or position('digest',media_execute)=0
-     or position('recording_registry_de_candidate_v1',media_execute)=0
-     or position('policy_payload',media_verify)=0
-     or position('digest',media_verify)=0
-     or position('recording_enrichment_subject_v1',media_verify)=0
+     or position('policy_payload' in field_issue)=0
+     or position('policy_sha' in field_issue)=0
+     or position('policy_payload' in field_verify)=0
+     or position('digest' in field_verify)=0
+     or position('recording_enrichment_subject_v1' in field_verify)=0
+     or position('policy_payload' in media_issue)=0
+     or position('policy_sha' in media_issue)=0
+     or position('policy_payload' in media_execute)=0
+     or position('digest' in media_execute)=0
+     or position('recording_registry_de_candidate_v1' in media_execute)=0
+     or position('policy_payload' in media_verify)=0
+     or position('digest' in media_verify)=0
+     or position('recording_enrichment_subject_v1' in media_verify)=0
   then
     raise exception 'Pass 3 raw policy payload and SHA bindings drifted across planners, executors or verifiers';
   end if;
