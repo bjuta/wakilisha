@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {verifyReceipt} from './verify-governed-publication.mjs';
+import {verifyReceipt,differences} from './verify-governed-publication.mjs';
 import {stable} from './governed-publication-lifecycle.mjs';
 const HEX=/^[a-f0-9]{64}$/;
 const fail=m=>{throw new Error('[presentation-review] '+m)};
@@ -58,31 +58,131 @@ export function verifyReview(priorBytes,next,root,reviewBytes,pin){
   const plan=JSON.parse(reviewBytes);require(stable(plan)===stable(makeReview(priorBytes,next,root)),'Reviewed presentation differs from staged bytes or routes');
   return {count:changes.length,planSha256:pin};
 }
+export function makeSourceTransitionReview(priorBytes,next,root){
+  const prior=JSON.parse(priorBytes);
+  verifyReceipt(prior,'accepted source-transition parent');
+  verifyReceipt(next,'source-transition candidate');
+  require(prior.publicationActivationAuthority===false&&next.publicationActivationAuthority===false,'Invalid authority');
+  require(prior.sourceEpoch!==next.sourceEpoch,'Source transition requires a new source epoch');
+  differences(prior,next);
+  const old=new Map(prior.routes.map(r=>[r.path,r]));
+  const fresh=new Map(next.routes.map(r=>[r.path,r]));
+  const changedRows=sorted(next.routes.filter(r=>stable(old.get(r.path)??null)!==stable(r))).map(r=>{
+    const before=old.get(r.path);
+    return {path:r.path,change:before?'changed':'added',source:r.source,subjectId:r.subjectId,
+      before:before?{revision:before.revision,seoSha256:before.seoSha256}:null,
+      after:{revision:r.revision,seoSha256:r.seoSha256}};
+  });
+  const removedRows=sorted(prior.routes.filter(r=>!fresh.has(r.path)).map(r=>{
+    const retirement=next.retired.find(x=>x.path===r.path);
+    return {path:r.path,source:r.source,subjectId:r.subjectId,
+      before:{revision:r.revision,seoSha256:r.seoSha256},
+      retirement:retirement?{reason:retirement.reason,eventSha256:retirement.eventSha256,...(retirement.target?{target:retirement.target}:{})}:null};
+  }));
+  const oldRetired=new Map(prior.retired.map(r=>[r.path,r]));
+  const retirementRows=sorted(next.retired.filter(r=>stable(oldRetired.get(r.path)??null)!==stable(r)));
+  const surfaces=Object.keys(prior.surfaces).sort().flatMap(name=>{
+    const before=prior.surfaces[name],after=next.surfaces[name];
+    return before.digest===after.digest&&before.rowCount===after.rowCount?[]:
+      [{name,before:{digest:before.digest,rowCount:before.rowCount},after:{digest:after.digest,rowCount:after.rowCount}}];
+  });
+  const affected=changedRows.length+removedRows.length;
+  require(affected>NORMAL_LIMIT&&affected<=MAX_ROUTES,'Not a bounded source transition');
+  require(next.retired.length<=RETIREMENT_LIMIT&&retirementRows.length<=RETIREMENT_LIMIT,'Source transition retirement budget exceeded');
+  const batches=[];
+  for(let i=0;i<changedRows.length;i+=NORMAL_LIMIT)batches.push({index:batches.length+1,count:changedRows.slice(i,i+NORMAL_LIMIT).length,routes:changedRows.slice(i,i+NORMAL_LIMIT)});
+  const semanticCandidate={...next};
+  delete semanticCandidate.capturedAt;
+  delete semanticCandidate.sourceEvidenceValidUntil;
+  return {format:1,kind:'wakilisha-source-transition-review',
+    parentReceiptSha256:sha(priorBytes),parentSourceEpoch:prior.sourceEpoch,candidateSourceEpoch:next.sourceEpoch,
+    candidateSemanticSha256:sha(Buffer.from(stable(semanticCandidate))),
+    manifest:{before:prior.manifestSha256,after:next.manifestSha256},
+    routeCounts:{accepted:prior.routes.length,candidate:next.routes.length,
+      added:changedRows.filter(r=>r.change==='added').length,
+      changed:changedRows.filter(r=>r.change==='changed').length,removed:removedRows.length,affected},
+    retirementCounts:{accepted:prior.retired.length,candidate:next.retired.length,added:retirementRows.length},
+    surfaceChanges:surfaces,batches,removedRoutes:removedRows,assets:assetPins(root),
+    publicationActivationAuthority:false};
+}
+function verifySourceTransitionReview(priorBytes,next,root,reviewBytes,pin){
+  require(reviewBytes&&HEX.test(pin||'')&&sha(reviewBytes)===pin,'Exact source-transition review file and pin required');
+  const supplied=JSON.parse(reviewBytes.toString('utf8'));
+  const review=supplied.review;
+  const base={...supplied};delete base.review;
+  const expected=makeSourceTransitionReview(priorBytes,next,root);
+  require(stable(base)===stable(expected),'Reviewed source transition differs from the current receipts or artifacts');
+  require(review&&review.decision==='accepted'&&
+    review.planSha256===sha(Buffer.from(JSON.stringify(expected,null,2)+'\n'))&&
+    typeof review.reviewer==='string'&&review.reviewer.trim().length>0&&review.reviewer.length<=160&&
+    typeof review.reviewedAt==='string'&&Number.isFinite(Date.parse(review.reviewedAt))&&
+    Date.parse(review.reviewedAt)<=Date.now()+300000,
+    'Source-transition review decision is incomplete or does not bind the exact packet');
+  return {count:expected.routeCounts.added+expected.routeCounts.changed,planSha256:pin};
+}
+function approveSourceTransition(planFile,approvalFile,reviewer,token){
+  const bytes=regular(planFile,16*1024*1024),plan=JSON.parse(bytes.toString('utf8'));
+  require(plan.format===1&&plan.kind==='wakilisha-source-transition-review'&&token==='ACCEPT','Source-transition plan and explicit ACCEPT required');
+  require(path.isAbsolute(approvalFile)&&!fs.existsSync(approvalFile),'New absolute approval path required');
+  require(typeof reviewer==='string'&&reviewer.trim().length>0&&reviewer.length<=160,'Reviewer name required');
+  const approval={...plan,review:{decision:'accepted',reviewer:reviewer.trim(),reviewedAt:new Date().toISOString(),
+    planSha256:sha(bytes)}};
+  fs.writeFileSync(approvalFile,JSON.stringify(approval,null,2)+'\n',{flag:'wx',mode:0o600});
+  console.log('SOURCE_TRANSITION_REVIEW_APPROVAL='+approvalFile);
+  console.log('SOURCE_TRANSITION_REVIEW_APPROVAL_SHA256='+sha(regular(approvalFile)));
+}
 export function stageReview(priorFile,receiptFile,root,env,archive){
   const file=env.WAKILISHA_PRESENTATION_REVIEW_FILE,pin=env.WAKILISHA_PRESENTATION_REVIEW_SHA256;
-  require(Boolean(file)===Boolean(pin),'Presentation review file and pin must be paired');
-  const raw=file?regular(file,4*1024*1024):null;
-  if(file){const s=fs.statSync(file);require(s.uid===process.getuid()&&!(s.mode&0o077),'Private presentation review required');}
+  require(Boolean(file)===Boolean(pin),'Presentation/source-transition review file and pin must be paired');
+  const raw=file?regular(file,16*1024*1024):null;
+  if(file){const st=fs.statSync(file);require(st.uid===process.getuid()&&!(st.mode&0o077),'Private review file required');}
   const before=regular(priorFile),next=JSON.parse(regular(receiptFile));
-  if(!raw&&changed(JSON.parse(before),next).length>NORMAL_LIMIT){
-    const plan=makeReview(before,next,root);
+  if(raw){
+    let supplied;try{supplied=JSON.parse(raw.toString('utf8'));}catch{fail('Invalid review JSON');}
+    if(supplied.kind==='wakilisha-source-transition-review'){
+      const info=verifySourceTransitionReview(before,next,root,raw,pin);
+      fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
+      return info;
+    }
+    const info=verifyReview(before,next,root,raw,pin);
+    if(info.planSha256)fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
+    return info;
+  }
+  if(changed(JSON.parse(before),next).length>NORMAL_LIMIT){
+    let plan;
+    try{plan=makeReview(before,next,root);}catch{
+      plan=makeSourceTransitionReview(before,next,root);
+      const bytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
+      const unapproved=path.join(path.dirname(archive),'source-transition-review.UNAPPROVED.json');
+      fs.writeFileSync(unapproved,bytes,{flag:'wx',mode:0o600});
+      console.log('SOURCE_TRANSITION_REVIEW_PLAN='+unapproved);
+      console.log('SOURCE_TRANSITION_REVIEW_PLAN_SHA256='+sha(bytes));
+      fail('Exact source-transition capacity review required before staging');
+    }
     const bytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
     const unapproved=path.join(path.dirname(archive),'presentation-review.UNAPPROVED.json');
     fs.writeFileSync(unapproved,bytes,{flag:'wx',mode:0o600});
     console.log('PRESENTATION_REVIEW_UNAPPROVED_SHA256='+sha(bytes));
     fail('Exact independent presentation review required before activation; unapproved plan retained');
   }
-  const info=verifyReview(before,next,root,raw,pin);
-  if(info.planSha256)fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
-  return info;
+  return verifyReview(before,next,root,null,null);
 }
 export function verifyArchivedReview(priorFile,candidate){
   const result=JSON.parse(regular(path.join(candidate,'result.json'))),receiptBytes=regular(path.join(candidate,'candidate-receipt.json'));
   require(result.receiptPin===sha(receiptBytes),'Candidate receipt drift');
   const archive=path.join(candidate,'presentation-review.json'),pin=result.presentationReviewSha256;
   require(Boolean(pin)===fs.existsSync(archive),'Incomplete presentation review archive');
-  return verifyReview(regular(priorFile),JSON.parse(receiptBytes),path.join(candidate,'dist'),pin?regular(archive,4*1024*1024):null,pin);
+  const reviewBytes=pin?regular(archive,16*1024*1024):null;
+  const review=reviewBytes?JSON.parse(reviewBytes.toString('utf8')):null;
+  if(review?.kind==='wakilisha-source-transition-review')
+    return verifySourceTransitionReview(regular(priorFile),JSON.parse(receiptBytes),path.join(candidate,'dist'),reviewBytes,pin);
+  return verifyReview(regular(priorFile),JSON.parse(receiptBytes),path.join(candidate,'dist'),reviewBytes,pin);
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  try{const [mode,prior,candidate]=process.argv.slice(2);require(mode==='--verify-stage'&&process.argv.length===5,'Use --verify-stage PRIOR_RECEIPT CANDIDATE');console.log(JSON.stringify(verifyArchivedReview(prior,candidate)));}catch(e){console.error(e.message);process.exitCode=1;}
+  try{
+    const [mode,a,b,c,d]=process.argv.slice(2);
+    if(mode==='--verify-stage'&&process.argv.length===5)console.log(JSON.stringify(verifyArchivedReview(a,b)));
+    else if(mode==='--approve-source-transition'&&process.argv.length===7)approveSourceTransition(a,b,c,d);
+    else fail('Use --verify-stage PRIOR_RECEIPT CANDIDATE or --approve-source-transition PLAN APPROVAL REVIEWER ACCEPT');
+  }catch(e){console.error(e.message);process.exitCode=1;}
 }
