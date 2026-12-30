@@ -2171,6 +2171,7 @@ describe("one decision for an exact source-changing transition",()=>{
       });
       const prior=makeReceipt(beforeMetadata,beforeManifest,"a".repeat(64),"b".repeat(64),"1");
       const next=makeReceipt(afterMetadata,afterManifest,"c".repeat(64),"e".repeat(64),"2");
+      next.retired=[{path:"/releases/fixture-retired/release",source:"releases",subjectId:"fixture-retired-release",reason:"withdrawn",eventSha256:"f".repeat(64)}];
       const priorBytes=Buffer.from(JSON.stringify(prior,null,2)+"\n"),nextBytes=Buffer.from(JSON.stringify(next,null,2)+"\n");
       const priorFile=path.join(acceptedDir,"candidate-receipt.json"),acceptedManifestFile=path.join(acceptedDir,"dist","seo-metadata-manifest.json"),candidateReceipt=path.join(candidate,"candidate-receipt.json"),candidateManifest=path.join(dist,"seo-metadata-manifest.json");
       writeFileSync(priorFile,priorBytes);writeFileSync(acceptedManifestFile,beforeManifest);writeFileSync(candidateReceipt,nextBytes);writeFileSync(candidateManifest,afterManifest);
@@ -2180,18 +2181,23 @@ describe("one decision for an exact source-changing transition",()=>{
       expect(packet.routes.sections[0].changes[0].before.metadata.title).toBe("Before title");
       expect(packet.routes.sections[0].changes[0].after.metadata.title).toBe("After title");
       expect(packet.sourceSurfaces.map(row=>row.name)).toEqual(["artists"]);
-      const recaptured={...next,sourceEpoch:"f".repeat(64),capturedAt:"2026-12-30T08:05:00.000Z",sourceEvidenceValidUntil:"2026-12-30T09:05:00.000Z",surfaces:Object.fromEntries(Object.entries(next.surfaces).map(([name,surface])=>[name,{...surface,sourceEpoch:"f".repeat(64)}]))};
+      expect(packet.retirements.added).toEqual([{path:"/releases/fixture-retired/release",source:"releases",subjectId:"fixture-retired-release",reason:"withdrawn"}]);
+      const recaptured={...next,sourceEpoch:"f".repeat(64),capturedAt:"2026-12-30T08:05:00.000Z",sourceEvidenceValidUntil:"2026-12-30T09:05:00.000Z",surfaces:Object.fromEntries(Object.entries(next.surfaces).map(([name,surface])=>[name,{...surface,sourceEpoch:"f".repeat(64)}])),retired:next.retired.map(row=>({...row,eventSha256:"0".repeat(64)}))};
       expect(makeSourceTransitionReview(priorBytes,recaptured,dist,beforeManifest,afterManifest)).toEqual(packet);
+      const changedRetirement={...recaptured,retired:recaptured.retired.map(row=>({...row,reason:"private"}))};
+      expect(makeSourceTransitionReview(priorBytes,changedRetirement,dist,beforeManifest,afterManifest)).not.toEqual(packet);
       const packetBytes=Buffer.from(JSON.stringify(packet,null,2)+"\n"),reviewerPath=path.join(root,"source-transition-review.UNAPPROVED.json"),approvalPath=path.join(root,"source-transition-approval.json");
       writeFileSync(reviewerPath,packetBytes,{mode:0o600});
       const approval=createSourceTransitionApproval(packetBytes,"JB","2026-12-30T08:10:00.000Z"),approvalBytes=Buffer.from(JSON.stringify(approval,null,2)+"\n");
       writeFileSync(approvalPath,approvalBytes,{mode:0o600});
+      const recapturedBytes=Buffer.from(JSON.stringify(recaptured,null,2)+"\n");
+      writeFileSync(candidateReceipt,recapturedBytes);
       const decision=stageReview(priorFile,candidateReceipt,dist,{WAKILISHA_PRESENTATION_REVIEW_FILE:approvalPath,WAKILISHA_PRESENTATION_REVIEW_SHA256:crypto.createHash("sha256").update(approvalBytes).digest("hex")},path.join(candidate,"presentation-review.json"),acceptedManifestFile,candidateManifest);
       expect(decision.count).toBe(2);
       expect(decision.planSha256).not.toBe(crypto.createHash("sha256").update(packetBytes).digest("hex"));
       const archive=JSON.parse(readFileSync(path.join(candidate,"presentation-review.json"),"utf8"));
       expect(archive).toMatchObject({kind:"wakilisha-source-transition-review-record",approval:{planSha256:crypto.createHash("sha256").update(packetBytes).digest("hex"),decision:"accepted",reviewer:"JB"}});
-      const result={receiptPin:crypto.createHash("sha256").update(nextBytes).digest("hex"),presentationReviewSha256:decision.planSha256};
+      const result={receiptPin:crypto.createHash("sha256").update(recapturedBytes).digest("hex"),presentationReviewSha256:decision.planSha256};
       writeFileSync(path.join(candidate,"result.json"),JSON.stringify(result)+"\n");
       expect(verifyArchivedReview(priorFile,candidate)).toEqual({count:2,planSha256:decision.planSha256});
     }finally{rmSync(root,{recursive:true,force:true});}

@@ -12,8 +12,10 @@ The private packet binds:
 - the candidate's semantic receipt, excluding capture timestamps and per-scan epoch IDs so an identical fresh replay can reproduce the packet while retaining the exact source-surface fingerprints;
 - the accepted and candidate manifest digests;
 - every added, changed, or removed route, including its before/after owner, metadata, revision, and rendered SEO digest;
-- changed source-surface fingerprints and retirement events; and
+- changed source-surface fingerprints and retirement decisions (path, owner, reason, and redirect target); and
 - the candidate's public brand asset digests.
+
+Retirement event hashes remain pinned in the candidate receipt and retirement evidence. A fresh capture changes that proof hash, so it is not itself a semantic retirement change in the review packet. The fresh stage still reacquires and validates current retirement evidence before applying the accepted decision.
 
 The reviewer decision names the packet digest, reviewer, decision time, and whole-transition scope. It carries no activation authority. If the fresh stage changes any reviewed content, its regenerated packet digest will differ and the decision will not apply.
 
