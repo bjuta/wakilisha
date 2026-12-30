@@ -21,8 +21,13 @@ function semanticReceipt(receipt){
   semantic.surfaces=Object.fromEntries(Object.entries(receipt.surfaces).map(([name,surface])=>{
     const content={...surface};delete content.sourceEpoch;return [name,content];
   }));
+  semantic.retired=receipt.retired.map(semanticRetirement);
   return semantic;
 }
+// A fresh capture's event hash binds capture time, source epoch and scan proof.
+// Keep it pinned in the candidate receipt/evidence, but compare the retirement
+// decision itself when reproducing a reviewed semantic transition.
+function semanticRetirement({eventSha256,...record}){return record;}
 function assetPins(root){return Object.fromEntries(assets.map(f=>[f,sha(regular(path.join(root,f),2*1024*1024))]));}
 function withoutHead({seoSha256,...row}){return row;}
 // #1377: one exact retained presentation plan (3,355 heads, unchanged
@@ -76,10 +81,11 @@ function changedSurfaces(prior,next){
     .map(name=>({name,before:prior.surfaces[name]?{digest:prior.surfaces[name].digest,rowCount:prior.surfaces[name].rowCount}:null,after:next.surfaces[name]?{digest:next.surfaces[name].digest,rowCount:next.surfaces[name].rowCount}:null}));
 }
 function changedRetirements(prior,next){
-  const old=new Map(prior.retired.map(r=>[r.path,r])),fresh=new Map(next.retired.map(r=>[r.path,r]));
-  const added=sorted(next.retired.filter(r=>!old.has(r.path)));
-  const removed=sorted(prior.retired.filter(r=>!fresh.has(r.path)));
-  const changedRows=sorted(next.retired.filter(r=>old.has(r.path)&&stable(old.get(r.path))!==stable(r)))
+  const old=new Map(prior.retired.map(r=>[r.path,semanticRetirement(r)]));
+  const freshRows=next.retired.map(semanticRetirement),fresh=new Map(freshRows.map(r=>[r.path,r]));
+  const added=sorted(freshRows.filter(r=>!old.has(r.path)));
+  const removed=sorted([...old.values()].filter(r=>!fresh.has(r.path)));
+  const changedRows=sorted(freshRows.filter(r=>old.has(r.path)&&stable(old.get(r.path))!==stable(r)))
     .map(after=>({path:after.path,before:old.get(after.path),after}));
   return {added,removed,changed:changedRows};
 }
