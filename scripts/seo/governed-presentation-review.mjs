@@ -3,17 +3,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {verifyReceipt,differences} from './verify-governed-publication.mjs';
-import {stable,owners} from './governed-publication-lifecycle.mjs';
+import {verifyReceipt} from './verify-governed-publication.mjs';
+import {owners,stable} from './governed-publication-lifecycle.mjs';
 const HEX=/^[a-f0-9]{64}$/;
 const fail=m=>{throw new Error('[presentation-review] '+m)};
 const require=(ok,m)=>{if(!ok)fail(m)};
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const assets=['assets/logos/wakilisha-favicon.png','assets/logos/wakilisha-organization-logo.png','assets/logos/wakilisha-social-card.png','assets/logos/wakilisha-touch-icon.png','favicon.ico'];
 export const NORMAL_LIMIT=100, RETIREMENT_LIMIT=200, MAX_ROUTES=6000;
+const REVIEW_BATCH_SIZE=100;
 function regular(p,limit=48*1024*1024){const s=fs.lstatSync(p);require(path.isAbsolute(p)&&fs.realpathSync(p)===p&&s.isFile()&&!s.isSymbolicLink()&&s.size<=limit,'Unsafe evidence: '+path.basename(p));return fs.readFileSync(p);}
 const sorted=rows=>[...rows].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
 function changed(prior,next){const old=new Map(prior.routes.map(r=>[r.path,r]));return sorted(next.routes.filter(r=>stable(old.get(r.path)??null)!==stable(r)));}
+function semanticReceipt(receipt){
+  const semantic={...receipt};
+  delete semantic.capturedAt;delete semantic.sourceEvidenceValidUntil;delete semantic.sourceEpoch;
+  semantic.surfaces=Object.fromEntries(Object.entries(receipt.surfaces).map(([name,surface])=>{
+    const content={...surface};delete content.sourceEpoch;return [name,content];
+  }));
+  return semantic;
+}
 function assetPins(root){return Object.fromEntries(assets.map(f=>[f,sha(regular(path.join(root,f),2*1024*1024))]));}
 function withoutHead({seoSha256,...row}){return row;}
 // #1377: one exact retained presentation plan (3,355 heads, unchanged
@@ -49,6 +58,93 @@ export function makeReview(priorBytes,next,root){
   verifySurfaceTransition(prior,next,sha(JSON.stringify(plan,null,2)+'\n'));
   return plan;
 }
+function withoutSeo({seoSha256,...row}){return row;}
+function manifestMetadata(receipt,bytes,label){
+  require(sha(bytes)===receipt.manifestSha256,label+' manifest pin mismatch');
+  const metadata=JSON.parse(bytes.toString('utf8'));
+  const declared=sorted(receipt.routes.map(withoutSeo));
+  require(stable(owners(metadata))===stable(declared),label+' manifest ownership differs from receipt');
+  return metadata;
+}
+const chunks=(rows,size)=>Array.from({length:Math.ceil(rows.length/size)},(_,i)=>rows.slice(i*size,(i+1)*size));
+function changedSurfaces(prior,next){
+  return [...new Set([...Object.keys(prior.surfaces),...Object.keys(next.surfaces)])].sort()
+    .filter(name=>{
+      const a=prior.surfaces[name],b=next.surfaces[name];
+      return stable(a?{digest:a.digest,rowCount:a.rowCount}:null)!==stable(b?{digest:b.digest,rowCount:b.rowCount}:null);
+    })
+    .map(name=>({name,before:prior.surfaces[name]?{digest:prior.surfaces[name].digest,rowCount:prior.surfaces[name].rowCount}:null,after:next.surfaces[name]?{digest:next.surfaces[name].digest,rowCount:next.surfaces[name].rowCount}:null}));
+}
+function changedRetirements(prior,next){
+  const old=new Map(prior.retired.map(r=>[r.path,r])),fresh=new Map(next.retired.map(r=>[r.path,r]));
+  const added=sorted(next.retired.filter(r=>!old.has(r.path)));
+  const removed=sorted(prior.retired.filter(r=>!fresh.has(r.path)));
+  const changedRows=sorted(next.retired.filter(r=>old.has(r.path)&&stable(old.get(r.path))!==stable(r)))
+    .map(after=>({path:after.path,before:old.get(after.path),after}));
+  return {added,removed,changed:changedRows};
+}
+function routeReviewRows(prior,next,beforeMetadata,afterMetadata){
+  const old=new Map(prior.routes.map(r=>[r.path,r])),fresh=new Map(next.routes.map(r=>[r.path,r]));
+  const candidateChanges=changed(prior,next);
+  const removed=sorted(prior.routes.filter(r=>!fresh.has(r.path)));
+  const rows=[
+    ...candidateChanges.map(after=>({
+      path:after.path,change:old.has(after.path)?'changed':'added',
+      before:old.has(after.path)?{route:old.get(after.path),metadata:beforeMetadata[after.path]}:null,
+      after:{route:after,metadata:afterMetadata[after.path]},
+    })),
+    ...removed.map(before=>({
+      path:before.path,change:'removed',before:{route:before,metadata:beforeMetadata[before.path]},after:null,
+    })),
+  ].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+  return {rows,candidateChanges};
+}
+export function makeSourceTransitionReview(priorBytes,next,root,beforeManifestBytes,afterManifestBytes,candidateReceiptBytes=Buffer.from(JSON.stringify(next,null,2)+'\n')){
+  const prior=JSON.parse(priorBytes);verifyReceipt(prior,'accepted source-transition parent');verifyReceipt(next,'source-transition candidate');
+  require(stable(JSON.parse(candidateReceiptBytes.toString('utf8')))===stable(next),'Candidate receipt bytes differ from parsed candidate');
+  require(prior.publicationActivationAuthority===false&&next.publicationActivationAuthority===false,'Invalid authority');
+  require(prior.sourceEpoch!==next.sourceEpoch,'Source transition requires a new source epoch');
+  require(prior.retired.length<=RETIREMENT_LIMIT&&next.retired.length<=RETIREMENT_LIMIT,'Source-transition retirement budget exceeded');
+  const beforeMetadata=manifestMetadata(prior,beforeManifestBytes,'Accepted');
+  const afterMetadata=manifestMetadata(next,afterManifestBytes,'Candidate');
+  const {rows,candidateChanges}=routeReviewRows(prior,next,beforeMetadata,afterMetadata);
+  require(rows.length>0||changedSurfaces(prior,next).length>0||stable(prior.retired)!==stable(next.retired),'No source transition to review');
+  const surfaceChanges=changedSurfaces(prior,next);
+  const retirementChanges=changedRetirements(prior,next);
+  const plan={
+    format:1,kind:'wakilisha-exact-source-transition-review',
+    parentReceiptSha256:sha(priorBytes),candidateSemanticReceiptSha256:sha(Buffer.from(stable(semanticReceipt(next)))),
+    parentSourceEpoch:prior.sourceEpoch,
+    manifests:{before:prior.manifestSha256,after:next.manifestSha256},
+    routes:{accepted:prior.routes.length,candidate:next.routes.length,added:candidateChanges.filter(r=>!prior.routes.some(p=>p.path===r.path)).length,changed:candidateChanges.filter(r=>prior.routes.some(p=>p.path===r.path)).length,removed:rows.filter(r=>r.change==='removed').length,sectionSize:REVIEW_BATCH_SIZE,sections:chunks(rows,REVIEW_BATCH_SIZE).map((section,index)=>({number:index+1,firstPath:section[0].path,lastPath:section.at(-1).path,changes:section}))},
+    sourceSurfaces:surfaceChanges,
+    retirements:retirementChanges,
+    assets:assetPins(root),
+    publicationActivationAuthority:false,
+  };
+  return plan;
+}
+function verifySourceTransitionApprovalObject(approval,planSha256){
+  require(approval.format===1&&approval.kind==='wakilisha-source-transition-review-approval'&&approval.publicationActivationAuthority===false,'Invalid source-transition decision');
+  require(approval.planSha256===planSha256,'Source-transition decision is for a different packet');
+  require(approval.decision==='accepted'&&approval.scope==='entire-source-transition','Whole-transition acceptance is required');
+  require(typeof approval.reviewer==='string'&&approval.reviewer.trim().length>0&&approval.reviewer.trim().length<=120,'Reviewer identity required');
+  require(typeof approval.acceptedAt==='string'&&Number.isFinite(Date.parse(approval.acceptedAt)),'Decision timestamp required');
+  return approval;
+}
+function verifySourceTransitionApproval(approvalBytes,approvalPin,planBytes){
+  require(HEX.test(approvalPin||'')&&sha(approvalBytes)===approvalPin,'Exact source-transition decision pin required');
+  const approval=JSON.parse(approvalBytes.toString('utf8'));
+  require(Buffer.from(JSON.stringify(approval,null,2)+'\n').equals(approvalBytes),'Source-transition decision must use its canonical file format');
+  return verifySourceTransitionApprovalObject(approval,sha(planBytes));
+}
+export function createSourceTransitionApproval(planBytes,reviewer,acceptedAt=new Date().toISOString()){
+  const plan=JSON.parse(planBytes.toString('utf8'));
+  require(plan.format===1&&plan.kind==='wakilisha-exact-source-transition-review'&&plan.publicationActivationAuthority===false,'Invalid source-transition packet');
+  require(typeof reviewer==='string'&&reviewer.trim().length>0&&reviewer.trim().length<=120,'Reviewer identity required');
+  require(typeof acceptedAt==='string'&&Number.isFinite(Date.parse(acceptedAt)),'Decision timestamp required');
+  return {format:1,kind:'wakilisha-source-transition-review-approval',planSha256:sha(planBytes),decision:'accepted',scope:'entire-source-transition',reviewer:reviewer.trim(),acceptedAt,publicationActivationAuthority:false};
+}
 export function verifyReview(priorBytes,next,root,reviewBytes,pin){
   const prior=JSON.parse(priorBytes);verifyReceipt(prior,'accepted');verifyReceipt(next,'candidate');
   require(next.retired.length<=RETIREMENT_LIMIT,'Postflight retirement budget exceeded before activation');
@@ -58,164 +154,92 @@ export function verifyReview(priorBytes,next,root,reviewBytes,pin){
   const plan=JSON.parse(reviewBytes);require(stable(plan)===stable(makeReview(priorBytes,next,root)),'Reviewed presentation differs from staged bytes or routes');
   return {count:changes.length,planSha256:pin};
 }
-export function makeSourceTransitionReview(priorBytes,next,root,priorMetadata){
-  const prior=JSON.parse(priorBytes);
-  verifyReceipt(prior,'accepted source-transition parent');
-  verifyReceipt(next,'source-transition candidate');
-  require(prior.publicationActivationAuthority===false&&next.publicationActivationAuthority===false,'Invalid authority');
-  require(prior.sourceEpoch!==next.sourceEpoch,'Source transition requires a new source epoch');
-  differences(prior,next);
-  const manifestBytes=regular(path.join(root,'seo-metadata-manifest.json'));
-  require(sha(manifestBytes)===next.manifestSha256,'Candidate manifest digest mismatch');
-  const candidateMetadata=JSON.parse(manifestBytes.toString('utf8'));
-  const declared=next.routes.map(({path,source,subjectId,revision})=>({path,source,subjectId,revision}));
-  require(stable(owners(candidateMetadata))===stable(sorted(declared)),'Candidate route metadata differs from receipt');
-  const old=new Map(prior.routes.map(r=>[r.path,r]));
-  const fresh=new Map(next.routes.map(r=>[r.path,r]));
-  const metadataFor=(manifest,route,label)=>{
-    const value=manifest?.[route.path];
-    require(value&&typeof value==='object'&&!Array.isArray(value),'Missing review metadata: '+route.path);
-    require(sha(Buffer.from(stable(value)))===route.revision,'Review metadata revision mismatch: '+label+' '+route.path);
-    return value;
-  };
-  const changedRows=sorted(next.routes.filter(r=>stable(old.get(r.path)??null)!==stable(r))).map(r=>{
-    const before=old.get(r.path);
-    return {path:r.path,change:before?'changed':'added',source:r.source,subjectId:r.subjectId,
-      before:before?{revision:before.revision,seoSha256:before.seoSha256,metadata:metadataFor(priorMetadata,before,'accepted')}:null,
-      after:{revision:r.revision,seoSha256:r.seoSha256,metadata:metadataFor(candidateMetadata,r,'candidate')}};
-  });
-  const removedRows=sorted(prior.routes.filter(r=>!fresh.has(r.path)).map(r=>{
-    const retirement=next.retired.find(x=>x.path===r.path);
-    return {path:r.path,source:r.source,subjectId:r.subjectId,
-      before:{revision:r.revision,seoSha256:r.seoSha256,metadata:metadataFor(priorMetadata,r,'accepted')},
-      retirement:retirement?{reason:retirement.reason,eventSha256:retirement.eventSha256,...(retirement.target?{target:retirement.target}:{})}:null};
-  }));
-  const oldRetired=new Map(prior.retired.map(r=>[r.path,r]));
-  const retirementRows=sorted(next.retired.filter(r=>stable(oldRetired.get(r.path)??null)!==stable(r)));
-  const surfaces=Object.keys(prior.surfaces).sort().flatMap(name=>{
-    const before=prior.surfaces[name],after=next.surfaces[name];
-    return before.digest===after.digest&&before.rowCount===after.rowCount?[]:
-      [{name,before:{digest:before.digest,rowCount:before.rowCount},after:{digest:after.digest,rowCount:after.rowCount}}];
-  });
-  const affected=changedRows.length+removedRows.length;
-  require(affected>NORMAL_LIMIT&&affected<=MAX_ROUTES,'Not a bounded source transition');
-  require(next.retired.length<=RETIREMENT_LIMIT&&retirementRows.length<=RETIREMENT_LIMIT,'Source transition retirement budget exceeded');
-  const batches=[];
-  for(let i=0;i<changedRows.length;i+=NORMAL_LIMIT)batches.push({index:batches.length+1,count:changedRows.slice(i,i+NORMAL_LIMIT).length,routes:changedRows.slice(i,i+NORMAL_LIMIT)});
-  const semanticCandidate={...next};
-  delete semanticCandidate.capturedAt;
-  delete semanticCandidate.sourceEvidenceValidUntil;
-  return {format:1,kind:'wakilisha-source-transition-review',
-    parentReceiptSha256:sha(priorBytes),parentSourceEpoch:prior.sourceEpoch,candidateSourceEpoch:next.sourceEpoch,
-    candidateSemanticSha256:sha(Buffer.from(stable(semanticCandidate))),
-    manifest:{before:prior.manifestSha256,after:next.manifestSha256},
-    routeCounts:{accepted:prior.routes.length,candidate:next.routes.length,
-      added:changedRows.filter(r=>r.change==='added').length,
-      changed:changedRows.filter(r=>r.change==='changed').length,removed:removedRows.length,affected},
-    retirementCounts:{accepted:prior.retired.length,candidate:next.retired.length,added:retirementRows.length},
-    surfaceChanges:surfaces,batches,removedRoutes:removedRows,assets:assetPins(root),
-    publicationActivationAuthority:false};
-}
-function priorMetadataFromPlan(plan){
-  const result={};
-  for(const batch of plan.batches||[])for(const row of batch.routes||[])if(row.before)result[row.path]=row.before.metadata;
-  for(const row of plan.removedRoutes||[])result[row.path]=row.before?.metadata;
-  return result;
-}
-function verifySourceTransitionReview(priorBytes,next,root,planBytes,approvalBytes,pin){
-  require(approvalBytes&&HEX.test(pin||'')&&sha(approvalBytes)===pin,'Exact source-transition review file and pin required');
-  const supplied=JSON.parse(planBytes.toString('utf8'));
-  const priorMetadata=priorMetadataFromPlan(supplied);
-  const expected=makeSourceTransitionReview(priorBytes,next,root,priorMetadata);
-  require(stable(supplied)===stable(expected),'Reviewed source transition differs from the current receipts or artifacts');
-  const approval=JSON.parse(approvalBytes.toString('utf8'));
-  require(approval.format===1&&approval.kind==='wakilisha-source-transition-review-approval'&&
-    approval.decision==='accepted'&&approval.reviewPlanSha256===sha(planBytes)&&
-    approval.parentReceiptSha256===expected.parentReceiptSha256&&
-    approval.candidateSemanticSha256===expected.candidateSemanticSha256&&
-    typeof approval.reviewer==='string'&&approval.reviewer.trim().length>0&&approval.reviewer.length<=160&&
-    typeof approval.reviewedAt==='string'&&Number.isFinite(Date.parse(approval.reviewedAt))&&
-    Date.parse(approval.reviewedAt)<=Date.now()+300000&&
-    stable(approval.reviewedScope)===stable({routeBatches:expected.batches.length,
-      routeRows:expected.routeCounts.added+expected.routeCounts.changed,
-      removedRoutes:expected.routeCounts.removed,surfaceChanges:expected.surfaceChanges.length}),
-    'Source-transition review decision is incomplete or does not bind the exact packet');
-  return {count:expected.routeCounts.added+expected.routeCounts.changed,planSha256:pin};
-}
-function approveSourceTransition(planFile,approvalFile,reviewer,token){
-  const bytes=regular(planFile,48*1024*1024),plan=JSON.parse(bytes.toString('utf8'));
-  require(plan.format===1&&plan.kind==='wakilisha-source-transition-review'&&token==='ACCEPT','Source-transition plan and explicit ACCEPT required');
-  require(path.isAbsolute(approvalFile)&&!fs.existsSync(approvalFile),'New absolute approval path required');
-  require(typeof reviewer==='string'&&reviewer.trim().length>0&&reviewer.length<=160,'Reviewer name required');
-  const approval={format:1,kind:'wakilisha-source-transition-review-approval',decision:'accepted',
-    reviewPlanSha256:sha(bytes),parentReceiptSha256:plan.parentReceiptSha256,
-    candidateSemanticSha256:plan.candidateSemanticSha256,reviewer:reviewer.trim(),
-    reviewedAt:new Date().toISOString(),reviewedScope:{routeBatches:plan.batches.length,
-      routeRows:plan.routeCounts.added+plan.routeCounts.changed,removedRoutes:plan.routeCounts.removed,
-      surfaceChanges:plan.surfaceChanges.length}};
-  fs.writeFileSync(approvalFile,JSON.stringify(approval,null,2)+'\n',{flag:'wx',mode:0o600});
-  console.log('SOURCE_TRANSITION_REVIEW_APPROVAL='+approvalFile);
-  console.log('SOURCE_TRANSITION_REVIEW_APPROVAL_SHA256='+sha(regular(approvalFile)));
-}
-export function stageReview(priorFile,receiptFile,root,env,archive,priorMetadata){
+export function stageReview(priorFile,receiptFile,root,env,archive,acceptedManifestFile,candidateManifestFile){
   const file=env.WAKILISHA_PRESENTATION_REVIEW_FILE,pin=env.WAKILISHA_PRESENTATION_REVIEW_SHA256;
-  require(Boolean(file)===Boolean(pin),'Presentation/source-transition review file and pin must be paired');
+  require(Boolean(file)===Boolean(pin),'Presentation review file and pin must be paired');
   const raw=file?regular(file,4*1024*1024):null;
-  if(file){const st=fs.statSync(file);require(st.uid===process.getuid()&&!(st.mode&0o077),'Private review file required');}
-  const before=regular(priorFile),next=JSON.parse(regular(receiptFile));
-  if(raw){
-    let supplied;try{supplied=JSON.parse(raw.toString('utf8'));}catch{fail('Invalid review JSON');}
-    if(supplied.kind==='wakilisha-source-transition-review-approval'){
-      const plan=makeSourceTransitionReview(before,next,root,priorMetadata);
-      const planBytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
-      const info=verifySourceTransitionReview(before,next,root,planBytes,raw,pin);
-      fs.writeFileSync(path.join(path.dirname(archive),'source-transition-review.json'),planBytes,{flag:'wx',mode:0o600});
-      fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
-      return info;
-    }
-    const info=verifyReview(before,next,root,raw,pin);
-    if(info.planSha256)fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
-    return info;
-  }
-  if(changed(JSON.parse(before),next).length>NORMAL_LIMIT){
-    let plan;
-    try{plan=makeReview(before,next,root);}catch{
-      plan=makeSourceTransitionReview(before,next,root,priorMetadata);
-      const bytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
-      const unapproved=path.join(path.dirname(archive),'source-transition-review.UNAPPROVED.json');
-      fs.writeFileSync(unapproved,bytes,{flag:'wx',mode:0o600});
-      console.log('SOURCE_TRANSITION_REVIEW_PLAN='+unapproved);
-      console.log('SOURCE_TRANSITION_REVIEW_PLAN_SHA256='+sha(bytes));
-      fail('Exact source-transition capacity review required before staging');
-    }
+  if(file){const s=fs.statSync(file);require(s.uid===process.getuid()&&!(s.mode&0o077),'Private presentation review required');}
+  const before=regular(priorFile),receiptBytes=regular(receiptFile),next=JSON.parse(receiptBytes);
+  const beforeManifest=regular(acceptedManifestFile),afterManifest=regular(candidateManifestFile);
+  const sourcePlan=()=>makeSourceTransitionReview(before,next,root,beforeManifest,afterManifest,receiptBytes);
+  const planBytes=plan=>{
     const bytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
-    const unapproved=path.join(path.dirname(archive),'presentation-review.UNAPPROVED.json');
+    require(bytes.length<=16*1024*1024,'Source-transition review packet exceeds 16 MiB');
+    return bytes;
+  };
+  const writeUnapproved=(plan,name,message)=>{
+    const bytes=planBytes(plan),unapproved=path.join(path.dirname(archive),name);
+    fs.writeFileSync(unapproved,bytes,{flag:'wx',mode:0o600});
+    console.log('SOURCE_TRANSITION_REVIEW_FILE='+unapproved);
+    console.log('SOURCE_TRANSITION_REVIEW_SHA256='+sha(bytes));
+    fail(message);
+  };
+  if(raw){
+    let submitted;
+    try{submitted=JSON.parse(raw.toString('utf8'));}catch{fail('Invalid independent review input');}
+    if(submitted?.kind==='wakilisha-source-transition-review-approval'){
+      const plan=sourcePlan(),bytes=planBytes(plan),digest=sha(bytes);
+      const approval=verifySourceTransitionApproval(raw,pin,bytes);
+      const record={format:1,kind:'wakilisha-source-transition-review-record',planSha256:digest,approvalFileSha256:pin,plan,approval,publicationActivationAuthority:false};
+      const recordBytes=planBytes(record);
+      fs.writeFileSync(archive,recordBytes,{flag:'wx',mode:0o600});
+      return {count:routeReviewRows(JSON.parse(before),next,JSON.parse(beforeManifest),JSON.parse(afterManifest)).candidateChanges.length,planSha256:sha(recordBytes)};
+    }
+  }
+  if(!raw&&changed(JSON.parse(before),next).length>NORMAL_LIMIT){
+    let plan;
+    try{
+      plan=makeReview(before,next,root);
+    }catch(error){
+      plan=sourcePlan();
+      writeUnapproved(plan,'source-transition-review.UNAPPROVED.json','One exact source-transition decision required before activation; packet retained');
+    }
+    const bytes=planBytes(plan),unapproved=path.join(path.dirname(archive),'presentation-review.UNAPPROVED.json');
     fs.writeFileSync(unapproved,bytes,{flag:'wx',mode:0o600});
     console.log('PRESENTATION_REVIEW_UNAPPROVED_SHA256='+sha(bytes));
     fail('Exact independent presentation review required before activation; unapproved plan retained');
   }
-  return verifyReview(before,next,root,null,null);
+  const info=verifyReview(before,next,root,raw,pin);
+  if(info.planSha256)fs.writeFileSync(archive,raw,{flag:'wx',mode:0o600});
+  return info;
 }
 export function verifyArchivedReview(priorFile,candidate){
   const result=JSON.parse(regular(path.join(candidate,'result.json'))),receiptBytes=regular(path.join(candidate,'candidate-receipt.json'));
   require(result.receiptPin===sha(receiptBytes),'Candidate receipt drift');
   const archive=path.join(candidate,'presentation-review.json'),pin=result.presentationReviewSha256;
   require(Boolean(pin)===fs.existsSync(archive),'Incomplete presentation review archive');
-  const reviewBytes=pin?regular(archive,4*1024*1024):null;
-  const review=reviewBytes?JSON.parse(reviewBytes.toString('utf8')):null;
-  if(review?.kind==='wakilisha-source-transition-review-approval'){
-    const planFile=path.join(candidate,'source-transition-review.json');
-    require(fs.existsSync(planFile),'Source-transition review packet missing');
-    return verifySourceTransitionReview(regular(priorFile),JSON.parse(receiptBytes),path.join(candidate,'dist'),
-      regular(planFile,48*1024*1024),reviewBytes,pin);
+  const before=regular(priorFile),next=JSON.parse(receiptBytes),root=path.join(candidate,'dist');
+  if(pin){
+    const reviewBytes=regular(archive,16*1024*1024),review=JSON.parse(reviewBytes.toString('utf8'));
+    if(review?.kind==='wakilisha-source-transition-review-record'){
+      require(review.format===1&&review.publicationActivationAuthority===false,'Invalid source-transition review record');
+      const plan=review.plan,planBytes=Buffer.from(JSON.stringify(plan,null,2)+'\n');
+      require(review.planSha256===sha(planBytes),'Source-transition packet digest mismatch');
+      const approvalBytes=Buffer.from(JSON.stringify(review.approval,null,2)+'\n');
+      require(review.approvalFileSha256===sha(approvalBytes),'Archived source-transition decision digest mismatch');
+      verifySourceTransitionApprovalObject(review.approval,review.planSha256);
+    const beforeManifest=regular(path.join(path.dirname(priorFile),'dist','seo-metadata-manifest.json'));
+    const afterManifest=regular(path.join(root,'seo-metadata-manifest.json'));
+    const expected=makeSourceTransitionReview(before,next,root,beforeManifest,afterManifest,receiptBytes);
+      require(stable(plan)===stable(expected),'Source-transition packet differs from accepted/candidate bytes');
+      require(sha(reviewBytes)===pin,'Source-transition review record digest mismatch');
+      return {count:routeReviewRows(JSON.parse(before),next,JSON.parse(beforeManifest),JSON.parse(afterManifest)).candidateChanges.length,planSha256:pin};
+    }
   }
-  return verifyReview(regular(priorFile),JSON.parse(receiptBytes),path.join(candidate,'dist'),reviewBytes,pin);
+  return verifyReview(before,next,root,pin?regular(archive,4*1024*1024):null,pin);
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
-    const [mode,a,b,c,d]=process.argv.slice(2);
-    if(mode==='--verify-stage'&&process.argv.length===5)console.log(JSON.stringify(verifyArchivedReview(a,b)));
-    else if(mode==='--approve-source-transition'&&process.argv.length===7)approveSourceTransition(a,b,c,d);
-    else fail('Use --verify-stage PRIOR_RECEIPT CANDIDATE or --approve-source-transition PLAN APPROVAL REVIEWER ACCEPT');
+    const [mode,...args]=process.argv.slice(2);
+    if(mode==='--verify-stage'&&args.length===2)console.log(JSON.stringify(verifyArchivedReview(args[0],args[1])));
+    else if(mode==='--approve-source-transition'&&args.length===4){
+      const [planPath,approvalPath,reviewer,confirmation]=args;
+      require(confirmation==='ACCEPT','Type ACCEPT to record whole-transition approval');
+      const bytes=regular(planPath,16*1024*1024),approval=createSourceTransitionApproval(bytes,reviewer);
+      const out=Buffer.from(JSON.stringify(approval,null,2)+'\n');
+      require(path.isAbsolute(approvalPath),'Absolute approval output path required');
+      fs.writeFileSync(approvalPath,out,{flag:'wx',mode:0o600});
+      console.log('SOURCE_TRANSITION_APPROVAL_SHA256='+sha(out));
+    }else fail('Use --verify-stage PRIOR_RECEIPT CANDIDATE or --approve-source-transition PLAN APPROVAL REVIEWER ACCEPT');
   }catch(e){console.error(e.message);process.exitCode=1;}
 }

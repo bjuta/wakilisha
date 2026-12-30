@@ -225,7 +225,7 @@ async function main(){
     const verifyArgs=firstAdoption?['--emit-legacy-origin-retirements',acceptedFile,baselineFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf'),...(eventFile?[eventFile]:[])]:['--emit-origin-retirements',acceptedFile,receipt,path.join(run,'dist'),path.join(run,'retirements.conf')];
     step('scripts/seo/verify-governed-publication.mjs',verifyArgs,verification);
     // The normal postflight ceiling is a pre-activation gate as well.
-    const presentation=firstAdoption?null:stageReview(acceptedFile,receipt,path.join(run,'dist'),env,path.join(run,'presentation-review.json'),baseline);
+    const presentation=firstAdoption?null:stageReview(acceptedFile,receipt,path.join(run,'dist'),env,path.join(run,'presentation-review.json'),baselineFile,path.join(run,'dist','seo-metadata-manifest.json'));
     const resultPin=write(path.join(run,'result.json'),{result:'staged',...(presentation?.planSha256?{presentationReviewSha256:presentation.planSha256}:{}),...(firstAdoption?{legacyBaselineSha256:legacyInput.legacySha256}:{}),...(codeOnlyReuse?{codeOnlyReuse:true}:{}),...(retirementEvidenceSha256?{retirementEvidenceSha256}:{}),sourceEpoch:projection.sourceEpoch,projectionPin,scanPin,receiptPin,artifactSha256:treeSeal(path.join(run,'dist')),retirementsSha256:hash(regular(path.join(run,'retirements.conf'))),publicationActivationAuthority:false});
     write(path.join(state,'pending.json'),{candidate:run,resultPin,sourceEpoch:projection.sourceEpoch,validUntil:projection.sourceEvidenceValidUntil});
     console.log('SEO_STAGE=STAGED');console.log('PUBLICATION_ACTIVATION_AUTHORITY=NONE');

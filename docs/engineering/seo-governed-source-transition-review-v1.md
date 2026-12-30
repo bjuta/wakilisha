@@ -1,48 +1,38 @@
-# Governed source-transition capacity review v1
+# Governed SEO source-transition review
 
-## Purpose
+This review path covers a single large, source-changing publication transition. It extends the existing pre-activation review record and keeps activation, postflight, workload acceptance, and Finish as separate operations.
 
-The normal publication postflight reviews up to 100 changed routes and 200 retirement rows. A larger source-changing transition uses one exact, separately reviewed packet before staging. It does not turn a source receipt into publication authority.
+## Decision
 
-## Packet
+The reviewer accepts or rejects the complete transition once. Route sections of 100 entries make a large packet easier to inspect; they do not create separate approvals.
 
-When a candidate exceeds the ordinary route limit and the presentation-only review does not apply, the governed stage writes `source-transition-review.UNAPPROVED.json` in its private candidate directory.
+The private packet binds:
 
-The packet binds:
+- the exact accepted receipt and its source epoch;
+- the candidate's semantic receipt, excluding capture timestamps and per-scan epoch IDs so an identical fresh replay can reproduce the packet while retaining the exact source-surface fingerprints;
+- the accepted and candidate manifest digests;
+- every added, changed, or removed route, including its before/after owner, metadata, revision, and rendered SEO digest;
+- changed source-surface fingerprints and retirement events; and
+- the candidate's public brand asset digests.
 
-- the accepted receipt digest and source epoch;
-- the candidate source epoch and a semantic candidate digest;
-- accepted and candidate manifests;
-- every added or changed route, with exact source identity, revision and rendered SEO digests, plus before and after public route metadata;
-- removed routes and their exact retirement events;
-- changed source-surface digests and row counts; and
-- the candidate’s public brand asset digests.
+The reviewer decision names the packet digest, reviewer, decision time, and whole-transition scope. It carries no activation authority. If the fresh stage changes any reviewed content, its regenerated packet digest will differ and the decision will not apply.
 
-Route rows are grouped into sections of at most 100. These sections organize review and later byte probes. They do not require separate decisions. The packet is limited to 6,000 affected routes and 200 candidate retirement rows.
+## Operator flow
 
-## One review decision
+1. Run the canonical governed repeat stage. If the candidate exceeds the ordinary 100-route review budget and the presentation-only review cannot prove that source and route ownership stayed fixed, staging retains `source-transition-review.UNAPPROVED.json`, its absolute path, and SHA-256. No activation is attempted.
+2. Inspect the complete packet. Its 100-entry sections are inspection groupings only.
+3. After accepting the whole packet, create the decision file:
 
-Review the whole packet, including each route section, the removed-route list and surface changes. Then create one private decision file:
+   ```bash
+   node scripts/seo/governed-presentation-review.mjs \
+     --approve-source-transition \
+     /absolute/private/source-transition-review.UNAPPROVED.json \
+     /absolute/private/source-transition-review.approval.json \
+     "JB" ACCEPT
+   ```
 
-```bash
-node scripts/seo/governed-presentation-review.mjs \
-  --approve-source-transition \
-  /absolute/private/source-transition-review.UNAPPROVED.json \
-  /absolute/private/source-transition-review-approval.json \
-  "Reviewer name" ACCEPT
-```
+4. Rerun the same canonical governed repeat stage with the existing paired inputs:
+   `WAKILISHA_PRESENTATION_REVIEW_FILE` points to `source-transition-review.approval.json`, and `WAKILISHA_PRESENTATION_REVIEW_SHA256` is the printed approval-file digest. The stage takes a fresh source capture and admits the decision only when it regenerates the same semantic packet. The resulting `presentation-review.json` archives the packet and decision under the existing review pin used by activation and historical Finish.
+5. Continue through the existing separate activation, postflight, workload review, and Finish steps.
 
-The final `ACCEPT` is the explicit whole-packet decision. The command writes the approval with mode 0600 and prints its SHA-256.
-
-Stage with the existing paired inputs:
-
-```bash
-WAKILISHA_PRESENTATION_REVIEW_FILE=/absolute/private/source-transition-review-approval.json
-WAKILISHA_PRESENTATION_REVIEW_SHA256=<printed approval SHA-256>
-```
-
-The stage recomputes the packet from its accepted receipt and fresh candidate. It accepts only an exact match to the approved parent, source transition, route metadata, source surfaces, retirement events and assets. A different transition requires a new review.
-
-## Release boundary
-
-The accepted review is archived with the staged candidate and bound into the existing route postflight batches. It authorizes staging only. Existing independent activation, origin probes, workload review, rollback evidence and Finish remain in force. No source collection or application writes are authorized by the review itself.
+The stage retains the existing route maximum and retirement ceiling. It still requires exact receipt/manifest ownership, valid source epochs, lifecycle-complete retirements, fresh source evidence, and matching public assets. Missing or ambiguous ownership remains held.
