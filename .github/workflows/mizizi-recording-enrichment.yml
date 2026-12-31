@@ -112,7 +112,6 @@ jobs:
           test "$PASS2_COUNT" -eq "$((COUNT+2))"
           supabase gen types typescript --local --schema public,editorial > "$T/adaptive.types"
           cmp "$T/knowledge.types" "$T/adaptive.types"
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/mizizi-recording-evidence-disposable-ci.sql
           printf '%s\n' "head=$(git rev-parse HEAD)" "migration_sha=$(sha256sum "$A" | cut -d' ' -f1)" "types_sha=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" "baseline_count=$((COUNT+1))" "candidate_count=$PASS2_COUNT" > "$RUNNER_TEMP/enrichment-proof/adaptive-replay.txt"
           echo "MIZIZI_ADAPTIVE_REPLAY=PASS"
@@ -126,6 +125,8 @@ jobs:
           test "$PASS2_COUNT" -eq '324'
           test "$PASS3_COUNT" -eq '325'
           test "$(tail -n 1 "$T/actual")" = '20261228204756'
+          # The adaptive verifier inspects the combined Adaptive and Pass 3 function contract.
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql
           supabase gen types typescript --local --schema public,editorial > "$T/pass3.types"
           cmp "$T/adaptive.types" "$T/pass3.types" && { echo 'Pass 3 migration must change generated public schema types'; exit 1; }
           if ! cmp -s src/types/database.types.ts "$T/pass3.types"; then
