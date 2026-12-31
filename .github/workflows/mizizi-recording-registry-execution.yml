@@ -1,0 +1,157 @@
+name: MIZIZI Recording Registry Execution Replay
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+    paths:
+      - ".github/workflows/mizizi-recording-registry-execution.yml"
+      - ".github/workflows/mizizi-recording-focused.yml"
+      - ".github/workflows/mizizi-recording-enrichment.yml"
+      - "supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql"
+      - "scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql"
+      - "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql"
+      - "scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql"
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Exact 326-to-327 Registry replay and behavior contracts
+    if: \${{ github.event.pull_request.draft == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.121.0
+      - name: Replay exact full migration set and verify Registry contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          test -z "\${SUPABASE_PROJECT_REF:-}"
+          test -z "\${SUPABASE_ACCESS_TOKEN:-}"
+          M=supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql
+          T="$(mktemp -d)"
+          PROOF_DIR="$RUNNER_TEMP/mizizi-registry-execution-proof"
+          mkdir -p "$PROOF_DIR"
+          cleanup() {
+            supabase stop --no-backup >/dev/null 2>&1 || true
+            if [ -f "$T/candidate.sql" ] && [ ! -e "$M" ]; then mv "$T/candidate.sql" "$M"; fi
+            rm -rf "$T"
+          }
+          trap cleanup EXIT
+          test -f "$M"
+          mv "$M" "$T/candidate.sql"
+          supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
+          test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
+          ledger() {
+            find supabase/migrations -maxdepth 1 -name '*.sql' -type f -printf '%f\n' | cut -d_ -f1 | LC_ALL=C sort > "$T/expected"
+            docker exec "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -qAt -c 'select version from supabase_migrations.schema_migrations order by version' > "$T/actual"
+            diff -u "$T/expected" "$T/actual"
+            test "$(wc -l < "$T/actual" | tr -d ' ')" -eq "$1"
+          }
+          echo "WK_CI_NO_REMOTE_TARGET=PASS" | tee "$T/all.log"
+          ledger 326
+          echo "WK_MIZIZI_REGISTRY_BASELINE_LEDGER=326" | tee -a "$T/all.log"
+          supabase gen types typescript --local --schema public,editorial > "$T/baseline.types"
+          test -s "$T/baseline.types"
+          mv "$T/candidate.sql" "$M"
+          supabase migration up --local
+          ledger 327
+          test "$(tail -n 1 "$T/actual")" = "20261231091733"
+          echo "WK_MIZIZI_REGISTRY_CANDIDATE_LEDGER=327" | tee -a "$T/all.log"
+          supabase gen types typescript --local --schema public,editorial > "$T/candidate.types"
+          cmp "$T/baseline.types" "$T/candidate.types"
+          echo "WK_MIZIZI_REGISTRY_TYPES_UNCHANGED=PASS" | tee -a "$T/all.log"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-adaptive-research-v1.sql 2>&1 | tee "$T/adaptive.log"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql 2>&1 | tee "$T/grants.log"
+          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql 2>&1 | tee "$T/pass3.log"
+          cat "$T/adaptive.log" "$T/grants.log" "$T/pass3.log" >> "$T/all.log"
+          markers=(
+            "WK_CI_NO_REMOTE_TARGET=PASS"
+            "WK_MIZIZI_REGISTRY_BASELINE_LEDGER=326"
+            "WK_MIZIZI_REGISTRY_CANDIDATE_LEDGER=327"
+            "WK_MIZIZI_REGISTRY_TYPES_UNCHANGED=PASS"
+            "MIZIZI_RECORDING_ADAPTIVE_RESEARCH_CONTRACT=PASS"
+            "MIZIZI_RECORDING_GRANT_BOUNDARIES=PASS"
+            "MIZIZI_RECORDING_GRANT_LIFECYCLE=PASS"
+            "MIZIZI_PASS3_REGISTRY_EXECUTION_CONTRACT=PASS"
+            "MIZIZI_PASS3_YOUTUBE_LEAD_BOUNDARY=PASS"
+            "MIZIZI_PASS3_OPERATION_FAMILIES=PASS"
+            "MIZIZI_PASS3_POLICY_PAYLOAD_BINDING=PASS"
+            "MIZIZI_PASS3_TARGET_SNAPSHOT_REPLAN=PASS"
+            "MIZIZI_PASS3_REVERSE_CORRECTION_RETRY=PASS"
+            "MIZIZI_PASS3_PROVIDER_CANDIDATE_PARTITION=PASS"
+            "MIZIZI_PASS3_WORKER_AUTH_BOUNDARY=PASS"
+            "MIZIZI_PASS3_NO_AUTHORITY_AT_REST=PASS"
+            "MIZIZI_PASS3_ONLY_PROVIDER_LINK_ENABLED=PASS"
+            "MIZIZI_PASS3_DISABLED_OPERATIONS_REMAIN_HELD=PASS"
+            "MIZIZI_PASS3_ADMIN_RECONCILIATION=PASS"
+          )
+          for marker in "\${markers[@]}"; do
+            grep -Fqx "$marker" "$T/all.log"
+          done
+          BASE_SHA="$(git merge-base HEAD origin/main)"
+          CANDIDATE_HEAD="\${{ github.event.pull_request.head.sha }}"
+          git merge-base --is-ancestor "$CANDIDATE_HEAD" HEAD
+          test "$(git merge-base "$CANDIDATE_HEAD" origin/main)" = "$BASE_SHA"
+          CLI_VERSION="$(supabase --version | sed -E 's/.* ([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/')"
+          test "$CLI_VERSION" = "2.121.0"
+          BASE_TYPES_SHA="$(sha256sum "$T/baseline.types" | cut -d' ' -f1)"
+          CANDIDATE_TYPES_SHA="$(sha256sum "$T/candidate.types" | cut -d' ' -f1)"
+          MIGRATION_SHA="$(sha256sum "$M" | cut -d' ' -f1)"
+          WORKFLOW_BLOB="$(git hash-object .github/workflows/mizizi-recording-registry-execution.yml)"
+          VERIFIER_BLOB="$(git hash-object scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql)"
+          supabase stop --no-backup
+          trap - EXIT
+          rm -rf "$T"
+          echo "WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS" | tee -a "$PROOF_DIR/markers.txt"
+          echo "WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS" | tee -a "$PROOF_DIR/markers.txt"
+          {
+            echo "proof_mode=mizizi_recording_registry_execution_youtube_lead_disposable_ci_v1"
+            echo "workflow_name=MIZIZI Recording Registry Execution Replay"
+            echo "workflow_run_id=$GITHUB_RUN_ID"
+            echo "workflow_run_url=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "workflow_event=$GITHUB_EVENT_NAME"
+            echo "workflow_conclusion=success"
+            echo "verifier_file=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql"
+            echo "migration_version=20261231091733"
+            echo "baseline_migration_count=326"
+            echo "schema_migration_count=327"
+            echo "schema_migration_head=20261231091733"
+            echo "migration_sha256=$MIGRATION_SHA"
+            echo "generated_baseline_types_sha256=$BASE_TYPES_SHA"
+            echo "generated_candidate_types_sha256=$CANDIDATE_TYPES_SHA"
+            echo "schema_types_sha256=$CANDIDATE_TYPES_SHA"
+            echo "replay_candidate_head_sha=$CANDIDATE_HEAD"
+            echo "base_main_sha=$BASE_SHA"
+            echo "workflow_git_blob_sha=$WORKFLOW_BLOB"
+            echo "verifier_git_blob_sha=$VERIFIER_BLOB"
+            echo "replay_environment=supabase-local-unlinked"
+            echo "hosted_preview_used=false"
+            echo "production_mutation=false"
+            echo "supabase_cli_version=$CLI_VERSION"
+            echo "proof_scope=full_ledger_registry_execution_and_youtube_lead_contracts"
+            echo "baseline_replay=pass"
+            echo "candidate_apply=pass"
+            echo "verifier=pass"
+            echo "cleanup=pass"
+            echo "verified_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            for marker in "\${markers[@]}"; do echo "ci_marker=$marker"; done
+            echo "ci_marker=WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS"
+            echo "ci_marker=WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS"
+          } > "$PROOF_DIR/replay-proof.txt"
+          cat "$PROOF_DIR/replay-proof.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mizizi-registry-execution-replay-\${{ github.sha }}
+          path: \${{ runner.temp }}/mizizi-registry-execution-proof/replay-proof.txt
+          if-no-files-found: error

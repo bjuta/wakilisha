@@ -45,13 +45,17 @@ jobs:
           K="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_knowledge_resolution_v1.sql')"
           A="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_adaptive_research_v1.sql')"
           P=supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql
+          R=supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql
           test -f "$M"
           test -f "$K"
           test -f "$A"
           test -f "$P"
+          test -f "$R"
           mv "$K" "$T/knowledge.sql"
           mv "$A" "$T/adaptive.sql"
           mv "$P" "$T/pass3.sql"
+          # Keep the later Registry policy migration out of this partial replay.
+          mv "$R" "$T/registry-execution.sql"
           cp "$M" "$T/candidate.sql"
           rm "$M"
           restore_migrations() {
@@ -60,6 +64,7 @@ jobs:
             if [ -f "$T/knowledge.sql" ] && [ ! -e "$K" ]; then mv "$T/knowledge.sql" "$K"; fi
             if [ -f "$T/adaptive.sql" ] && [ ! -e "$A" ]; then mv "$T/adaptive.sql" "$A"; fi
             if [ -f "$T/pass3.sql" ] && [ ! -e "$P" ]; then mv "$T/pass3.sql" "$P"; fi
+            if [ -f "$T/registry-execution.sql" ] && [ ! -e "$R" ]; then mv "$T/registry-execution.sql" "$R"; fi
             rm -rf "$T"
           }
           trap restore_migrations EXIT

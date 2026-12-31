@@ -350,7 +350,7 @@ begin
 end
 $execution_enabled$;
 \echo MIZIZI_PASS3_ONLY_PROVIDER_LINK_ENABLED=PASS
-\echo MIZIZI_PASS3_MUTATIONS_HELD_PENDING_BEHAVIOR_PROOF=PASS
+\echo MIZIZI_PASS3_DISABLED_OPERATIONS_REMAIN_HELD=PASS
 
 do $admin_reconciliation_contract$
 declare reader text;
