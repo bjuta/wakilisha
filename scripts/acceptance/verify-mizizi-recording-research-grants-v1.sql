@@ -4,7 +4,7 @@ begin;
 do $test$
 declare g uuid; rec uuid:='8bc40000-0000-4000-8000-000000000001';
  det uuid:='8bc40000-0000-4000-8000-000000000002';
- policy text:='9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011';
+ policy text:='2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7';
  reason text;
 begin
  if has_function_privilege('anon','public.admin_admit_mizizi_recording_provider_link_v1(uuid,uuid,uuid,text)','execute')
@@ -81,7 +81,7 @@ select set_config('request.jwt.claim.role','authenticated',true);
 set local role authenticated;
 select public.admin_approve_mizizi_recording_research_grant_v1(
  'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
- array['identity','isrc','registry'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ array['identity','isrc','registry'],'2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7',
  now()+interval '1 hour','Disposable grant lifecycle verification') as grant_id
 \gset
 select public.admin_start_mizizi_recording_research_grant_v1(:'grant_id'::uuid);
@@ -90,7 +90,7 @@ set session authorization mizizi_worker_a;
 select set_config('wk.grant_id',:'grant_id',true);
 select set_config('wk.cohort',coalesce(jsonb_agg(x.result),'[]'::jsonb)::text,true)
  from mizizi_private.admit_recording_research_grant_v1(:'grant_id'::uuid,
-  '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+  '2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7') x(result);
 do $test$
 begin
  if jsonb_array_length(current_setting('wk.cohort')::jsonb)<>1
@@ -147,7 +147,7 @@ begin
  end;
  begin
   perform * from mizizi_private.admit_recording_research_grant_v1(current_setting('wk.grant_id')::uuid,
-    '9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011');
+    '2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7');
   raise exception 'Revoked grant was accepted';
  exception when sqlstate '55000' then null;
  end;
@@ -168,7 +168,7 @@ end $test$;
 set local role authenticated;
 select public.admin_approve_mizizi_recording_research_grant_v1(
  'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
- array['identity','registry','release','credits','artwork'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ array['identity','registry','release','credits','artwork'],'2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7',
  now()+interval '1 hour','Disposable provider review verification') as grant_two
 \gset
 select public.admin_start_mizizi_recording_research_grant_v1(:'grant_two'::uuid);
@@ -180,7 +180,7 @@ do $test$
 declare cohort jsonb; job uuid; eid uuid; sid uuid; rid uuid; completion jsonb;
 begin
  select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
-  current_setting('wk.grant_two')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+  current_setting('wk.grant_two')::uuid,'2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7') x(result);
  job:=(cohort->0->>'jobId')::uuid;
  rid:=(cohort->0->>'recordingId')::uuid;
  perform * from public.mizizi_claim_recording_research_jobs_v1(array[job],'fixture-worker-two',1,600);
@@ -298,7 +298,7 @@ set session authorization authenticator;
 set local role authenticated;
 select public.admin_approve_mizizi_recording_research_grant_v1(
  'selection',null,null,array['8bc41000-0000-4000-8000-000000000003'::uuid],
- array['identity'],'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011',
+ array['identity'],'2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7',
  now()+interval '1 hour','Disposable queued revocation verification') as grant_three
 \gset
 select public.admin_start_mizizi_recording_research_grant_v1(:'grant_three'::uuid);
@@ -310,7 +310,7 @@ do $test$
 declare cohort jsonb;
 begin
  select jsonb_agg(x.result) into cohort from mizizi_private.admit_recording_research_grant_v1(
-  current_setting('wk.grant_three')::uuid,'9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011') x(result);
+  current_setting('wk.grant_three')::uuid,'2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7') x(result);
  perform set_config('wk.job_three',cohort->0->>'jobId',true);
 end $test$;
 reset session authorization;
