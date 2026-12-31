@@ -116,14 +116,10 @@ jobs:
           printf '%s\n' "head=$(git rev-parse HEAD)" "migration_sha=$(sha256sum "$A" | cut -d' ' -f1)" "types_sha=$(sha256sum "$T/adaptive.types" | cut -d' ' -f1)" "baseline_count=$((COUNT+1))" "candidate_count=$PASS2_COUNT" > "$RUNNER_TEMP/enrichment-proof/adaptive-replay.txt"
           echo "MIZIZI_ADAPTIVE_REPLAY=PASS"
 
-          echo 'WK_RECORDING_PASS3_SCHEMA_REPLAY=PASS'
-          echo 'WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
           echo 'WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS'
           supabase stop --no-backup
           echo "MIZIZI_ENRICHMENT_CLEANUP=PASS"
-          echo 'cleanup=pass' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
           echo 'WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS'
-          echo 'WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS' >> "$RUNNER_TEMP/enrichment-proof/pass3-replay.txt"
           mkdir -p "$RUNNER_TEMP/enrichment-proof"
           printf '%s\n' "baseline_count=$BASE_COUNT" "candidate_count=$COUNT" \
             "migration_sha=$(sha256sum "$T/candidate.sql" | cut -d' ' -f1)" \
