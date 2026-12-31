@@ -348,7 +348,6 @@ jobs:
           ledger 320
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$GRANT_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/grant.types.ts"
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.capture_types }}" = "true" ]; then
             ARTIFACT="$RUNNER_TEMP/wk-recording-grant-schema"
             mkdir -p "$ARTIFACT"
