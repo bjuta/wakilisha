@@ -270,18 +270,23 @@ describe(
       expect(workflow).toContain(marker);
       expect(RECORDING_REGISTRY_EXECUTION_CI_MARKERS).toContain(marker);
     });
-    it("writes Pass 3 evidence only from retained files and after Docker cleanup", () => {
+    it("writes Pass 3 evidence only from the final full-ledger Registry replay after Docker cleanup", () => {
       const workflow = readFileSync(
+        ".github/workflows/mizizi-recording-registry-execution.yml",
+        "utf8",
+      );
+      const historical = readFileSync(
         ".github/workflows/mizizi-recording-enrichment.yml",
         "utf8",
       );
-      const pass3 = workflow.slice(workflow.indexOf("V=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql"));
-      expect(pass3).toContain('migration_sha=$(sha256sum "$T/candidate.sql"');
-      expect(pass3).not.toContain('migration_sha=$(sha256sum "$M"');
-      expect(pass3.indexOf("supabase stop --no-backup")).toBeLessThan(
-        pass3.indexOf("echo 'cleanup=pass' >> \"$RUNNER_TEMP/enrichment-proof/pass3-replay.txt\""),
-      );
-      expect(pass3).toContain("WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS");
+      const cleanup = workflow.indexOf("supabase stop --no-backup");
+      const proofWrite = workflow.indexOf('"$PROOF_DIR/replay-proof.txt"');
+      expect(workflow).toContain("migration_sha256=$MIGRATION_SHA");
+      expect(workflow).toContain("WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS");
+      expect(cleanup).toBeGreaterThan(-1);
+      expect(proofWrite).toBeGreaterThan(cleanup);
+      expect(historical).not.toContain("V=scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql");
+      expect(historical).not.toContain("pass3-replay.txt");
     });
     it("runs the Pass 3 worker reconciliation test and strict type check in focused CI", () => {
       const workflow = readFileSync(".github/workflows/mizizi-recording-focused.yml", "utf8");
