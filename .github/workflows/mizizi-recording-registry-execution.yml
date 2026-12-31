@@ -19,7 +19,7 @@ permissions:
 jobs:
   replay:
     name: Exact 326-to-327 Registry replay and behavior contracts
-    if: \${{ github.event.pull_request.draft == false }}
+    if: ${{ github.event.pull_request.draft == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -35,8 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e supabase/.temp/project-ref
-          test -z "\${SUPABASE_PROJECT_REF:-}"
-          test -z "\${SUPABASE_ACCESS_TOKEN:-}"
+          test -z "${SUPABASE_PROJECT_REF:-}"
+          test -z "${SUPABASE_ACCESS_TOKEN:-}"
           M=supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql
           T="$(mktemp -d)"
           PROOF_DIR="$RUNNER_TEMP/mizizi-registry-execution-proof"
@@ -96,14 +96,14 @@ jobs:
             "MIZIZI_PASS3_DISABLED_OPERATIONS_REMAIN_HELD=PASS"
             "MIZIZI_PASS3_ADMIN_RECONCILIATION=PASS"
           )
-          for marker in "\${markers[@]}"; do
+          for marker in "${markers[@]}"; do
             grep -Fqx "$marker" "$T/all.log"
           done
           BASE_SHA="$(git merge-base HEAD origin/main)"
-          CANDIDATE_HEAD="\${{ github.event.pull_request.head.sha }}"
+          CANDIDATE_HEAD="${{ github.event.pull_request.head.sha }}"
           git merge-base --is-ancestor "$CANDIDATE_HEAD" HEAD
           test "$(git merge-base "$CANDIDATE_HEAD" origin/main)" = "$BASE_SHA"
-          CLI_VERSION="$(supabase --version | sed -E 's/.* ([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/')"
+          CLI_VERSION="$(supabase --version | sed -E 's/.* ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
           test "$CLI_VERSION" = "2.121.0"
           BASE_TYPES_SHA="$(sha256sum "$T/baseline.types" | cut -d' ' -f1)"
           CANDIDATE_TYPES_SHA="$(sha256sum "$T/candidate.types" | cut -d' ' -f1)"
@@ -145,13 +145,13 @@ jobs:
             echo "verifier=pass"
             echo "cleanup=pass"
             echo "verified_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            for marker in "\${markers[@]}"; do echo "ci_marker=$marker"; done
+            for marker in "${markers[@]}"; do echo "ci_marker=$marker"; done
             echo "ci_marker=WK_CI_LOCAL_MIGRATION_REPLAY_FINISHED=PASS"
             echo "ci_marker=WK_CI_LOCAL_CONTAINERS_AND_VOLUMES_DESTROYED=PASS"
           } > "$PROOF_DIR/replay-proof.txt"
           cat "$PROOF_DIR/replay-proof.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: mizizi-registry-execution-replay-\${{ github.sha }}
-          path: \${{ runner.temp }}/mizizi-registry-execution-proof/replay-proof.txt
+          name: mizizi-registry-execution-replay-${{ github.sha }}
+          path: ${{ runner.temp }}/mizizi-registry-execution-proof/replay-proof.txt
           if-no-files-found: error
