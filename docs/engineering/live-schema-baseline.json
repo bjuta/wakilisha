@@ -1,17 +1,17 @@
 {
   "projectRef": "pgzizndxdyhqmtyywjmt",
   "schema": "public,editorial",
-  "generatedAt": "2026-12-29T21:34:34Z",
+  "generatedAt": "2026-12-31T12:48:03Z",
   "typesSha256": "3dc716c395c5ef0e089d159e9f4e2171f2a2f1d6703cdf6652fbfc8a2fa62a83",
   "authoritativeMigrationDirectory": "supabase/migrations",
-  "migrationCount": 326,
-  "latestMigration": "20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql",
+  "migrationCount": 327,
+  "latestMigration": "20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql",
   "schemaSeal": {
     "mode": "disposable_ci",
     "sourceProjectRef": "unlinked-local-ci",
-    "baseMainSha": "1b7c6d6b1595fbfd6721c7d5b34e2753bd31a474",
-    "replayCandidateHeadSha": "a7d742670926a087b4f4750c166d308532aa3db2",
-    "workflowRunId": 52618196645,
-    "migrationHead": "20261229211303"
+    "baseMainSha": "b27ec9460a42403fbec2bf21e7469813a215d186",
+    "replayCandidateHeadSha": "886df853943b8cb735fb9ce577bd7e75e7b9c65e",
+    "workflowRunId": 52967099991,
+    "migrationHead": "20261231091733"
   }
 }

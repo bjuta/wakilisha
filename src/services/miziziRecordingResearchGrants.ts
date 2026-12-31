@@ -1,6 +1,6 @@
 import { supabase } from "@/lib/supabase";
 
-export const RECORDING_POLICY_SHA = "9ca4015af2d5b5e5e9031ede676cd21262f0733ec258d082898c49889f4a3011";
+export const RECORDING_POLICY_SHA = "2380b4c4029ec08a76754bd24af687a562120c4d7baf1e53527bc45b0e7a9ef7";
 export const RECORDING_DIMENSIONS = ["identity","isrc","registry","release","duration","artwork","credits","preview","destination"] as const;
 export type RecordingDimension = typeof RECORDING_DIMENSIONS[number];
 export type ResearchEdition = {editionId:string;date:string;rankingSha:string};

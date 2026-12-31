@@ -1,5 +1,4 @@
--- Temporary schema/authority contract. Run after the exact disposable 324 -> 325 replay.
--- Behavior acceptance is still required before any operation may be enabled.
+-- Registry execution contract. Run after disposable migration replay; explicit short-lived grant authority remains required.
 \set ON_ERROR_STOP on
 
 do $operation_contract$
@@ -19,7 +18,7 @@ begin
      or op.max_grant_ttl_seconds<>300
      or op.requires_human_approval
      or not op.requires_verifier
-     or op.enabled
+     or not op.enabled
   then
     raise exception 'Pass 3 provider-link operation contract drifted';
   end if;
@@ -62,7 +61,7 @@ declare expected record; actual platform_private.registry_operation_types%rowtyp
  admin_issue text;
 begin
   for expected in select * from (values
-    ('registry.track.provider_link.recording_research_admit',false),
+    ('registry.track.provider_link.recording_research_admit',true),
     ('registry.track.recording_research_field.admit',false),
     ('registry.track.recording_research_media_asset_bind',false),
     ('registry.track.recording_research_link',false),
@@ -336,23 +335,22 @@ end
 $authority_at_rest$;
 \echo MIZIZI_PASS3_NO_AUTHORITY_AT_REST=PASS
 
-do $execution_held$
+do $execution_enabled$
 begin
-  if exists(select 1 from platform_private.registry_operation_types
-    where operation_version=1
-      and capability_key='admit_recording_registry_execution'
-      and operation_key in (
-        'registry.track.provider_link.recording_research_admit',
-        'registry.track.recording_research_field.admit',
-        'registry.track.recording_research_media_asset_bind',
-        'registry.track.recording_research_link',
-        'registry.track.recording_research_create',
-        'registry.release.recording_research_create'
-      ) and enabled)
-  then raise exception 'Pass 3 exposed a mutation before positive and reversal behavior proofs'; end if;
+  if (select count(*) from platform_private.registry_operation_types
+      where operation_version=1
+       and capability_key='admit_recording_registry_execution' and enabled)<>1
+    or not exists(select 1 from platform_private.registry_operation_types
+      where operation_key='registry.track.provider_link.recording_research_admit'
+       and operation_version=1 and enabled)
+    or exists(select 1 from platform_private.registry_operation_types
+      where operation_version=1 and capability_key='admit_recording_registry_execution'
+       and operation_key<>'registry.track.provider_link.recording_research_admit' and enabled)
+  then raise exception 'Only the behavior-proven provider-link operation may be enabled'; end if;
 end
-$execution_held$;
-\echo MIZIZI_PASS3_MUTATIONS_HELD_PENDING_BEHAVIOR_PROOF=PASS
+$execution_enabled$;
+\echo MIZIZI_PASS3_ONLY_PROVIDER_LINK_ENABLED=PASS
+\echo MIZIZI_PASS3_DISABLED_OPERATIONS_REMAIN_HELD=PASS
 
 do $admin_reconciliation_contract$
 declare reader text;
@@ -372,6 +370,4 @@ end
 $admin_reconciliation_contract$;
 \echo MIZIZI_PASS3_ADMIN_RECONCILIATION=PASS
 
--- This contract replay checks schema, authority and privilege invariants.
--- Behavioural mutation proofs are required before disabled B/F operations can
--- be enabled. The integrated enrichment replay records those receipts.
+-- Only the provider-link operation is enabled; the other five operation types remain disabled.

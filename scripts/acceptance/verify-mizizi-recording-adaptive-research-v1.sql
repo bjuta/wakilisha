@@ -29,7 +29,10 @@ begin
   or position('corroborated' in assessment)=0 or position('count(*) from origins' in assessment)=0
   or position('disposition' in admission)=0 or position('evidenceIds' in admission)=0
   or position('expectedEvidence' in attempt)=0 or position('planFingerprint' in attempt)=0
-  or position('youtube' in attempt)>0 or position('isrc' in attempt)=0
+  or position('p_provider=''youtube''' in attempt)=0
+  or position('p_questions is distinct from array' in attempt)=0
+  or position('p_expected_evidence is distinct from array' in attempt)=0
+  or position('array[''isrc'']::text[]' in attempt)=0
   or position('youtube' in observation)>0
   or position('providerObjectId' in attempt)=0 or position('releaseUpc' in observation)=0
   or position('composer' in observation)=0 or position('artworkRef' in observation)=0
@@ -50,7 +53,7 @@ begin
   or position('registry_discography_observation_fingerprint_v1(p.observation)' in discography_reader)=0
   or position('registry_discography_provider_snapshots' in discography_reader)=0
   or position('status' in discography_reader)=0
- then raise exception 'Versioned ISRC disposition contract drifted'; end if;
+ then raise exception 'Adaptive Recording source, ISRC, or discography contract drifted'; end if;
  if to_regclass('platform_private.mizizi_recording_discography_album_ids_gin_v2_idx') is null
  then raise exception 'Job-scoped discography lookup lost the album-ID index'; end if;
  if has_function_privilege('anon','mizizi_private.recording_research_discography_context_v2(uuid,text)','execute')

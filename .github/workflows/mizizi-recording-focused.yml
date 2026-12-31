@@ -140,6 +140,8 @@ jobs:
           M="supabase/migrations/20261218095332_mizizi_recording_research_engine_v1.sql"
           ADAPTIVE_M="supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql"
           PASS3_M="supabase/migrations/20261228204756_mizizi_recording_pass3_registry_execution_v1.sql"
+          MDUndo_RESEARCH_M="supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql"
+          REGISTRY_EXECUTION_M="supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql"
           POLICY_M="$(find supabase/migrations -maxdepth 1 -type f -name '*_mizizi_recording_policy_job_admission_v1.sql')"
           ADMIN_M="supabase/migrations/20261219122406_mizizi_recording_admin_dispatch_v1.sql"
           ISRC_M="supabase/migrations/20261220072308_mizizi_recording_isrc_machine_admission_v1.sql"
@@ -181,6 +183,12 @@ jobs:
           # this older partial-baseline Recording replay.
           test -f "$PASS3_M"
           mv "$PASS3_M" "$CAPTURE/pass3.sql"
+          # Keep later migrations out of this historical partial replay; they are
+          # covered by their own exact migration workflows.
+          test -f "$MDUndo_RESEARCH_M"
+          test -f "$REGISTRY_EXECUTION_M"
+          mv "$MDUndo_RESEARCH_M" "$CAPTURE/mdundo-research.sql"
+          mv "$REGISTRY_EXECUTION_M" "$CAPTURE/registry-execution.sql"
           # Later independent migrations are verified by their own replay workflow.
           KNOWLEDGE_M="$(find supabase/migrations -maxdepth 1 -name '*_mizizi_recording_knowledge_resolution_v1.sql')"
           if test -n "$KNOWLEDGE_M"; then mv "$KNOWLEDGE_M" "$CAPTURE/knowledge.sql"; fi
@@ -202,7 +210,7 @@ jobs:
           mv "$ISRC_M" "$CAPTURE/isrc.sql"
           mv "$SERVER_M" "$CAPTURE/server.sql"
           mv "$AUTH_M" "$CAPTURE/auth.sql"
-          trap 'if [ -f "$CAPTURE/pass3.sql" ]; then mv "$CAPTURE/pass3.sql" "$PASS3_M"; fi; if [ -f "$CAPTURE/adaptive.sql" ]; then mv "$CAPTURE/adaptive.sql" "$ADAPTIVE_M"; fi; if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
+          trap 'if [ -f "$CAPTURE/pass3.sql" ]; then mv "$CAPTURE/pass3.sql" "$PASS3_M"; fi; if [ -f "$CAPTURE/mdundo-research.sql" ]; then mv "$CAPTURE/mdundo-research.sql" "$MDUndo_RESEARCH_M"; fi; if [ -f "$CAPTURE/registry-execution.sql" ]; then mv "$CAPTURE/registry-execution.sql" "$REGISTRY_EXECUTION_M"; fi; if [ -f "$CAPTURE/adaptive.sql" ]; then mv "$CAPTURE/adaptive.sql" "$ADAPTIVE_M"; fi; if [ -f "$CAPTURE/knowledge.sql" ]; then mv "$CAPTURE/knowledge.sql" "$KNOWLEDGE_M"; fi; if [ -f "$CAPTURE/enrichment.sql" ]; then mv "$CAPTURE/enrichment.sql" "$ENRICH_M"; fi; if [ -f "$CAPTURE/mdundo.sql" ]; then mv "$CAPTURE/mdundo.sql" "$MDUndo_M"; fi; if [ -f "$CAPTURE/grant.sql" ]; then mv "$CAPTURE/grant.sql" "$GRANT_M"; fi; if [ -f "$CAPTURE/disco.sql" ]; then mv "$CAPTURE/disco.sql" "$DISCO_M"; fi; if [ -f "$CAPTURE/duration.sql" ]; then mv "$CAPTURE/duration.sql" "$DURATION_M"; fi; if [ -f "$CAPTURE/anchor.sql" ]; then mv "$CAPTURE/anchor.sql" "$ANCHOR_M"; fi; if [ -f "$CAPTURE/lifecycle.sql" ]; then mv "$CAPTURE/lifecycle.sql" "$LIFECYCLE_M"; fi; if [ -f "$CAPTURE/remove.sql" ]; then mv "$CAPTURE/remove.sql" "$REMOVE_M"; fi; if [ -f "$CAPTURE/classes.sql" ]; then mv "$CAPTURE/classes.sql" "$CLASS_M"; fi; if [ -f "$CAPTURE/auth.sql" ]; then mv "$CAPTURE/auth.sql" "$AUTH_M"; fi; if [ -f "$CAPTURE/candidate.sql" ]; then mv "$CAPTURE/candidate.sql" "$M"; fi; if [ -f "$CAPTURE/policy.sql" ]; then mv "$CAPTURE/policy.sql" "$POLICY_M"; fi; if [ -f "$CAPTURE/admin.sql" ]; then mv "$CAPTURE/admin.sql" "$ADMIN_M"; fi; if [ -f "$CAPTURE/isrc.sql" ]; then mv "$CAPTURE/isrc.sql" "$ISRC_M"; fi; if [ -f "$CAPTURE/server.sql" ]; then mv "$CAPTURE/server.sql" "$SERVER_M"; fi; rm -rf "$CAPTURE"' EXIT
           supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
           DB="$(docker ps --format '{{.Names}}' | grep -E '^supabase_db_')"
           test "$(printf '%s\n' "$DB" | wc -l)" -eq 1
@@ -340,7 +348,6 @@ jobs:
           ledger 320
           test "$(tail -n 1 "$CAPTURE/actual.txt")" = "$(basename "$GRANT_M" | cut -d_ -f1)"
           supabase gen types typescript --local --schema public,editorial > "$CAPTURE/grant.types.ts"
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.capture_types }}" = "true" ]; then
             ARTIFACT="$RUNNER_TEMP/wk-recording-grant-schema"
             mkdir -p "$ARTIFACT"
