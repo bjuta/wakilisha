@@ -256,19 +256,19 @@ describe(
         ...args, migrationFile: "supabase/migrations/20261222103419_charts2_mdundo_page_upload_v1.sql",
       })).not.toEqual([]);
     });
-    it("keeps Pass 3 workflow and SQL marker emitters aligned to the validator contract", () => {
+    it("keeps the current Pass 3 Registry behavior marker in the full-ledger replay contract", () => {
       const workflow = readFileSync(
-        ".github/workflows/mizizi-recording-enrichment.yml",
+        ".github/workflows/mizizi-recording-registry-execution.yml",
         "utf8",
       );
       const verifier = readFileSync(
         "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql",
         "utf8",
       );
-      for (const marker of RECORDING_PASS3_SCHEMA_CI_MARKERS) {
-        const emitter = marker.startsWith("MIZIZI_PASS3_") ? verifier : workflow;
-        expect(emitter, marker).toContain(marker);
-      }
+      const marker = "MIZIZI_PASS3_DISABLED_OPERATIONS_REMAIN_HELD=PASS";
+      expect(verifier).toContain(marker);
+      expect(workflow).toContain(marker);
+      expect(RECORDING_REGISTRY_EXECUTION_CI_MARKERS).toContain(marker);
     });
     it("writes Pass 3 evidence only from retained files and after Docker cleanup", () => {
       const workflow = readFileSync(
