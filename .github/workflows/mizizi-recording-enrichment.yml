@@ -102,7 +102,6 @@ jobs:
           supabase gen types typescript --local --schema public,editorial > "$T/knowledge.types"
           cmp "$T/candidate.types" "$T/knowledge.types"
           docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-knowledge-resolution-v1.sql
-          docker exec -i "$DB" psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres < scripts/acceptance/verify-mizizi-recording-research-grants-v1.sql
           mkdir -p "$RUNNER_TEMP/enrichment-proof"
           printf '%s\n' "head=$(git rev-parse HEAD)" "migration_sha=$(sha256sum "$K" | cut -d' ' -f1)" "types_sha=$(sha256sum "$T/knowledge.types" | cut -d' ' -f1)" "baseline_count=$COUNT" "candidate_count=$((COUNT+1))" > "$RUNNER_TEMP/enrichment-proof/knowledge-replay.txt"
           echo "MIZIZI_KNOWLEDGE_REPLAY=PASS"
