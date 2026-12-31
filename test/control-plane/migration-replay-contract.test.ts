@@ -52,6 +52,8 @@ import {
   RECORDING_KNOWLEDGE_RESOLUTION_CI_MARKERS,
   RECORDING_PASS3_SCHEMA_MODE,
   RECORDING_PASS3_SCHEMA_CI_MARKERS,
+  RECORDING_REGISTRY_EXECUTION_YOUTUBE_LEAD_MODE,
+  RECORDING_REGISTRY_EXECUTION_CI_MARKERS,
   MDUndo_RESEARCHER_UPLOAD_MODE,
   MDUndo_RESEARCHER_UPLOAD_MARKERS,
 } from "../../scripts/control-plane/verify-disposable-ci-replay-proof.mjs";
@@ -139,6 +141,65 @@ describe(
       expect(validateDisposableCiReplayProof({
         ...args,
         migrationFile: "supabase/migrations/20261227213037_mizizi_recording_adaptive_research_v1.sql",
+      })).not.toEqual([]);
+    });
+    it("pins MIZIZI Registry execution to the exact 326-to-327 unlinked replay artifact", () => {
+      const migrationFile = "supabase/migrations/20261231091733_mizizi_recording_registry_execution_youtube_policy_v1.sql";
+      const migrationSha256 = crypto.createHash("sha256").update(readFileSync(migrationFile)).digest("hex");
+      const types = "3dc716c395c5ef0e089d159e9f4e2171f2a2f1d6703cdf6652fbfc8a2fa62a83";
+      const proof = {
+        proof_mode: RECORDING_REGISTRY_EXECUTION_YOUTUBE_LEAD_MODE,
+        migration_file: migrationFile,
+        migration_version: "20261231091733",
+        migration_sha256: "4b3712e1ae15a83283b6e13216fb09d2177348efd2ed2266aa1a013325378dfa",
+        base_main_sha: "b27ec9460a42403fbec2bf21e7469813a215d186",
+        replay_candidate_head_sha: "886df853943b8cb735fb9ce577bd7e75e7b9c65e",
+        replay_environment: "supabase-local-unlinked",
+        hosted_preview_used: false,
+        production_mutation: false,
+        workflow_name: "MIZIZI Recording Registry Execution Replay",
+        workflow_run_id: 52967099991,
+        workflow_run_url: "https://github.com/bjuta/wakilisha/actions/runs/52967099991",
+        workflow_conclusion: "success",
+        workflow_event: "pull_request",
+        workflow_artifact_id: 18330950959,
+        workflow_artifact_digest: "sha256:ac09a6e1f7329d8496a65574ab57ca282b795cadc078a8ead86d4b7943206db2",
+        baseline_migration_count: 326,
+        schema_migration_count: 327,
+        schema_migration_head: "20261231091733",
+        schema_types_sha256: types,
+        generated_baseline_types_sha256: types,
+        generated_candidate_types_sha256: types,
+        verifier_file: "scripts/acceptance/verify-mizizi-recording-pass3-registry-execution-v1.sql",
+        verifier_git_blob_sha: "21cc4efe2b308016cfe36b03e4858d61e188fad3",
+        workflow_git_blob_sha: "e6a2cc3be55602a184542f67a4f5e6b3b2062245",
+        proof_scope: "full_ledger_registry_execution_and_youtube_lead_contracts",
+        supabase_cli_version: "2.121.0",
+        baseline_replay: "pass",
+        candidate_apply: "pass",
+        verifier: "pass",
+        cleanup: "pass",
+        ci_markers: RECORDING_REGISTRY_EXECUTION_CI_MARKERS,
+        verified_at: "2026-12-31T12:48:03Z",
+      };
+      const args = { proof, migrationFile, migrationSha256: proof.migration_sha256, baseMainSha: proof.base_main_sha };
+      expect(migrationSha256).toBe(proof.migration_sha256);
+      expect(isDisposableCiReplayProof(proof)).toBe(true);
+      expect(validateDisposableCiReplayProof(args)).toEqual([]);
+      for (const drift of [
+        { baseline_migration_count: 325 },
+        { schema_migration_count: 328 },
+        { replay_candidate_head_sha: "1".repeat(40) },
+        { workflow_artifact_digest: "sha256:" + "0".repeat(64) },
+        { workflow_git_blob_sha: "0".repeat(40) },
+        { generated_candidate_types_sha256: "1".repeat(64) },
+        { ci_markers: RECORDING_REGISTRY_EXECUTION_CI_MARKERS.slice(1) },
+      ]) {
+        expect(validateDisposableCiReplayProof({ ...args, proof: { ...proof, ...drift } })).not.toEqual([]);
+      }
+      expect(validateDisposableCiReplayProof({
+        ...args,
+        migrationFile: "supabase/migrations/20261229211303_charts2_mdundo_researcher_origin_upload_v1.sql",
       })).not.toEqual([]);
     });
     it("pins Mdundo researcher-origin upload to the exact 325-to-326 replay", () => {
